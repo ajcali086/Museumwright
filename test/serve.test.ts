@@ -58,6 +58,16 @@ describe("mw serve", () => {
     assert.ok(desk.passcode.hash && !JSON.stringify(desk).includes("lanternfish"), "a hash, not the passcode");
   });
 
+  it("sends the security headers on pages and on the API", async () => {
+    for (const path of ["/", "/desk/", "/desk/api/session"]) {
+      const h = (await fetch(`${b.url}${path}`)).headers;
+      assert.equal(h.get("x-content-type-options"), "nosniff", path);
+      assert.equal(h.get("x-frame-options"), "SAMEORIGIN", path);
+      assert.equal(h.get("referrer-policy"), "strict-origin-when-cross-origin", path);
+      assert.equal(h.get("cross-origin-opener-policy"), "same-origin", path);
+    }
+  });
+
   it("refuses writes that don't come from the desk's own page", async () => {
     assert.equal((await c.req("check", {}, { "x-mw-desk": "" })).status, 403);
     assert.equal((await c.req("check", {}, { origin: "http://evil.example" })).status, 403);

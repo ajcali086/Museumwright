@@ -37,7 +37,12 @@ const server = createServer((req, res) => {
     file = join(file, "index.html");
   }
   if (!existsSync(file)) return res.writeHead(404).end("not found");
-  res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });
+  res.writeHead(200, {
+    "content-type": types[extname(file)] ?? "application/octet-stream",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "SAMEORIGIN",
+    "referrer-policy": "strict-origin-when-cross-origin",
+  });
   createReadStream(file).pipe(res);
 });
 server.listen(port, "127.0.0.1", () => console.log(`http://localhost:${server.address().port}/`));

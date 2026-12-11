@@ -28,6 +28,16 @@ import * as G from "./git.ts";
 import { planKeepContradiction, planKeepDuplicate, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import { isMuseum, readMuseum, spanRecord, spans } from "./museum.ts";
 
+/** On every response the box sends: no sniffing, no framing, no referrer leak, no sensors. */
+export const SECURITY_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "SAMEORIGIN",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-site",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+};
+
 export const DESK_DIR = fileURLToPath(new URL("../../desk/", import.meta.url));
 
 const TYPES: Record<string, string> = {
@@ -65,7 +75,7 @@ export function createMuseumServer(opts: ServeOptions) {
   };
 
   const send = (res: ServerResponse, status: number, data: unknown) => {
-    res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...SECURITY_HEADERS });
     res.end(JSON.stringify(data));
   };
 
@@ -74,7 +84,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (!file.startsWith(root.endsWith(sep) ? root : root + sep) && file !== root) return res.writeHead(403).end();
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
     if (!existsSync(file)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
-    res.writeHead(200, { "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", "x-content-type-options": "nosniff", ...extra });
+    res.writeHead(200, { "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", ...SECURITY_HEADERS, ...extra });
     createReadStream(file).pipe(res);
   }
 
