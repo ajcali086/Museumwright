@@ -9,6 +9,8 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
+import { ocrAvailable, readWords } from "./ocr.ts";
+import { museumWantsOcr, packFor } from "./pack.ts";
 import { readPdf } from "./pdf.ts";
 import { documentItem, imageItem, logItem, type Provenance } from "./records.ts";
 import { commit, type Item, type Outcome } from "./repo.ts";
@@ -36,6 +38,8 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   log.say(`batch ${root}`);
   const plan: Item[] = [];
   const spans: Span[] = [];
+  const wantsOcr = museumWantsOcr(dir) && ocrAvailable();
+  if (museumWantsOcr(dir) && !wantsOcr) log.say("ocr: the museum reads words in photographs, but no OCR engine is installed (tesseract, or MW_OCR_CMD); photographs go in unread");
   const skipped: string[] = [];
   const seen = new Set<string>();
   const titles = new Map<string, string>();
@@ -54,7 +58,10 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
     const ext = extname(path).toLowerCase();
 
     if (kind?.type === "image") {
-      plan.push(imageItem({ hash: inputHash("file-image", bh), label: file, title: basename(path), caption: "", credit: "", prov, media: { bytes, ext: kind.ext } }));
+      const ihash = inputHash("file-image", bh);
+      const words = wantsOcr ? readWords(path) : undefined;
+      plan.push(imageItem({ hash: ihash, label: file, title: basename(path), caption: "", credit: "", prov, media: { bytes, ext: kind.ext }, ocr: words }));
+      if (words) spans.push({ record: ihash, span: "ocr", text: words, prov });
     } else if (kind?.type === "pdf") {
       const hash = inputHash("file-pdf", bh);
       let pages;
@@ -102,6 +109,6 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   if (skipped.length && !opts.skipLog)
     plan.push(logItem({ hash: inputHash("batch-log", JSON.stringify(skipped)), title: `What the batch skipped: ${basename(root)}`, lines: skipped, prov: { file: ".", extracted_at: at } }));
   log.say(`  ${plan.length} records planned, ${skipped.length} files skipped`);
-  if (opts.propose) plan.push(...(await propose(spans, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles })));
+  if (opts.propose) plan.push(...(await propose(spans, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles, pack: packFor(dir) ?? undefined })));
   return commit(dir, plan, log);
 }

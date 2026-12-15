@@ -14,7 +14,7 @@
  */
 import { readFolder, readJson } from "./files.ts";
 
-export type Passage = { id: string; text: string };
+export type Passage = { id: string; text: string; /** Read from a photograph by OCR: the machine's words, not a transcription. */ machine_read?: boolean };
 
 /** Where a record (or a proposal) came from, when `mw` wrote it. */
 export type Source = {
@@ -108,7 +108,7 @@ export type EvidenceLink = {
  *   duplicate      two records that may be one thing twice
  *   link           a connection between two records, its basis cited on both
  */
-export const PROPOSAL_KINDS = ["text", "name", "contradiction", "question", "gap", "duplicate", "link"] as const;
+export const PROPOSAL_KINDS = ["text", "name", "contradiction", "question", "gap", "duplicate", "link", "field"] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 /** Words a span holds, quoted: the evidence every proposal stands on. */
@@ -129,6 +129,8 @@ export type Correction = {
   gap?: { record: string; missing: string };
   /** duplicate, link: the two records. */
   pair?: { a: string; b: string };
+  /** field: the record, the pack's field and the type it was read for. */
+  field?: { record: string; name: string; subtype: string };
   /** link: what the two records share. */
   basis?: (typeof LINK_BASES)[number];
   proposed_text: string;
@@ -182,6 +184,8 @@ export type Museum = {
   rights_holder: string;
   status: string;
   text_freeze: boolean;
+  /** Read the words in photographs (OCR) as machine-read spans. */
+  media_ocr?: boolean;
   /** The pack (packs/<name>.json) that declares record types and fields. */
   pack?: string;
   /** "strip": public images carry no metadata (originals are kept in private/). None: held as received. */

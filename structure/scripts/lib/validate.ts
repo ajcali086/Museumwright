@@ -259,7 +259,8 @@ export const checks: Check[] = [
   },
   {
     name: "every other kind of proposal cites its spans word for word, names what exists, and leaves what it says once kept",
-    run: (m) => {
+    run: (m, base) => {
+      const pack = loadPack(base, m.museum?.pack);
       const text = spans(m.records);
       const isRecord = (id: string | undefined) => !!id && m.records.some((r) => r.id === id);
       const dead = new Set((m.tombstones ?? []).map((t) => t.id));
@@ -313,6 +314,20 @@ export const checks: Check[] = [
                   // Kept is a merge pending at the desk; applied, one of the two is retired.
                   ...(c.status === "applied" ? fail(dead.has(c.pair?.a ?? "") || dead.has(c.pair?.b ?? ""), `${c.id}: merged, but neither record is retired`) : []),
                 ]
+              : []),
+            ...(k === "field"
+              ? (() => {
+                  const f = c.field;
+                  const def = pack && f ? pack.types[f.subtype]?.fields[f.name] : undefined;
+                  const rec = m.records.find((r) => r.id === f?.record);
+                  const held = rec?.fields?.[f?.name ?? ""];
+                  return [
+                    ...fail(isRecord(f?.record), `${c.id}: no record ${f?.record}`),
+                    ...fail(!!def && !def.private, `${c.id}: ${f?.name} isn't a public field of ${f?.subtype} in the pack: a machine proposes no private field`),
+                    ...fail(cites.length >= 1 && cites.every((x) => x.quote.includes(c.proposed_text.replace(/^[^:]*: /, ""))), `${c.id}: its value isn't in every cited quote`),
+                    ...(kept ? fail(rec !== undefined && held !== undefined, `${c.id}: kept, but ${f?.record} holds no ${f?.name}`) : []),
+                  ];
+                })()
               : []),
             ...(k === "link"
               ? [

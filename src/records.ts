@@ -59,6 +59,8 @@ export function imageItem(o: {
   follows?: string;
   prov: Provenance;
   media: { bytes: Uint8Array; ext: string };
+  /** The words OCR read from the photograph, if any: held as a machine-read span. */
+  ocr?: string;
 }): Item {
   return {
     hash: o.hash,
@@ -77,6 +79,7 @@ export function imageItem(o: {
         ...(found ? { found_in: found } : {}),
         ...(found && o.position ? { position: o.position } : {}),
         ...(found && o.follows ? { follows: o.follows } : {}),
+        ...(o.ocr ? { passages: [{ id: "ocr", text: o.ocr, machine_read: true }] } : {}),
         ...base,
         media: [mediaPath(id, o.media.ext)],
         source: source(o.prov, o.hash),
@@ -147,7 +150,7 @@ export type RecordRef = { hash: string } | { id: string };
 /** A citation: the record, the span within it ("p3", "caption", or for a record the museum has, its full span key), the words. */
 export type CiteRef = { ref: RecordRef; span: string; quote: string };
 
-export type Kind = "contradiction" | "question" | "gap" | "duplicate" | "link";
+export type Kind = "contradiction" | "question" | "gap" | "duplicate" | "link" | "field";
 
 /**
  * A proposal of one of the newer kinds, in the queue's shape: status
@@ -163,10 +166,12 @@ export function proposalItem(o: {
   gap?: { record: RecordRef; missing: string };
   pair?: { a: RecordRef; b: RecordRef };
   basis?: string;
+  /** field: a value for one of the pack's public fields, read from the cited spans. */
+  field?: { record: RecordRef; name: string; subtype: string };
   model: string;
   prov: Provenance;
 }): Item {
-  const refs = [...o.cites.map((c) => c.ref), ...(o.question ? [o.question.record] : []), ...(o.gap ? [o.gap.record] : []), ...(o.pair ? [o.pair.a, o.pair.b] : [])];
+  const refs = [...o.cites.map((c) => c.ref), ...(o.field ? [o.field.record] : []), ...(o.question ? [o.question.record] : []), ...(o.gap ? [o.gap.record] : []), ...(o.pair ? [o.pair.a, o.pair.b] : [])];
   return {
     hash: o.hash,
     type: "correction",
@@ -186,6 +191,7 @@ export function proposalItem(o: {
         ...(o.gap ? { gap: { record: rid(o.gap.record), missing: o.gap.missing } } : {}),
         ...(o.pair ? { pair: { a: rid(o.pair.a), b: rid(o.pair.b) } } : {}),
         ...(o.basis ? { basis: o.basis } : {}),
+        ...(o.field ? { field: { record: rid(o.field.record), name: o.field.name, subtype: o.field.subtype } } : {}),
         reason: `Noticed by the local model. A proposal: the curator keeps it or holds it back.`,
         proposed_by: "mw",
         date: o.prov.extracted_at.slice(0, 10),

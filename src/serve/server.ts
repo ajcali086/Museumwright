@@ -26,7 +26,7 @@ import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
-import { planKeepContradiction, planKeepDuplicate, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
+import { planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import { isMuseum, readMuseum, spanRecord, spans } from "./museum.ts";
 
 /** On every response the box sends: no sniffing, no framing, no referrer leak, no sensors. */
@@ -341,11 +341,15 @@ export function createMuseumServer(opts: ServeOptions) {
             const plan =
               kind === "contradiction" ? planKeepContradiction(dir, id, typeof b.title === "string" ? b.title : "", who)
               : kind === "question" || kind === "gap" ? planKeepQuestion(dir, id, (b.question ?? {}) as QuestionFields, who)
+              : kind === "field" ? planKeepFields(dir, [id], who)
               : kind === "link" ? planKeepLink(dir, id, who)
               : kind === "duplicate" ? planKeepDuplicate(dir, id, who)
               : planKeep(dir, id, b.as as KeepAs, who);
             return planned(plan, preview, who);
           }
+          case "keep-confirmed":
+            needMuseum();
+            return planned(planKeepFields(dir, null, who), preview, who);
           case "merge":
             needMuseum();
             return planned(planMerge(dir, str(b.id, "the proposal"), str(b.keep, "the record to keep"), who), preview, who);

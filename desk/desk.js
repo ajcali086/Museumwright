@@ -297,7 +297,7 @@ function keepPanel(slot, q) {
 
 /* ── the newer kinds: each shown in its own shape ─────────────── */
 
-const NEW_KINDS = ["contradiction", "question", "gap", "duplicate", "link"];
+const NEW_KINDS = ["contradiction", "question", "gap", "duplicate", "link", "field"];
 
 /** One citation: the record it's from, the span, and the quoted words marked in it. */
 function cited(c) {
@@ -321,6 +321,7 @@ function pairCard(id, c) {
 function kindBody(q) {
   const cs = q.citations ?? [];
   if (q.kind === "contradiction") return [h("div", { class: "meta" }, "Two claims that can't both stand:"), h("div", { class: "grid2" }, cs.map(cited))];
+  if (q.kind === "field") return [h("p", { class: "ask" }, q.proposed_text), h("div", { class: "meta" }, cs.length > 1 ? `Read in ${cs.length} places:` : "Read once:"), cs.map(cited)];
   if (q.kind === "question") return [h("p", { class: "ask" }, q.question?.text), h("div", { class: "meta" }, "Raised by:"), cs.map(cited)];
   if (q.kind === "gap") {
     const hole = h("div", { class: "hole" }, `⋯ ${q.gap?.missing} ⋯`);
@@ -362,6 +363,7 @@ function kindActions(q, slot, open) {
       form.addEventListener("submit", (e) => { e.preventDefault(); previewThenWrite(out, "keep", { id: q.id, title: new FormData(form).get("title") }, e.submitter); });
       return form;
     }), hold("Not a conflict"), reject);
+  if (q.kind === "field") return h("div", { class: "actions" }, direct("Keep this"), hold("Not sure"), reject);
   if (q.kind === "question" || q.kind === "gap") {
     const prefill = q.kind === "question"
       ? { title: q.question?.text, what_we_dont: q.question?.text }

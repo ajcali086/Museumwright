@@ -12,6 +12,7 @@
  * The older names stay for scripts: init, batch, serve. Every flag has a
  * default; `mw <command> --help` shows examples first.
  */
+import { ocrAvailable } from "./ocr.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statfsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -376,6 +377,9 @@ async function doctor(flags: Flags): Promise<number> {
 
   const poppler = ["pdfinfo", "pdftotext", "pdftoppm"].every((c) => has(c, ["-v"]) !== undefined);
   line(poppler ? "ok" : "warn", poppler ? "poppler (for PDFs)" : "poppler isn't installed: PDFs will be skipped, everything else works", poppler ? undefined : install({ apt: "poppler-utils", brew: "poppler" }));
+
+  const ocr = ocrAvailable();
+  line(ocr ? "ok" : "warn", ocr ? "an OCR engine (words on photographs become spans)" : "no OCR engine: a museum that sets media_ocr reads no words off photographs, everything else works", ocr ? undefined : install({ apt: "tesseract-ocr", brew: "tesseract" }) + "  (or set MW_OCR_CMD to a command that prints an image's words)");
 
   const url = modelUrl(flags);
   const m = await reach(url);
