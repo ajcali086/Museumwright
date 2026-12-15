@@ -313,6 +313,16 @@ Turn it off with `MW_LIBRARY=off` (the model-only behaviour of earlier builds).
 
 ---
 
+## 5c. What the machine does around the reading (no model needed)
+
+All of this runs on this computer, in milliseconds, with no AI. Everything it does is a *suggestion* you keep or drop; none of it writes a value on its own.
+
+- **Glued words are split.** A photograph read as `1986FLEER` or `PSA10` is read as `1986 FLEER` and `PSA 10` before suggestions are made. The suggestion still quotes the original glued word.
+- **Misreadings are matched by shape.** `B0WMAN` (a zero for the letter O) is offered as "Bowman" when your collection knows Bowman. The suggestion says it is a possible misreading and quotes what the photograph actually says; when you keep it, your own spelling is written.
+- **Fronts and backs are suggested.** When two photographs agree on the year, card number, set or player, the desk says "Looks like the same card as …". Nothing is paired until you pick **Pair as back of…**. If two photographs *disagree* (a different year, number or player), the desk stops with a CONFLICTED warning first; you can still pair them if you are sure.
+- **A photograph that keeps failing is set aside.** After the same failure three times in a row (only glare came out, nothing came out, or what was suggested kept failing the check), the machine stops retrying, says so on that item, and leaves it for you to fill in by hand. **Let it try again** lifts that. Each stop is on the audit log by kind, never with any words from the photograph.
+- **The ranking learns from you.** After about twenty decisions the desk moves its "ready to confirm", "worth a look" and "weak photograph" lines toward where *your* collection actually keeps and drops suggestions, inside limits set by the designer, a quarter of the way at a time. Each change is in the history and can be undone from the desk. It only changes the order and labels; it never loosens any rule about what may be written.
+
 ## 6. Known limits, and what to do if each bites
 
 | Limit | What you'll see | What to do |

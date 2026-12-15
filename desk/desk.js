@@ -454,7 +454,7 @@ function chip(q, item) {
     say(r);
     await refresh(false);
   };
-  return h("span", { class: `chip-card ${n >= 2 ? "agrees" : "once"}`, "data-field": q.field?.name },
+  return h("span", { class: `chip-card ${n >= 2 ? "agrees" : "once"}${q.triage === "stage" ? " ready" : ""}`, "data-field": q.field?.name, "data-triage": q.triage ?? "" },
     h("span", { class: "chip-name" }, name),
     h("span", { class: "chip-value" }, value),
     h("span", { class: "chip-why" }, n >= 2 ? `agrees in ${n} places` : "read in 1 place: check it"),
@@ -464,6 +464,23 @@ function chip(q, item) {
       if (v !== null && v.trim()) act("edit-field", { id: item.id, name: q.field.name, value: v });
     } }, "✎"),
     h("button", { type: "button", title: "Dismiss", "aria-label": `Dismiss ${q.proposed_text}`, onclick: () => act("decide", { ids: [q.id], status: "rejected" }) }, "✕"));
+}
+
+/** A photograph the machine stopped retrying: the owner fills the fields in by hand, or asks for another try. */
+const HELD_WHY = { noise: "only glare and marks came out each time", collapse: "nothing could be read from it each time", rejected: "what it suggested kept failing the cited-words check" };
+function heldRow(r, act) {
+  if (!r.readHeld || !can()) return null;
+  return h("p", { class: "warn", "data-held": r.id },
+    `The machine stopped trying on this photograph: ${HELD_WHY[r.readHeld] ?? "it kept failing"}. Fill in its details by hand (✎), or `,
+    h("button", { type: "button", onclick: () => act("retry-read", { id: r.id }) }, "let it try again"), ".");
+}
+
+/** "Looks like the back of…": a suggestion only. Nothing pairs until the owner picks it in the menu below. */
+function pairHintRow(r) {
+  const hint = (S?.pairHints ?? []).find((x) => x.id === r.id || x.into === r.id);
+  if (!hint || !can()) return null;
+  const other = hint.id === r.id ? hint.into : hint.id;
+  return h("p", { class: "meta", "data-pair-hint": r.id }, `Looks like the same card as ${other} (the ${hint.agree.join(", ")} agree). Use “Pair as back of…” if it is.`);
 }
 
 /** "New word?": words on this item's photographs the library hasn't seen. The machine proposes; remembering one is the owner's decision, and it goes in the same history as everything else. */
@@ -497,9 +514,22 @@ function itemCard(r, items) {
     kept.length ? h("p", { class: "kept" }, kept.map(([k, v]) => h("span", { class: "chip good", "data-kept": k }, `${k}: ${v}`))) : h("p", { class: "meta" }, open.length ? "Proposed from the label. Nothing is kept until you tap ✓." : "Nothing read from the photograph yet."),
     open.length ? h("p", { class: "chips" }, open.map((q) => chip(q, r))) : null,
     newWordsRow(r, act),
+    pairHintRow(r),
+    heldRow(r, act),
+    r.reshoot && can() ? h("p", { class: "meta", "data-reshoot": r.id }, "This photograph reads weakly in your collection. A flatter, brighter shot may help.") : null,
     h("div", { class: "actions" },
       addBtn, more,
-      others.length ? h("select", { "aria-label": "Pair as the back of", onchange: (e) => e.target.value && act("pair", { id: r.id, into: e.target.value }) }, h("option", { value: "" }, "Pair as back of…"), others.map((o) => h("option", { value: o.id }, o.id))) : null,
+      others.length ? h("select", { "aria-label": "Pair as the back of", onchange: async (e) => {
+        if (!e.target.value) return;
+        const body = { id: r.id, into: e.target.value };
+        const x = await call("pair", body);
+        if (x.ok === false && /^CONFLICTED/.test(x.refusal ?? x.error ?? "")) {
+          if (!confirm(`${x.refusal ?? x.error}\n\nPair them anyway?`)) { e.target.value = ""; return; }
+          return act("pair", { ...body, confirmConflict: true });
+        }
+        say(x);
+        await refresh(false);
+      } }, h("option", { value: "" }, "Pair as back of…"), others.map((o) => h("option", { value: o.id }, o.id))) : null,
       h("select", { "aria-label": "Visibility", onchange: (e) => {
         if (e.target.value !== "private" && !localStorageGet("mw-warned-history") ) {
           if (!confirm(HISTORY_WARNING)) { e.target.value = r.visibility ?? "private"; return; }

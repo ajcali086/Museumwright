@@ -9,8 +9,9 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
-import { allowFor, libraryProposals } from "./lexpropose.ts";
+import { allowFor, entityVocab, libraryProposals } from "./lexpropose.ts";
 import { allowNormalized, readLibrary } from "./lexicon.ts";
+import { fail as breakerFail, heldHashes, ok as breakerOk } from "./breaker.ts";
 import { ocrAvailable, readWords, type OcrReport } from "./ocr.ts";
 import { museumIntake, museumWantsOcr, packFor } from "./pack.ts";
 import { attach, clearOpenFieldProposals, itemHolding, itemsIn } from "./items.ts";
@@ -47,7 +48,24 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   const ocrReport: OcrReport = { byReason: {} };
   const pack = packFor(dir);
   const allow = allowNormalized(allowFor(dir, pack?.name));
-  const readAll = (p: string) => readWords(p, { allow }, ocrReport);
+  // The retry breaker: a photograph that has failed the same way three times is not read again; the item goes to manual entry.
+  const held = heldHashes(dir);
+  const inputOf = new Map<string, string>();
+  const rejectedIn = new Set<string>();
+  const readAll = (p: string, bh: string) => {
+    if (held.has(bh)) {
+      log.say(`  ${relative(root, p)}: held after repeated ${held.get(bh)}; not read again, left for manual entry (retry it at the desk)`);
+      return undefined;
+    }
+    ocrReport.outcome = undefined;
+    const words = readWords(p, { allow }, ocrReport);
+    if (ocrReport.outcome === "ok") breakerOk(dir, bh, ["noise", "collapse"]);
+    else if (ocrReport.outcome) {
+      const tripped = breakerFail(dir, bh, ocrReport.outcome, "machine", itemHolding(dir, bh)?.id);
+      if (tripped) log.say(`  ${relative(root, p)}: failed to read ${ocrReport.outcome === "noise" ? "(only noise)" : "(nothing came back)"} three times; held for manual entry`);
+    }
+    return words;
+  };
   if (museumWantsOcr(dir) && !wantsOcr) log.say("ocr: the museum reads words in photographs, but no OCR engine is installed (tesseract, or MW_OCR_CMD); photographs go in unread");
   const skipped: string[] = [];
   const seen = new Set<string>();
@@ -71,7 +89,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
 
     if (kind?.type === "image" && asItems) {
       const held = itemHolding(dir, bh);
-      const words = wantsOcr ? readAll(path) : undefined;
+      const words = wantsOcr ? readAll(path, bh) : undefined;
       if (opts.attach) {
         if (held && held.id !== opts.attach) skipped.push(`[already the photograph of ${held.id}] ${file}`);
         else attaching.push({ bytes, ext: kind.ext, hash: bh, words });
@@ -79,6 +97,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
         skipped.push(`[already the photograph of ${held.id}] ${file}`);
       } else {
         const ihash = inputHash("file-item", bh);
+        inputOf.set(ihash, bh);
         plan.push(itemItem({ hash: ihash, label: file, title: basename(path), prov, media: { bytes, ext: kind.ext }, bytesHash: bh }));
         // The words are sealed at once, before anything is committed: no key needed, and no clear copy anywhere.
         if (words) {
@@ -88,7 +107,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
       }
     } else if (kind?.type === "image") {
       const ihash = inputHash("file-image", bh);
-      const words = wantsOcr ? readAll(path) : undefined;
+      const words = wantsOcr ? readAll(path, bh) : undefined;
       plan.push(imageItem({ hash: ihash, label: file, title: basename(path), caption: "", credit: "", prov, media: { bytes, ext: kind.ext }, ocr: words }));
       if (words) spans.push({ record: ihash, span: "ocr", text: words, prov });
     } else if (kind?.type === "pdf") {
@@ -146,6 +165,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
     // The item's spans now include every photograph's words, so what the machine proposes is checked against all of them.
     const item = itemsIn(dir).find((r) => r.id === opts.attach)!;
     const key = String(item.source?.input_hash);
+    inputOf.set(key, key);
     // With the vault key the machine reads every photograph's words; without it, only the ones just added (the others stay sealed).
     const words = opts.key ? readOcr(dir, opts.key, key) : added.map((a) => ({ span: a.span, text: a.text }));
     for (const p of words) spans.push({ record: key, span: p.span, text: p.text, prov: { file: ".", extracted_at: at }, sealed: true });
@@ -155,13 +175,21 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   log.say(`  ${plan.length} records planned, ${skipped.length} files skipped`);
   // The keyword library first: no AI, the collection's own vocabulary. A model, if there is one, adds what the library didn't know.
   if (asItems && pack && process.env.MW_LIBRARY !== "off") {
-    const lib = libraryProposals(spans.filter((s) => s.text.trim()), pack, readLibrary(dir));
+    const lib = libraryProposals(spans.filter((s) => s.text.trim()), pack, readLibrary(dir), { entities: entityVocab(dir, pack) });
     if (lib.items.length) log.say(`  library: ${lib.items.length} proposals from the keyword library, no model (${Object.entries(lib.byField).map(([f, n]) => `${f} ${n}`).join(", ")}) in ${lib.milliseconds.toFixed(1)} ms`);
     plan.push(...lib.items);
   }
   if (opts.propose) {
     const have = new Set(plan.map((i) => i.hash));
-    plan.push(...(await propose(spans, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles, pack: pack ?? undefined })).filter((i) => !have.has(i.hash)));
+    // A photograph held by the breaker is not offered to the model either.
+    const live = spans.filter((s) => !held.has(inputOf.get(s.record) ?? ""));
+    plan.push(...(await propose(live, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles, pack: pack ?? undefined, onRejected: (r) => rejectedIn.add(r) })).filter((i) => !have.has(i.hash)));
+    for (const [ihash, bh] of inputOf) {
+      if (held.has(bh)) continue;
+      if (rejectedIn.has(ihash)) {
+        if (breakerFail(dir, bh, "rejected", "machine")) log.say("  a photograph's field proposals were refused three times; held for manual entry");
+      } else if (live.some((s) => s.record === ihash)) breakerOk(dir, bh, ["rejected"]);
+    }
   }
   return commit(dir, plan, log);
 }

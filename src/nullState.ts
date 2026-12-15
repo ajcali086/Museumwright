@@ -42,6 +42,9 @@ export const normalizeToken = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/
 /** Locked grading and condition codes that are structurally "all consonants" yet real. Every pack may meet them. */
 const LOCKED = new Set(["NM", "NMMT", "MT", "NMMINT", "EXMT", "EXNM", "VGEX", "GD", "VG", "FR", "PR", "PSA", "BGS", "SGC", "CGC", "CSG", "BVG", "RC", "TCG"]);
 
+/** A grading or condition code that is real whatever the collection says. */
+export const isLocked = (norm: string) => LOCKED.has(norm);
+
 export function detectNullState(token: string, ctx: NullContext = {}): TokenVerdict {
   const norm = normalizeToken(token);
   const reasons: NullReason[] = [];

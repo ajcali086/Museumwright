@@ -62,7 +62,7 @@ function museumRecords(dir: string | undefined, runHashes: Set<string>): { id: s
     }));
 }
 
-export async function proposeKinds(o: { spans: RunSpan[]; ask: Ask; model: string; dir?: string; kinds: Kind[]; titles?: Map<string, string>; pack?: Pack; subtype?: string }): Promise<{ items: Item[]; dropped: number }> {
+export async function proposeKinds(o: { spans: RunSpan[]; ask: Ask; model: string; dir?: string; kinds: Kind[]; titles?: Map<string, string>; pack?: Pack; subtype?: string; onRejected?: (record: string) => void }): Promise<{ items: Item[]; dropped: number }> {
   const items: Item[] = [];
   let dropped = 0;
   const everySpan = o.spans.filter((s) => s.text.trim());
@@ -149,6 +149,7 @@ export async function proposeKinds(o: { spans: RunSpan[]; ask: Ask; model: strin
         const numeric = def?.type === "number" && value ? /^-?\d+(\.\d+)?$/.test(value) : true;
         if (!def || !value || value.length < 1 || !holding.length || !numeric || (def.type === "boolean" && value !== "true" && value !== "false")) {
           dropped++;
+          o.onRejected?.(record);
           continue;
         }
         if (seenValue.has(`${f.field}=${value}`)) continue;

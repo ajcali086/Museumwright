@@ -93,6 +93,8 @@ export type ProposeOptions = {
   pack?: Pack;
   /** Which of the pack's types a photograph is taken to be (default: the first). */
   subtype?: string;
+  /** A field proposal about this record was refused by the span rule. Counts only; the breaker never sees the value. */
+  onRejected?: (record: string) => void;
 };
 
 /** Proposal items for every span, of every kind. An empty pile, logged, if no model answers. */
@@ -129,7 +131,7 @@ export async function propose(spans: Span[], base: string, log: RunLog, opts: Pr
   const kinds = [...(opts.kinds ?? NEW_KINDS), ...(opts.pack && !(opts.kinds ?? []).includes("field") ? (["field"] as Kind[]) : [])];
   if (!kinds.length) return items;
   try {
-    const more = await proposeKinds({ spans, ask: (p, g) => complete(base, p, g), model: reached.model, dir: opts.dir, kinds, titles: opts.titles, pack: opts.pack, subtype: opts.subtype });
+    const more = await proposeKinds({ spans, ask: (p, g) => complete(base, p, g), model: reached.model, dir: opts.dir, kinds, titles: opts.titles, pack: opts.pack, subtype: opts.subtype, onRejected: opts.onRejected });
     const count = (k: string) => more.items.filter((i) => i.label === `${k} proposal`).length;
     log.say(`propose: ${kinds.map((k) => `${count(k)} ${k}${count(k) === 1 ? "" : "s"}`).join(", ")}; ${more.dropped} dropped by the span rule (a quote not in its span)`);
     return [...items, ...more.items];
