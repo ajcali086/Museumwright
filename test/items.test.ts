@@ -149,12 +149,17 @@ describe("the collector desk: items, chips, nothing public until shown", () => {
     assert.ok(slice().includes("r-0001"));
     assert.ok(slice().includes("Mickey Mantle"));
     for (const word of ["12345678", "48000", "current_value", "cert_number", "purchase_price", "private/media"]) assert.ok(!slice().includes(word), `the slice carries ${word}`);
+    const page = readFileSync(join(dir, "public/archive.html"), "utf8");
+    assert.ok(page.includes("Mickey Mantle") && page.includes("/images/uploads/r-0001-2.jpg"), "archive.html shows the item and its photographs");
+    for (const word of ["12345678", "48000", "private/media", "<script"]) assert.ok(!page.includes(word), `archive.html carries ${word}`);
+    assert.ok(existsSync(join(dir, "public/archive.css")));
     const noValue = await c.req("visibility", { id: "r-0001", visibility: "public-no-value" });
     assert.equal(noValue.status, 200);
     const hidden = await c.req("visibility", { id: "r-0001", visibility: "private" });
     assert.equal(hidden.status, 200, JSON.stringify(hidden.body));
     assert.deepEqual(uploads(), []);
     assert.ok(!slice().includes("r-0001"));
+    assert.equal(existsSync(join(dir, "public/archive.html")), false, "hidden, the archive page goes with it");
     assert.ok(existsSync(join(dir, items()[0].media[0])), "the original stays");
     assert.equal(run(dir, "scripts/check-model.ts").code, 0);
   });

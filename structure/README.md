@@ -100,6 +100,10 @@ releases it), **appraiser** (the insurance report only), **operator** (runs
 the archive, never reaches values). `private/audit.log` is a hash chain of
 who, when and what kind of act, never a value. The desk locks after 15
 minutes idle, and listens on 127.0.0.1 unless started with `--host 0.0.0.0`.
+`GET /desk/api/backup` (or Register → Download an encrypted backup) seals every
+photograph and private detail in one file; `mw restore <file> --into <folder>`
+opens it with the passcode or recovery code. `public/archive.html` is the
+collection as a visitor sees it, built from the slice alone.
 
 `"media_policy": "strip"` in `museum.json` makes `mw add` keep each image as
 received in `private/originals/` and publish a copy with no EXIF (GPS,

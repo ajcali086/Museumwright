@@ -14,7 +14,7 @@
  */
 import { ocrAvailable } from "./ocr.ts";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statfsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statfsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { batch } from "./batch.ts";
@@ -276,9 +276,35 @@ const COMMANDS: Record<string, Command> = {
       console.log(`  Museum:   ${dir}${isMuseum(dir) ? "" : "  (not made yet: create it at the desk)"}`);
       console.log(`  Desk:     http://localhost:${actual}/desk/${lan.length ? `\n            ${lan.map((u) => `${u}/desk/`).join("\n            ")}   (from other devices)` : ""}`);
       console.log(`  Visitors: http://localhost:${actual}/${lan.length ? `   ${lan.map((u) => `${u}/`).join("   ")}` : ""}`);
+      if (open) console.log(`\n  Warning: listening on ${host}. Anyone on this network can reach the sign-in page. Use it only on a network you trust.`);
       if (!open) console.log(`\n  Listening on ${host} only: nothing else on the network can reach it. To let a phone in, restart with  mw desk --host 0.0.0.0`);
       if (!desk.configured) console.log(`\n  Setup code: ${desk.setupCode}\n  Type it at the desk once, with a passcode you choose.`);
       await new Promise(() => undefined);
+      return 0;
+    },
+  },
+
+  restore: {
+    summary: "bring a sealed backup of the private register back, into an empty museum folder",
+    usage: "mw restore <backup-file> --into <museum-folder>",
+    examples: ["MW_PASSCODE=… mw restore mill-private.mwbackup --into ../mill-museum"],
+    options: [
+      ["--into <folder>", "the museum folder to restore into (its private/ must be empty)"],
+      ["MW_PASSCODE / MW_RECOVERY", "the owner passcode, or the printed recovery code, in the environment (never on the command line)"],
+    ],
+    run: async (pos, flags) => {
+      const file = pos[0];
+      const into = str(flags, "into");
+      if (!file || !into) throw new Plain("Say which backup, and where:  mw restore <backup-file> --into <museum-folder>");
+      const { restoreBackup, VaultError } = await import("./vault.ts");
+      const secret = process.env.MW_RECOVERY ? { recovery: process.env.MW_RECOVERY } : { passcode: process.env.MW_PASSCODE ?? (await ask("Owner passcode (or set MW_RECOVERY to the recovery code): ")) };
+      try {
+        const out = restoreBackup(readFileSync(resolve(file)), resolve(into), secret);
+        console.log(`Restored ${out.files} files into ${resolve(into)}/private. Open the desk there and sign in with the passcode.`);
+      } catch (e) {
+        if (e instanceof VaultError) throw new Plain(`${e.message}\n  Nothing was written.`);
+        throw e;
+      }
       return 0;
     },
   },

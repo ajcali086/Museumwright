@@ -6,12 +6,12 @@
  * public/, or the slice in any visibility state, show-then-hide included.
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
-import { freshMuseum, run, tmp } from "./helpers.ts";
+import { freshMuseum, MW, run, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
 const SECRETS = ["48000", "52000", "Fireproof safe", "Leave it to Anna", "Bought from Hal", "PSA-CERT-998877", "7321"];
@@ -137,6 +137,59 @@ describe("the private register", () => {
     assert.equal(st.records, undefined, "the appraiser's state names no records");
     for (const p of ["register?id=r-0001", "locations", "media?path=private/media/r-0001.jpg", "audit"]) assert.equal((await ap.x.req(p)).status, 403, `appraiser ${p}`);
     assert.equal((await ap.x.req("keep-confirmed", {})).status, 403);
+  });
+
+  it("the insurance report: the owner and the appraiser get a real PDF with values, and no one else does; estate notes stay out; it is audited", async () => {
+    const pdf = async (x: ReturnType<typeof client>) => x.req("insurance.pdf");
+    const mine = await pdf(c);
+    assert.equal(mine.status, 200);
+    const bytes = Buffer.from(mine.body as ArrayBuffer);
+    assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
+    assert.match(bytes.subarray(-6).toString(), /%%EOF/);
+    const text = bytes.toString("latin1");
+    for (const w of ["Insured for", "$52,000.00", "Fireproof safe", "Bought from Hal"]) assert.ok(text.includes(w), `the report lacks ${w}`);
+    assert.ok(!text.includes("Leave it to Anna"), "the estate note is not the insurer's business");
+    assert.ok(!text.includes("never sell"), "nor is the never-sell flag");
+    const info = spawnSync("pdfinfo", ["-"], { input: bytes, encoding: "utf8" });
+    if (info.status === 0) assert.match(info.stdout, /Pages:\s+1/);
+    const ap = await as("appraiser passcode ok", "Appraiser");
+    assert.equal((await pdf(ap.x)).status, 200);
+    for (const who of ["family passcode ok", "operator passcode ok"]) assert.equal((await pdf((await as(who)).x)).status, 403, who);
+    assert.equal((await pdf(client(b.url))).status, 401);
+    const log = (await c.req("audit")).body.entries.filter((e: { action: string }) => e.action === "insurance-report");
+    assert.ok(log.length >= 2 && log.some((e: { tier: string }) => e.tier === "appraiser"));
+  });
+
+  it("backup: the sealed file restores into a fresh clone and the collection opens with the passcode; without a way in it reveals nothing", async () => {
+    const got = await c.req("backup");
+    assert.equal(got.status, 200);
+    const file = join(tmp("register-backup"), "mine.mwbackup");
+    writeFileSync(file, Buffer.from(got.body as ArrayBuffer));
+    const raw = readFileSync(file).toString("latin1");
+    for (const w of [...SECRETS, "purchase_price"]) assert.ok(!raw.includes(w), `the backup shows ${w}`);
+    assert.equal((await client(b.url).req("backup")).status, 401);
+    assert.equal((await (await as("family passcode ok")).x.req("backup")).status, 403);
+
+    const fresh = join(tmp("register-fresh"), "m");
+    execFileSync("git", ["clone", "-q", dir, fresh]);
+    assert.equal(existsSync(join(fresh, "private")), false, "a clone brings no private files");
+    const mw = (env: Record<string, string>) => spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", MW, "restore", file, "--into", fresh], { env: { ...process.env, ...env }, encoding: "utf8" });
+    const bad = mw({ MW_PASSCODE: "not the passcode" });
+    assert.notEqual(bad.status, 0);
+    assert.equal(existsSync(join(fresh, "private")), false, "a refused restore wrote nothing");
+    assert.equal(mw({ MW_PASSCODE: "owner passcode ok" }).status, 0);
+
+    const b4 = await box(fresh, tmp("register-fresh-state"));
+    try {
+      const x = client(b4.url);
+      await x.req("setup", { code: b4.setupCode, passcode: "owner passcode ok", name: "Owner" });
+      const reg = (await x.req("register?id=r-0001")).body.register;
+      assert.equal(reg.fields.purchase_price, 48000);
+      assert.equal((await x.req("media?path=private/media/r-0001.jpg")).status, 200, "the photographs came back too");
+      assert.equal((await x.req("audit")).body.intact, true);
+    } finally {
+      b4.server.close();
+    }
   });
 
   it("a wrong passcode fails closed: no session, no key", async () => {

@@ -19,8 +19,9 @@ import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
 import { pair, setVisibility } from "../items.ts";
 import { audit, createVault, makeBackup, readAudit, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
-import { museumIntake } from "../pack.ts";
+import { museumIntake, packFor } from "../pack.ts";
 import { init } from "../init.ts";
 import { DEFAULT_MODEL_URL } from "../propose.ts";
 import { pull } from "../pull.ts";
@@ -199,7 +200,7 @@ export function createMuseumServer(opts: ServeOptions) {
 
   /** The vault and the register: opened with the key this session holds, every act on the audit log. */
   function registerRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
-    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock"];
+    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf"];
     if (!route.includes(path)) return undefined;
     return (async () => {
       needMuseum();
@@ -226,6 +227,12 @@ export function createMuseumServer(opts: ServeOptions) {
       if (path === "locations" && method === "GET") {
         logged("read-locations");
         return send(res, 200, { ok: true, ...locationsView(dir, keyed()) });
+      }
+      if (path === "insurance.pdf" && method === "GET") {
+        const bytes = insuranceReport(dir, keyed(), who);
+        logged("insurance-report");
+        res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="insurance-report.pdf"', "cache-control": "no-store", ...SECURITY_HEADERS });
+        return void res.end(bytes);
       }
       if (path === "audit" && method === "GET") return send(res, 200, { ok: true, ...readAudit(dir) });
       if (path === "backup" && method === "GET") {
@@ -338,7 +345,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const reg = registerRoutes(req, res, path, method, token!, who, tier);
     if (reg) return reg;
 
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who), tier, vault: { present: vaultExists(dir), unlocked: !!desk.key(token) } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who), tier, pack: packFor(dir), vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: served to the signed-in desk only, from private/media and nowhere else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
