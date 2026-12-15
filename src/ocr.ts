@@ -14,7 +14,8 @@ import { spawnSync } from "node:child_process";
 function command(): { cmd: string; args: string[] } | null {
   const custom = process.env.MW_OCR_CMD?.trim();
   if (custom) {
-    const [cmd, ...args] = custom.split(/\s+/);
+    // Words split on spaces; "double quotes" keep a path with spaces together (C:\Program Files\...).
+    const [cmd, ...args] = (custom.match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"|"$/g, ""));
     return { cmd, args };
   }
   const has = spawnSync("tesseract", ["--version"], { encoding: "utf8" });

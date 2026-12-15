@@ -193,3 +193,14 @@ button.big { min-height: 3.2rem; font-size: 1.1rem; padding: 0.6rem 1.4rem; }
   .grid2 { grid-template-columns: 1fr; }
   button, .actions button { min-height: 2.75rem; }
 }
+
+.big-code { font-size: 1.6rem; letter-spacing: 0.08em; word-break: break-all; }
+.card.warn { border-left: 4px solid #b26a00; }
+button.danger { background: #8a1c1c; color: #fff; }
+#print-sheet { display: none; }
+@media print {
+  body.printing > *:not(main), body.printing main > *:not(.narrow), body.printing .narrow > *:not(div) { display: none !important; }
+  body.printing .narrow div > *:not(#print-sheet):not(.card) { display: none !important; }
+  body.printing .card > *:not(#print-sheet) { display: none !important; }
+  body.printing #print-sheet { display: block !important; }
+}

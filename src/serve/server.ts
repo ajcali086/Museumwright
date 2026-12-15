@@ -19,6 +19,9 @@ import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
 import { pair, setVisibility } from "../items.ts";
 import { Pairing, Ration, newDeviceId } from "./devices.ts";
+import { COLLECTOR_SETTINGS, type AppHooks } from "./appinfo.ts";
+import { ocrAvailable } from "../ocr.ts";
+import { DEFAULT_MODEL_URL as DEFAULT_MODEL, reach } from "../propose.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
 import { createServer as createHttps } from "node:https";
@@ -70,7 +73,7 @@ const TYPES: Record<string, string> = {
   ".log": "text/plain; charset=utf-8",
 };
 
-export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string };
+export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string; /** Set by the packaged app: where its data is, phone access, stop, backup now. */ app?: AppHooks };
 
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
@@ -259,13 +262,113 @@ export function createMuseumServer(opts: ServeOptions) {
     return made.recovery;
   }
 
+  /** A new museum in the folder: generated, checked, committed. The collector pack is a choice, not a hand-edit of museum.json. */
+  function makeMuseum(name: string, title: string | undefined, repo: string | undefined, collector: boolean, who: string) {
+    const log = new RunLog(true);
+    try {
+      init(name, { repo: repo && /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : undefined, title, dir, install: false, git: false }, log);
+    } catch (e) {
+      throw new DeskError(422, (e as Error).message);
+    }
+    if (collector) {
+      const f = join(dir, "src/model/museum.json");
+      writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), ...COLLECTOR_SETTINGS }, null, 2) + "\n");
+    }
+    museumScript(dir, "scripts/build-public.ts");
+    G.initRepo(dir, who, `Generate the museum (mw init ${name})`);
+    if (repo && /^[\w.-]+\/[\w.-]+$/.test(repo)) {
+      G.setRemote(dir, repo);
+      desk.write({ ...desk.read(), remote: { repo } });
+    }
+    return { log: log.lines };
+  }
+
+  /** Is a suggestion model answering? Asked at most every thirty seconds, so the screens never wait on it. */
+  let modelSeen: { at: number; r: Awaited<ReturnType<typeof reach>> } | undefined;
+  async function modelNow() {
+    if (!modelSeen || Date.now() - modelSeen.at > 30_000) modelSeen = { at: Date.now(), r: await reach(opts.modelUrl ?? process.env.MW_MODEL_URL ?? DEFAULT_MODEL) };
+    return modelSeen.r;
+  }
+
+  /** What the status screen shows. The folder and log paths are for this computer only. */
+  async function appStatus(req: IncomingMessage) {
+    const a = opts.app;
+    if (!a) return { ok: true, app: false };
+    const here = loopback(req);
+    const model = await modelNow();
+    return {
+      ok: true,
+      app: true,
+      running: true,
+      version: a.version,
+      build: a.build,
+      name: a.boxName,
+      phone: a.phone(),
+      port: a.port(),
+      addresses: a.phone() ? a.addresses() : [],
+      update: a.update(),
+      ocr: a.ocr(),
+      git: a.git(),
+      model: "model" in model ? model.model : null,
+      warnings: a.warnings(),
+      startAtLogin: here ? a.startAtLogin() : undefined,
+      dataDir: here ? a.dataDir : undefined,
+      logFile: here ? a.logFile : undefined,
+      sleep: "While this computer sleeps or is closed, phones cannot reach the archive. Keep it awake and plugged in while you are photographing.",
+    };
+  }
+
+  /** The packaged app's own acts: only the owner at the desk, never a paired phone. Each is on the audit log, with no value. */
+  async function appRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string) {
+    const a = opts.app;
+    if (!a) throw new DeskError(404, "This desk isn't running in the packaged app.");
+    if (tier !== "owner" || desk.deviceOf(token)) throw new DeskError(403, "That is done at the desk on the laptop, by the owner.");
+    const note = (action: string) => {
+      if (vaultExists(dir)) audit(dir, { who, tier, action });
+    };
+    if (method !== "POST") throw new DeskError(405, "Not a thing the desk does.");
+    const b = await readJson(req);
+    if (path === "app-stop") {
+      note("app-stop");
+      send(res, 200, { ok: true, summary: "The server is stopping. Everything is saved; start it again from the app." });
+      setTimeout(() => a.stop(), 200);
+      return;
+    }
+    if (path === "app-backup") {
+      const k = desk.key(token);
+      if (!k) throw new DeskError(423, "Sign in with the owner passcode to make a backup.");
+      mkdirSync(a.backupsDir, { recursive: true });
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+      const file = join(a.backupsDir, `${readMuseum(dir).museum?.slug ?? "collection"}-${stamp}.mwbackup`);
+      writeFileSync(file, makeBackup(dir, k), { mode: 0o600 });
+      note("backup");
+      return send(res, 200, { ok: true, summary: `Backup saved: ${file}`, file });
+    }
+    if (path === "app-phone") {
+      const on = b.on === true;
+      if (on && !desk.isOwnerPasscode(str(b.passcode, "your passcode"))) throw new DeskError(403, "That isn't the owner passcode.");
+      if (on === a.phone()) return send(res, 200, { ok: true, phone: on });
+      note(on ? "phone-access-on" : "phone-access-off");
+      // The listener is rebuilt (loopback only, or the network with a secure address); every pairing window goes with the old one and everyone signs in again.
+      send(res, 200, { ok: true, phone: on, summary: on ? "Phone access is on. This page will reload on the secure address." : "Phone access is off. The archive is on this computer only." });
+      setTimeout(() => void a.setPhone(on), 200);
+      return;
+    }
+    if (path === "app-login-item") {
+      a.setStartAtLogin(b.on === true);
+      note(b.on === true ? "start-at-login-on" : "start-at-login-off");
+      return send(res, 200, { ok: true, startAtLogin: a.startAtLogin() });
+    }
+    throw new DeskError(404, "No such thing here.");
+  }
+
   /** Who may reach what. The operator runs the archive but never the register; the family reads; the appraiser gets one report. */
   function allowed(tier: string, method: string, path: string): boolean {
     if (path === "logout" || path === "session" || path === "lock") return true;
     if (tier === "owner") return true;
     if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
     if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
-    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device)/.test(path);
+    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-)/.test(path);
   }
 
   /** The vault and the register: opened with the key this session holds, every act on the audit log. */
@@ -561,6 +664,31 @@ export function createMuseumServer(opts: ServeOptions) {
       setCookie(res, t, 12 * 3600);
       return send(res, 200, { ok: true });
     }
+    if (path === "app" && method === "GET") return send(res, 200, await appStatus(req));
+    if (path === "first-run" && method === "GET") {
+      // Only the packaged app has a wizard; the setup code is handed to the wizard on this computer alone, and only before the first passcode.
+      const a = opts.app;
+      return send(res, 200, { ok: true, app: !!a, configured: desk.configured, museum: isMuseum(dir), ...(a ? { boxName: a.boxName, version: a.version, warnings: a.warnings(), ocr: a.ocr(), git: a.git(), dataDir: loopback(req) ? a.dataDir : undefined } : {}), model: a ? "model" in (await modelNow()) : undefined });
+    }
+    if (path === "first-run" && method === "POST") {
+      const a = opts.app;
+      if (!a || !loopback(req)) throw new DeskError(403, "The first-run wizard runs on the computer that hosts the archive.");
+      if (desk.configured) throw new DeskError(409, "This archive is already set up. Sign in.");
+      const b = await readJson(req);
+      const title = str(b.title, "a name for the collection").trim();
+      const passcode = str(b.passcode, "a passcode");
+      if (passcode.length < 8) throw new DeskError(400, "A passcode needs at least eight characters.");
+      const who = str(b.name, "your name").trim().slice(0, 80);
+      if (typeof b.boxName === "string" && b.boxName.trim()) a.setBoxName(b.boxName.trim());
+      return await exclusive(async () => {
+        if (!isMuseum(dir)) makeMuseum(title, title, undefined, b.pack !== "general", who);
+        const t = desk.setUp(desk.setupCode, passcode, who, dir);
+        const recovery = vaultForCollection(t, passcode);
+        afterUnlock(desk.key(t));
+        setCookie(res, t, 12 * 3600);
+        return send(res, 200, { ok: true, ...(recovery ? { recovery } : {}) });
+      });
+    }
     if (path === "logout" && method === "POST") {
       pairing.stopFor(token);
       desk.signOut(token);
@@ -572,6 +700,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (!who) throw new DeskError(401, "Sign in at the desk first.");
     const tier = desk.tier(token)!;
     if (!allowed(tier, method, path)) throw new DeskError(403, tier === "appraiser" ? "This way in opens the insurance report and nothing else." : tier === "family" ? "This way in reads; it doesn't change anything." : "This way in doesn't reach the private register.");
+    if (path.startsWith("app-")) return appRoutes(req, res, path, method, token!, who, tier);
     const reg = registerRoutes(req, res, path, method, token!, who, tier);
     if (reg) return reg;
 
@@ -649,20 +778,8 @@ export function createMuseumServer(opts: ServeOptions) {
             }
             const name = str(b.name, "a name").trim();
             if (!name) throw new DeskError(400, "A museum needs a name.");
-            const repo = typeof b.repo === "string" && b.repo.trim() ? b.repo.trim() : undefined;
-            const log = new RunLog(true);
-            try {
-              init(name, { repo: repo && /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : undefined, title: typeof b.title === "string" && b.title.trim() ? b.title.trim() : undefined, dir, install: false, git: false }, log);
-            } catch (e) {
-              throw new DeskError(422, (e as Error).message);
-            }
-            museumScript(dir, "scripts/build-public.ts");
-            G.initRepo(dir, who, `Generate the museum (mw init ${name})`);
-            if (repo) {
-              G.setRemote(dir, repo);
-              desk.write({ ...desk.read(), remote: { repo } });
-            }
-            return { ok: true, summary: "Created the museum", log: log.lines };
+            const made = makeMuseum(name, typeof b.title === "string" && b.title.trim() ? b.title.trim() : undefined, typeof b.repo === "string" && b.repo.trim() ? b.repo.trim() : undefined, b.pack === "collector", who);
+            return { ok: true, summary: "Created the museum", log: made.log };
           }
           case "pull": {
             needMuseum();

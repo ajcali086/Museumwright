@@ -1,19 +1,338 @@
 # Running the collector archive from a laptop: client runbook
 
-For the owner. Plain steps, in order. The laptop hosts the archive on your home
-Wi-Fi; your Android phone pairs with it, photographs into it, and signs in with
-your fingerprint. Nothing here goes to the internet unless you choose to push to
-GitHub.
+For the owner. Plain steps, in order. You run one program, **Museumwright**,
+on a laptop. It keeps the collection on that laptop; your Android phone can
+pair with it, photograph into it, and sign in with your fingerprint. Nothing
+here goes to the internet unless you choose to push to GitHub.
 
-**What has and hasn't been tested.** Everything below on the laptop side is
-covered by automated tests (pairing, passkeys, sealed photographs and OCR,
-backup and restore, rotation). **A real Android phone, a real fingerprint
-sensor and phone-side `.local` name lookup have not been tried yet.** This
+You do not need Node, npm or a terminal. (The terminal way is Appendix A.)
+
+**What has and hasn't been tested.** The program, its first-run setup, pairing,
+passkeys, sealed photographs and OCR, backup and restore, and rotation are
+covered by automated tests, including a test that starts the packaged program
+itself. **A real Android phone, a real fingerprint sensor, phone-side `.local`
+name lookup and a real Windows firewall prompt have not been tried yet.** This
 runbook is also the first live test; Section 6 says what to do where it bites.
 
 ---
 
-## 1. Install and start (laptop on home Wi-Fi)
+## 1. Get it, start it, set it up
+
+### 1a. Download and open
+
+Download the file for your computer from the project's Releases page (or the
+build's artifacts):
+
+| Computer | File |
+|---|---|
+| Windows | `Museumwright-<version>-win-x64.exe` |
+| Mac (Apple chip / Intel) | `Museumwright-<version>-mac-arm64` / `-mac-x64` |
+| Linux | `Museumwright-<version>-linux-x64` |
+
+Put it anywhere you like (Desktop is fine) and double-click it. The program
+never writes into the folder it sits in; uninstalling is deleting the file
+(your collection is kept, see 1d).
+
+**Windows: the "unrecognized app" screen.** The program is not yet signed with a
+paid publisher certificate (a decision for the owner), so Windows shows:
+
+> **Windows protected your PC**
+> Microsoft Defender SmartScreen prevented an unrecognized app from starting.
+> Running this app might put your PC at risk.
+
+Click **More info**, then **Run anyway**. Your antivirus may also scan it for a
+few seconds the first time (it unpacks about 130 MB on first start). To be
+sure it is the file that was published, compare its checksum with the
+`.sha256` file next to it (`certutil -hashfile <file> SHA256`).
+
+**Mac:** if it says it "can't be opened because it is from an unidentified
+developer", right-click the file → **Open** → **Open**.
+
+A black window opens and stays open: **that window is the server. Closing it
+stops the server.** Your browser opens on the desk and, if one is installed, a
+small app-style window shows the **Status** screen (running or not, the version,
+whether a newer version exists, phone access, Back up now, and **Stop server**).
+Opening Museumwright again while it runs just brings up the same desk; it never
+starts a second copy.
+
+### 1b. The setup wizard (first run only)
+
+The desk opens on **Welcome to Museumwright** and walks you through, with no
+files to edit:
+
+1. **Welcome.** Shows exactly where your collection will live, and says in plain
+   words what this computer has and lacks (see 1e). It warns if that folder is
+   inside OneDrive, iCloud, Dropbox or similar, which would keep copies.
+2. **Details.** Name the collection, the name phones will use for this computer (its own name with `.local`, e.g. `museum.local`; keep it, fingerprint sign-in is tied to it), your name (decisions are recorded under
+   it), what you are keeping (**Items I own**, the collector pack, is chosen for
+   you), and an **owner passcode**, typed twice. Make it long. It protects
+   everything.
+3. **Your recovery code.** Shown once. **Print this page** or write it on paper;
+   the button to continue stays off until you tick that you wrote it down and
+   type its last group back. It is the only other way in, and nobody can
+   recover it for you.
+4. **Phone access (optional).** Skip it. You can turn it on later from Status.
+
+### 1c. Phone access, on and off
+
+Phone access is **off every time Museumwright starts**: the archive answers on
+this computer only. Turn it on from **Status → Phone access** (it asks for the
+owner passcode, and says it opens the sign-in page to everyone on your Wi-Fi, so
+use a network you trust, such as home). Turning it on restarts the server on
+your network with a secure address (`https://<name>.local:8787`).
+
+**Windows Firewall will ask once.** The prompt reads:
+
+> **Windows Defender Firewall has blocked some features of this app**
+> Allow Museumwright box (museumwright-box.exe) to communicate on these networks:
+> ☑ Private networks, such as my home or work network
+> ☐ Public networks, such as those in airports and coffee shops (not recommended)
+
+Leave **Private networks** ticked and **Public networks** unticked, then **Allow
+access**. If you pick Cancel, phones cannot reach the archive; turn phone access
+off and on again to see the prompt again.
+
+Turning phone access **off** puts the server back on this computer only, closes
+any open pairing window and signs every phone out until you turn it on again.
+Then continue at Section 2 (the name), Section 3 (certificate) and Section 4
+(pairing).
+
+### 1d. Where things live
+
+| What | Where |
+|---|---|
+| Your collection (back this folder up) | `Documents\Museumwright Collection` (`Collection` = the museum, `Backups` = sealed backups) |
+| The program's own settings, log, secure-connection files | Windows `%LOCALAPPDATA%\Museumwright`; Mac `~/Library/Application Support/Museumwright`; Linux `~/.local/share/museumwright` |
+| The log | `logs/museumwright.log` in that folder: what the program did, never collection text, photograph words, values or passcodes |
+
+Status shows both paths. **Uninstalling never touches your collection.** To
+remove the unpacked program files as well, run the program from a terminal with
+`--uninstall` (it prints your collection's location and that it was left alone;
+add `--yes` to delete the unpacked cache). Then delete the file.
+
+**Moving the collection folder** (e.g. to another drive): stop the server, move
+the whole folder, then start Museumwright from a shortcut whose Target ends with
+`--data "<the new folder>"`; it remembers the new place. If your Documents
+folder is inside OneDrive, consider moving the collection out of it.
+
+### 1e. What this computer has, in plain words
+
+- **No text reader (OCR).** The program does not bundle `tesseract`. Without it
+  photographs still go in and are kept sealed, but no words are read off them,
+  so no fields are suggested. The wizard and Status say so; they are not hidden.
+  To add it: Windows install tesseract (UB Mannheim build) and make sure it is
+  on the PATH; Mac `brew install tesseract`; Linux `sudo apt install
+  tesseract-ocr`. A decision on bundling it is the owner's.
+- **No suggestion model connected.** Photographs go in as private drafts with no
+  suggested fields until one is set up.
+- **git.** Windows: included in the program. Mac/Linux: uses the git already on
+  the computer, and says so if there is none (changes then aren't kept in
+  history).
+
+### 1f. Everyday use
+
+- **Sleep or closing the lid** pauses the server. Phones lose the page until
+  the laptop wakes (and sometimes a few seconds after). While pairing or
+  photographing, keep the laptop awake (open, or "prevent sleep when plugged
+  in"). The desk locks itself after 15 minutes idle; that is normal.
+- **Start at login** is a tick-box on Status. It is **off** unless you turn it on.
+- **Updates.** The program asks GitHub once a day for the newest release number
+  and tells you on Status. It sends nothing about your collection, never
+  downloads or installs anything on its own, and can be turned off by starting it
+  with `--no-update-check`. To update, download the new file and replace the old
+  one; your collection is untouched.
+- **If it won't start**, the window says why in plain words (port 8787 in use,
+  the collection folder locked or read-only, disk full) and where the log is.
+- **Stop.** Status → **Stop server** (asks to confirm), or Ctrl+C in the window,
+  or close the window. Nothing is lost; everything is saved as you go.
+- **Status window / tray.** There is no tray icon yet (it needs a native helper
+  and is an owner decision); the Status screen and the black window are the
+  controls.
+
+---
+
+## 2. The HTTPS name, and why that name
+
+Use **one name, always: `museum.local`** (or whatever you set in step 2).
+
+- Phones only allow the camera and fingerprint sign-in on a secure (`https`)
+  address, and a passkey is bound to the *name* in the address. It will not work
+  on a bare number like `192.168.1.20`.
+- A `.local` name is answered by the laptop itself, so it keeps working when the
+  numeric address changes.
+- The name must be the laptop's real hostname (step 2). A made-up name the
+  laptop doesn't answer to would simply not be found by the phone.
+- **Do not change the name later.** Fingerprint sign-ins (passkeys) are tied to
+  it. Changing it means pairing the phone again (Section 6).
+- The box's own certificate authority is limited to this name and private
+  home-network addresses, so even if its key leaked it could not vouch for any
+  other website.
+
+---
+
+## 3. Install the certificate on Android
+
+The laptop made its own small certificate authority. The phone must trust it
+once so `https://museum.local:8787` counts as secure. This is on **Android**; menu
+names vary a little by make.
+
+1. On the laptop: desk → **Phones** → **Add a phone**. The panel shows
+   *"1. Trust this computer, once"* and an address ending `/desk/ca.crt`.
+2. On the phone, open **Chrome** and type that address
+   (`https://museum.local:8787/desk/ca.crt`).
+   - **Expected warning:** Chrome says *"Your connection is not private"* /
+     `NET::ERR_CERT_AUTHORITY_INVALID`. That is correct: the phone doesn't trust
+     the laptop yet. Tap **Advanced → Proceed to museum.local (unsafe)**. This is
+     the only time you will do it.
+   - A file named `museumwright-local-ca.crt` downloads. (If Chrome says it
+     can't download over an insecure connection, use the numeric address from
+     the desk panel just for this file.)
+3. Open **Settings → Security & privacy → More security settings → Encryption &
+   credentials → Install a certificate → CA certificate** (on some phones:
+   Settings → Security → Install from storage / Install certificates).
+   - **Expected warning:** *"Your data won't be private."* Tap **Install
+     anyway**. It is expected: it says a certificate authority can vouch for
+     websites. This one was made by your laptop, only vouches for the laptop's
+     name and home addresses, and can be removed again.
+   - Confirm with your screen lock, then choose `museumwright-local-ca.crt`
+     from Downloads. You'll see *"CA certificate installed"*.
+4. Back in Chrome, open `https://museum.local:8787/desk/`. **Good looks like:**
+   the padlock, no warning, and the desk's sign-in page.
+   - If a warning remains, close Chrome fully and reopen it.
+   - **Not expected:** warnings for any other website. Stop and ask if you see
+     that.
+
+To remove it later: Settings → Security & privacy → More security settings →
+Encryption & credentials → User credentials → *Museumwright local CA* → Remove.
+
+---
+
+## 4. Pair the phone with your fingerprint
+
+Pairing needs the owner passcode at the laptop; the phone never sees it.
+
+1. **Laptop:** sign in as owner → **Phones** → **Add a phone**. The desk shows a
+   code (like `K7QD-4MXA`), the address to open on the phone, and a countdown
+   ("Closes in 5:00"). The code works **once** and closes after five minutes or
+   three wrong tries.
+2. **Phone:** open `https://museum.local:8787/desk/` (or tap the address shown).
+   You see **"Pair this phone"**: *Pairing code* and *What to call this phone*.
+   Type the code, name it (e.g. "Angie's Pixel"), tap **Pair this phone**.
+3. **Phone:** Android asks for your **fingerprint** (or face / screen lock) to
+   create a passkey. Do it. **Good looks like:** the phone shows *"<name> is
+   paired. From now on this phone signs in with your fingerprint…"*.
+   - If it says instead *"Paired. This connection wasn't secure enough to hand
+     this phone the key…"*, you are not on the https name; redo Sections 2–3.
+4. **Laptop:** the panel changes to *"<name> is paired. The code has been used
+   and is closed"*, and the phone appears in the **Phones** list.
+5. **Test it:** close the phone's browser, reopen
+   `https://museum.local:8787/desk/`, tap **Sign in with fingerprint**, touch the
+   sensor. **Good looks like:** you're in as owner, with the collection screen.
+   Wrong finger → refused; the passcode always still works.
+
+A phone session is the owner's but cannot pair other phones, set people's
+passcodes, change the key or revoke; those need the passcode at the desk.
+
+---
+
+## 5. First collection upload, end to end
+
+On the phone, signed in.
+
+1. **Take a photo.** The collection screen opens on a big **Take a photo**
+   button. Tap it, photograph a card or item (flat, evenly lit, label readable),
+   accept. **Good looks like:** a new item appears at once, a private draft
+   ("Saved as a private draft"), with its photograph. No form to fill in.
+2. **Photograph the back.** The screen offers **Photograph the back**: tap and
+   shoot, and it joins the *same* item. If it was a different item, tap **No,
+   next item**. **Check:** the item shows 2 photographs, not 2 items.
+3. **Chips.** Under the item, small proposed values appear (for a card:
+   player, year, set, grader), each with the words it was read from. **Good
+   looks like:** values that really are on the card. A wrong one is fixed by
+   editing the field or dismissing the chip. Private things (price, value,
+   certificate number, where it is kept) are **never** proposed as chips; you
+   type those yourself under the item's **Private register**.
+   - A value read in **two** places (front and back) gets *"agrees in 2
+     places"*. **Keep the N that agree in 2 places** keeps only those. Anything
+     else you keep one at a time. (The words are never claimed "verified"; they
+     are machine-read.)
+4. **Check privacy before showing.** Items start **Private**. Look at the
+   public site (`https://museum.local:8787/`): the item must **not** be there.
+5. **Show / hide.** On the item, set visibility to **Show on the site** (or
+   **Show, no values**). The desk first warns that once shown and pushed to
+   GitHub, history keeps a copy of the photographs and public details: read it,
+   then confirm. **Good looks like:** the item and its public fields (never
+   price, value, certificate number, location, or the words read off the
+   photograph) on the public page, with stripped copies of the photographs.
+   Set it back to **Private**: it disappears from the site and the copies are
+   deleted. (The original always stays, sealed.)
+6. **Back it up now** (Section 7). The banner "on this computer only until
+   encrypted backup is set up" stays until you do.
+
+**What the sealed words mean for you.** Words read off a photograph are sealed
+with the photograph the moment they're read, even while the desk is locked, and
+only you (owner) and family sessions can read them. An operator or appraiser
+login sees the proposed values but never the words.
+
+---
+
+## 6. Known limits, and what to do if each bites
+
+| Limit | What you'll see | What to do |
+|---|---|---|
+| **Revoking a phone re-pairs the others.** Revoke changes the vault key so nothing the revoked phone kept opens anything. | After a revoke, another paired phone's fingerprint sign-in still works, but it can't open private details (and says to pair again). | On that phone: sign in with the passcode, then **Phones → Add a phone** to pair it again. Revoke a *lost* phone at once; the re-pairing is the price of the safety. |
+| **Old-format backups don't restore.** A backup made by an early build (before key rotation / the current vault format) is not read by current restore. | `mw restore` refuses with a plain message and writes nothing. | Make a **fresh backup now**, with this build, and keep that. Test the restore once on a spare folder (Section 7). |
+| **PRF fallback.** Some phones don't offer the passkey feature (PRF) that locks the phone's saved key to your fingerprint. | Pairing still succeeds; the phone keeps its key with a browser-held key instead. The box still refuses sign-in without the fingerprint. | Nothing to do. If you'd rather not keep a key on the phone, revoke it and use the passcode there. |
+| **Passkeys are tied to the box's name.** | After a rename (or opening by a number) the fingerprint button fails or "isn't paired". | Go back to the original name, or revoke and pair the phone again under the new name (the certificate must also be re-trusted if the name is new to the CA; the desk says so on start). |
+| **Git history still holds pre-seal OCR.** Words read off photographs by older builds were kept in the item records, and history keeps that text. | A note on **Register**: *"Words read from photographs… the git history still holds that older text."* | Nothing breaks. Don't push that repository to a public GitHub until you've decided whether to start its history fresh (a decision for you, since rewriting history is destructive). New items since sealing leave nothing in history. |
+| **No vision model yet.** Only text OCR; nothing looks at the picture to say what it is. | Chips only appear when the words are readable; a plain photo with no words proposes nothing. | Type fields by hand, or retake a closer photo of the label. |
+| **Name doesn't resolve** on the phone (page opens on the laptop, not the phone). | "Site can't be reached" for `museum.local`. | Same Wi-Fi? Not a guest network? Laptop awake? Try the numeric address once (no fingerprint on it) to prove the desk is up. If only the name fails, the phone isn't resolving `.local`: tell the designer; the fix is a router-side name (a fixed address and DNS name for the laptop), not a code change. |
+| **The intake folder holds an uploaded photograph in the clear until ingest finishes.** | Nothing visible. | Don't power off mid-upload; the desk's state folder (the program's state folder (Section 1d)) is on this laptop only. |
+| **Sleep or Wi-Fi switch** | The desk window shows errors or the phone loses the page. | Wake the laptop; if the address changed, stop and start the server again (Section 1). |
+
+---
+
+## 7. Stop, back up sealed, restore
+
+**Stop the server.** Status → **Stop server**. Nothing is lost; everything is
+saved as you go. Start it again by opening Museumwright.
+
+**Back up (sealed).** Status → **Back up now** (it saves into `Documents\Museumwright Collection\Backups`), or Desk → **Register** → **Encrypted backup** → **Make a
+backup**. It makes `collection-private.mwbackup`: every photograph, the words
+read off them, and every private detail, sealed. It shows nothing without your
+owner passcode or recovery code. **Good looks like:** the banner changes to
+*"Last encrypted backup: <date>"*. Copy the file somewhere off the laptop (a
+USB stick, another computer). Make a new one after each session of adding items.
+
+**What the backup doesn't hold:** the public parts (records and slice) live in
+git: `mw sync` pushes them to GitHub (only after you've read the history
+warning above).
+
+**Restore** (new laptop, or after a disaster):
+1. Get the museum itself back: `git clone <your repo> my-collection` (or copy
+   the folder). It has no `private/` folder; that is expected.
+2. Restore the sealed files into it, giving the owner passcode (or the recovery
+   code):
+   ```
+   MW_PASSCODE='your owner passcode' mw restore collection-private.mwbackup --into my-collection
+   ```
+   or `MW_RECOVERY='XXXX-XXXX-…'` for the recovery code. **Good looks like:**
+   *"Restored N files into …/private. Open the desk there and sign in with the
+   passcode."* A wrong passcode writes nothing, and says so.
+3. Start Museumwright (Section 1) pointing at it (`--data`), and sign in. Phones must be paired again on a new
+   laptop, and the new laptop makes its own certificate authority: install it on
+   the phone again (Section 3).
+
+**If you lose both the passcode and the recovery code,** the sealed material
+cannot be opened by anyone, by design.
+
+---
+
+## Appendix A. The terminal way (for the designer, or if the program can't run)
+
+This is the same software run from source. It needs Node 22.6 or newer, git and
+(for reading words off photographs) `tesseract`. In the commands below the desk
+uses port 8080, not 8787; replace 8787 with 8080 in the addresses above.
 
 You need: Node 22.6 or newer, git, and (for reading words off photographs)
 `tesseract`. Phone and laptop on the **same Wi-Fi network** (not a guest
@@ -79,180 +398,3 @@ on the laptop), see Section 6, "name doesn't resolve".
 
 **Keep the laptop awake** while using the phone: lid open, or "prevent sleep
 when plugged in". The desk locks itself after 15 minutes idle; that is normal.
-
----
-
-## 2. The HTTPS name, and why that name
-
-Use **one name, always: `museum.local`** (or whatever you set in step 2).
-
-- Phones only allow the camera and fingerprint sign-in on a secure (`https`)
-  address, and a passkey is bound to the *name* in the address. It will not work
-  on a bare number like `192.168.1.20`.
-- A `.local` name is answered by the laptop itself, so it keeps working when the
-  numeric address changes.
-- The name must be the laptop's real hostname (step 2). A made-up name the
-  laptop doesn't answer to would simply not be found by the phone.
-- **Do not change the name later.** Fingerprint sign-ins (passkeys) are tied to
-  it. Changing it means pairing the phone again (Section 6).
-- The box's own certificate authority is limited to this name and private
-  home-network addresses, so even if its key leaked it could not vouch for any
-  other website.
-
----
-
-## 3. Install the certificate on Android
-
-The laptop made its own small certificate authority. The phone must trust it
-once so `https://museum.local:8080` counts as secure. This is on **Android**; menu
-names vary a little by make.
-
-1. On the laptop: desk → **Phones** → **Add a phone**. The panel shows
-   *"1. Trust this computer, once"* and an address ending `/desk/ca.crt`.
-2. On the phone, open **Chrome** and type that address
-   (`https://museum.local:8080/desk/ca.crt`).
-   - **Expected warning:** Chrome says *"Your connection is not private"* /
-     `NET::ERR_CERT_AUTHORITY_INVALID`. That is correct: the phone doesn't trust
-     the laptop yet. Tap **Advanced → Proceed to museum.local (unsafe)**. This is
-     the only time you will do it.
-   - A file named `museumwright-local-ca.crt` downloads. (If Chrome says it
-     can't download over an insecure connection, use the numeric address from
-     the desk panel just for this file.)
-3. Open **Settings → Security & privacy → More security settings → Encryption &
-   credentials → Install a certificate → CA certificate** (on some phones:
-   Settings → Security → Install from storage / Install certificates).
-   - **Expected warning:** *"Your data won't be private."* Tap **Install
-     anyway**. It is expected: it says a certificate authority can vouch for
-     websites. This one was made by your laptop, only vouches for the laptop's
-     name and home addresses, and can be removed again.
-   - Confirm with your screen lock, then choose `museumwright-local-ca.crt`
-     from Downloads. You'll see *"CA certificate installed"*.
-4. Back in Chrome, open `https://museum.local:8080/desk/`. **Good looks like:**
-   the padlock, no warning, and the desk's sign-in page.
-   - If a warning remains, close Chrome fully and reopen it.
-   - **Not expected:** warnings for any other website. Stop and ask if you see
-     that.
-
-To remove it later: Settings → Security & privacy → More security settings →
-Encryption & credentials → User credentials → *Museumwright local CA* → Remove.
-
----
-
-## 4. Pair the phone with your fingerprint
-
-Pairing needs the owner passcode at the laptop; the phone never sees it.
-
-1. **Laptop:** sign in as owner → **Phones** → **Add a phone**. The desk shows a
-   code (like `K7QD-4MXA`), the address to open on the phone, and a countdown
-   ("Closes in 5:00"). The code works **once** and closes after five minutes or
-   three wrong tries.
-2. **Phone:** open `https://museum.local:8080/desk/` (or tap the address shown).
-   You see **"Pair this phone"**: *Pairing code* and *What to call this phone*.
-   Type the code, name it (e.g. "Angie's Pixel"), tap **Pair this phone**.
-3. **Phone:** Android asks for your **fingerprint** (or face / screen lock) to
-   create a passkey. Do it. **Good looks like:** the phone shows *"<name> is
-   paired. From now on this phone signs in with your fingerprint…"*.
-   - If it says instead *"Paired. This connection wasn't secure enough to hand
-     this phone the key…"*, you are not on the https name; redo Sections 2–3.
-4. **Laptop:** the panel changes to *"<name> is paired. The code has been used
-   and is closed"*, and the phone appears in the **Phones** list.
-5. **Test it:** close the phone's browser, reopen
-   `https://museum.local:8080/desk/`, tap **Sign in with fingerprint**, touch the
-   sensor. **Good looks like:** you're in as owner, with the collection screen.
-   Wrong finger → refused; the passcode always still works.
-
-A phone session is the owner's but cannot pair other phones, set people's
-passcodes, change the key or revoke; those need the passcode at the desk.
-
----
-
-## 5. First collection upload, end to end
-
-On the phone, signed in.
-
-1. **Take a photo.** The collection screen opens on a big **Take a photo**
-   button. Tap it, photograph a card or item (flat, evenly lit, label readable),
-   accept. **Good looks like:** a new item appears at once, a private draft
-   ("Saved as a private draft"), with its photograph. No form to fill in.
-2. **Photograph the back.** The screen offers **Photograph the back**: tap and
-   shoot, and it joins the *same* item. If it was a different item, tap **No,
-   next item**. **Check:** the item shows 2 photographs, not 2 items.
-3. **Chips.** Under the item, small proposed values appear (for a card:
-   player, year, set, grader), each with the words it was read from. **Good
-   looks like:** values that really are on the card. A wrong one is fixed by
-   editing the field or dismissing the chip. Private things (price, value,
-   certificate number, where it is kept) are **never** proposed as chips; you
-   type those yourself under the item's **Private register**.
-   - A value read in **two** places (front and back) gets *"agrees in 2
-     places"*. **Keep the N that agree in 2 places** keeps only those. Anything
-     else you keep one at a time. (The words are never claimed "verified"; they
-     are machine-read.)
-4. **Check privacy before showing.** Items start **Private**. Look at the
-   public site (`https://museum.local:8080/`): the item must **not** be there.
-5. **Show / hide.** On the item, set visibility to **Show on the site** (or
-   **Show, no values**). The desk first warns that once shown and pushed to
-   GitHub, history keeps a copy of the photographs and public details: read it,
-   then confirm. **Good looks like:** the item and its public fields (never
-   price, value, certificate number, location, or the words read off the
-   photograph) on the public page, with stripped copies of the photographs.
-   Set it back to **Private**: it disappears from the site and the copies are
-   deleted. (The original always stays, sealed.)
-6. **Back it up now** (Section 7). The banner "on this computer only until
-   encrypted backup is set up" stays until you do.
-
-**What the sealed words mean for you.** Words read off a photograph are sealed
-with the photograph the moment they're read, even while the desk is locked, and
-only you (owner) and family sessions can read them. An operator or appraiser
-login sees the proposed values but never the words.
-
----
-
-## 6. Known limits, and what to do if each bites
-
-| Limit | What you'll see | What to do |
-|---|---|---|
-| **Revoking a phone re-pairs the others.** Revoke changes the vault key so nothing the revoked phone kept opens anything. | After a revoke, another paired phone's fingerprint sign-in still works, but it can't open private details (and says to pair again). | On that phone: sign in with the passcode, then **Phones → Add a phone** to pair it again. Revoke a *lost* phone at once; the re-pairing is the price of the safety. |
-| **Old-format backups don't restore.** A backup made by an early build (before key rotation / the current vault format) is not read by current restore. | `mw restore` refuses with a plain message and writes nothing. | Make a **fresh backup now**, with this build, and keep that. Test the restore once on a spare folder (Section 7). |
-| **PRF fallback.** Some phones don't offer the passkey feature (PRF) that locks the phone's saved key to your fingerprint. | Pairing still succeeds; the phone keeps its key with a browser-held key instead. The box still refuses sign-in without the fingerprint. | Nothing to do. If you'd rather not keep a key on the phone, revoke it and use the passcode there. |
-| **Passkeys are tied to the box's name.** | After a rename (or opening by a number) the fingerprint button fails or "isn't paired". | Go back to the original name, or revoke and pair the phone again under the new name (the certificate must also be re-trusted if the name is new to the CA; the desk says so on start). |
-| **Git history still holds pre-seal OCR.** Words read off photographs by older builds were kept in the item records, and history keeps that text. | A note on **Register**: *"Words read from photographs… the git history still holds that older text."* | Nothing breaks. Don't push that repository to a public GitHub until you've decided whether to start its history fresh (a decision for you, since rewriting history is destructive). New items since sealing leave nothing in history. |
-| **No vision model yet.** Only text OCR; nothing looks at the picture to say what it is. | Chips only appear when the words are readable; a plain photo with no words proposes nothing. | Type fields by hand, or retake a closer photo of the label. |
-| **Name doesn't resolve** on the phone (page opens on the laptop, not the phone). | "Site can't be reached" for `museum.local`. | Same Wi-Fi? Not a guest network? Laptop awake? Try the numeric address once (no fingerprint on it) to prove the desk is up. If only the name fails, the phone isn't resolving `.local`: tell the designer; the fix is a router-side name (a fixed address and DNS name for the laptop), not a code change. |
-| **The intake folder holds an uploaded photograph in the clear until ingest finishes.** | Nothing visible. | Don't power off mid-upload; the desk's state folder (`~/.local/state/museumwright/…`) is on this laptop only. |
-| **Sleep or Wi-Fi switch** | The desk window shows errors or the phone loses the page. | Wake the laptop; if the address changed, restart the desk (Section 1). |
-
----
-
-## 7. Stop, back up sealed, restore
-
-**Stop the desk.** In the window running it press **Ctrl+C**. Nothing is lost;
-everything is saved as you go. Restart with the same command from Section 1.
-
-**Back up (sealed).** Desk → **Register** → **Encrypted backup** → **Make a
-backup**. It downloads `collection-private.mwbackup`: every photograph, the words
-read off them, and every private detail, sealed. It shows nothing without your
-owner passcode or recovery code. **Good looks like:** the banner changes to
-*"Last encrypted backup: <date>"*. Copy the file somewhere off the laptop (a
-USB stick, another computer). Make a new one after each session of adding items.
-
-**What the backup doesn't hold:** the public parts (records and slice) live in
-git: `mw sync` pushes them to GitHub (only after you've read the history
-warning above).
-
-**Restore** (new laptop, or after a disaster):
-1. Get the museum itself back: `git clone <your repo> my-collection` (or copy
-   the folder). It has no `private/` folder; that is expected.
-2. Restore the sealed files into it, giving the owner passcode (or the recovery
-   code):
-   ```
-   MW_PASSCODE='your owner passcode' mw restore collection-private.mwbackup --into my-collection
-   ```
-   or `MW_RECOVERY='XXXX-XXXX-…'` for the recovery code. **Good looks like:**
-   *"Restored N files into …/private. Open the desk there and sign in with the
-   passcode."* A wrong passcode writes nothing, and says so.
-3. Start the desk (Section 1) and sign in. Phones must be paired again on a new
-   laptop, and the new laptop makes its own certificate authority: install it on
-   the phone again (Section 3).
-
-**If you lose both the passcode and the recovery code,** the sealed material
-cannot be opened by anyone, by design.

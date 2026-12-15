@@ -38,7 +38,7 @@ type Command = {
   run: (pos: string[], flags: Flags) => Promise<number>;
 };
 
-const BOOLEAN = new Set(["help", "yes", "verbose", "propose", "commit"]);
+const BOOLEAN = new Set(["help", "yes", "verbose", "propose", "commit", "print-data", "no-browser", "at-login", "no-update-check"]);
 
 function parseArgs(argv: string[]) {
   const pos: string[] = [];
@@ -292,6 +292,22 @@ const COMMANDS: Record<string, Command> = {
     },
   },
 
+  app: {
+    summary: "the packaged app: open the archive with a wizard, a status screen and phone access as a switch",
+    usage: "mw app [--data <folder>] [--port <n>]",
+    examples: ["mw app"],
+    options: [
+      ["--data <folder>", "where the collection lives (default: Documents/Museumwright Collection)"],
+      ["--port <n>", "the port (default 8787; phones pair to it, so keep it)"],
+      ["--no-browser", "don't open a browser or window"],
+      ["--at-login", "started by the login item: no browser"],
+    ],
+    run: async (_pos, _flags) => {
+      const { runApp } = await import("./app.ts");
+      return runApp(process.argv.slice(process.argv.indexOf("app") + 1));
+    },
+  },
+
   restore: {
     summary: "bring a sealed backup of the private register back, into an empty museum folder",
     usage: "mw restore <backup-file> --into <museum-folder>",
@@ -446,6 +462,7 @@ async function doctor(flags: Flags): Promise<number> {
 function overview() {
   console.log("mw builds a museum's archive.\n");
   for (const [name, c] of Object.entries(COMMANDS)) {
+    if (name === "app") continue; // the packaged app's own door, named in the runbook
     if (name === "doctor") console.log("");
     console.log(`  ${c.usage.replace(/^mw /, "mw ").padEnd(20)} ${c.summary}`);
   }
