@@ -46,6 +46,9 @@ export type MuseumRecord = {
   rights_holder?: string;
   /** private | public | public-no-value. None means public. A private record, and what rests only on it, is left out of the public slice. */
   visibility?: "private" | "public" | "public-no-value";
+  /** A type the museum's pack declares, and its typed fields. */
+  subtype?: string;
+  fields?: Record<string, unknown>;
   held: boolean;
   status: "verified" | "unverified" | "not-held";
   media?: string[];
@@ -179,6 +182,10 @@ export type Museum = {
   rights_holder: string;
   status: string;
   text_freeze: boolean;
+  /** The pack (packs/<name>.json) that declares record types and fields. */
+  pack?: string;
+  /** "strip": public images carry no metadata (originals are kept in private/). None: held as received. */
+  media_policy?: "verbatim" | "strip";
   schema_version: number;
 };
 

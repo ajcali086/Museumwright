@@ -7,6 +7,7 @@
  * file to that list.
  */
 import { readFolder, readJson } from "./files.ts";
+import { loadPack, privateFieldNames } from "./pack.ts";
 
 export const PUBLIC_FOLDERS = ["src/model/records", "src/model/entities", "src/model/questions", "src/model/both-stand"] as const;
 export const PUBLIC_FILES = ["src/model/museum.json", "src/model/evidence.json", "src/model/links.json"] as const;
@@ -38,13 +39,18 @@ export function publicSlice(base: URL) {
     readFolder(base, dir).map((f) => f.data as Row),
   );
   const [museum, allEvidence, allLinks] = PUBLIC_FILES.map((path) => readJson<unknown>(base, path, null));
+  const secret = privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack));
   const hidden = new Set(allRecords.filter((r) => r.visibility === HIDDEN).map((r) => String(r.id)));
   const out = (id: unknown) => typeof id === "string" && hidden.has(recordOf(id));
   const cites = (c: unknown) => out((c as { span?: string } | undefined)?.span);
 
   const records = allRecords
     .filter((r) => !hidden.has(String(r.id)))
-    .map(({ private: _private, ...r }) => (out(r.found_in) || out(r.follows) ? { ...r, found_in: out(r.found_in) ? undefined : r.found_in, follows: out(r.follows) ? undefined : r.follows } : r));
+    .map(({ private: _private, ...r }) => {
+      const f = r.fields as Record<string, unknown> | undefined;
+      return f ? { ...r, fields: Object.fromEntries(Object.entries(f).filter(([k]) => !secret.has(k))) } : r;
+    })
+    .map((r) => (out(r.found_in) || out(r.follows) ? { ...r, found_in: out(r.found_in) ? undefined : r.found_in, follows: out(r.follows) ? undefined : r.follows } : r));
   const entities = allEntities.flatMap((e) => {
     const anchors = (e.anchors as string[] | undefined) ?? [];
     const kept = anchors.filter((a) => !out(a));

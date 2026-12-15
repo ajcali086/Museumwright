@@ -135,7 +135,10 @@ Changed or added:
 0. **Pilot** one real collection with today's tools, operator-run, to see
    whether anyone pays before the upload screen exists.
 1. Core: visibility, private storage, metadata stripping, pack-declared
-   fields. (Started: see the repository history.)
+   fields. **Done** (visibility; `media_policy: strip` with originals in
+   `private/originals`; packs, with private fields held out of the repository
+   and the slice). Still to come in step 4: the encrypted private register
+   that reads and writes `private/fields`.
 2. OCR spans and the field proposal kind.
 3. Upload screen and chips.
 4. Private register, encryption, tiers, pairing.

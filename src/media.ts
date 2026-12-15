@@ -1,0 +1,121 @@
+/**
+ * Metadata off a public image. A phone photograph carries where it was taken
+ * (GPS), when, and on what; a collection's public site must not. `stripMetadata`
+ * removes EXIF, XMP, IPTC and text chunks from a JPEG, PNG or WebP, byte
+ * for byte otherwise: the picture is not re-encoded. A JPEG's orientation is
+ * the one thing kept, as a minimal EXIF of its own, or a phone's portrait
+ * photograph would show on its side. Anything else (a PDF, a TIFF) is
+ * returned unchanged: it is not a public image.
+ */
+const u16 = (b: Uint8Array, at: number) => (b[at] << 8) | b[at + 1];
+const u32 = (b: Uint8Array, at: number) => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
+const ascii = (b: Uint8Array, at: number, n: number) => String.fromCharCode(...b.subarray(at, at + n));
+const cat = (parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) (out.set(p, at), (at += p.length));
+  return out;
+};
+
+/** The orientation (1 to 8) in an EXIF block's TIFF part, if it has one. */
+function orientationOf(tiff: Uint8Array): number | undefined {
+  if (tiff.length < 8) return undefined;
+  const le = tiff[0] === 0x49;
+  const r16 = (at: number) => (le ? tiff[at] | (tiff[at + 1] << 8) : u16(tiff, at));
+  const r32 = (at: number) => (le ? (tiff[at] | (tiff[at + 1] << 8) | (tiff[at + 2] << 16) | (tiff[at + 3] << 24)) >>> 0 : u32(tiff, at));
+  const ifd = r32(4);
+  if (ifd + 2 > tiff.length) return undefined;
+  const n = r16(ifd);
+  for (let i = 0; i < n; i++) {
+    const e = ifd + 2 + i * 12;
+    if (e + 12 > tiff.length) break;
+    if (r16(e) === 0x0112) {
+      const v = r16(e + 8);
+      return v >= 1 && v <= 8 ? v : undefined;
+    }
+  }
+  return undefined;
+}
+
+/** A whole APP1 segment holding only the orientation. */
+function orientationSegment(orientation: number): Uint8Array {
+  const tiff = Uint8Array.from([0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0]);
+  const body = cat([new TextEncoder().encode("Exif\0\0"), tiff]);
+  return cat([Uint8Array.from([0xff, 0xe1, (body.length + 2) >> 8, (body.length + 2) & 0xff]), body]);
+}
+
+function stripJpeg(b: Uint8Array): Uint8Array {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return b;
+  const keep: Uint8Array[] = [b.subarray(0, 2)];
+  let orientation: number | undefined;
+  let at = 2;
+  while (at + 4 <= b.length) {
+    if (b[at] !== 0xff) break;
+    const marker = b[at + 1];
+    if (marker === 0xda || marker === 0xd9) break; // scan data (or end): the rest is picture
+    const len = u16(b, at + 2);
+    const seg = b.subarray(at, at + 2 + len);
+    const head = ascii(b, at + 4, 6);
+    const exif = marker === 0xe1 && head === "Exif\0\0";
+    const xmp = marker === 0xe1 && ascii(b, at + 4, 4) === "http";
+    const iptc = marker === 0xed; // Photoshop IRB, where IPTC lives
+    const comment = marker === 0xfe;
+    if (exif) orientation ??= orientationOf(b.subarray(at + 10, at + 2 + len));
+    if (!exif && !xmp && !iptc && !comment) keep.push(seg);
+    at += 2 + len;
+  }
+  keep.push(b.subarray(at));
+  if (orientation && orientation !== 1) keep.splice(1, 0, orientationSegment(orientation));
+  return cat(keep);
+}
+
+const PNG_DROP = new Set(["eXIf", "tEXt", "iTXt", "zTXt", "tIME"]);
+function stripPng(b: Uint8Array): Uint8Array {
+  if (ascii(b, 1, 3) !== "PNG") return b;
+  const keep: Uint8Array[] = [b.subarray(0, 8)];
+  let at = 8;
+  while (at + 12 <= b.length) {
+    const len = u32(b, at);
+    const type = ascii(b, at + 4, 4);
+    const end = at + 12 + len;
+    if (!PNG_DROP.has(type)) keep.push(b.subarray(at, end));
+    at = end;
+  }
+  return cat(keep);
+}
+
+function stripWebp(b: Uint8Array): Uint8Array {
+  if (ascii(b, 0, 4) !== "RIFF" || ascii(b, 8, 4) !== "WEBP") return b;
+  const keep: Uint8Array[] = [];
+  let at = 12;
+  while (at + 8 <= b.length) {
+    const type = ascii(b, at, 4);
+    const len = b[at + 4] | (b[at + 5] << 8) | (b[at + 6] << 16) | (b[at + 7] << 24);
+    const end = at + 8 + len + (len & 1);
+    if (type !== "EXIF" && type !== "XMP ") keep.push(b.subarray(at, Math.min(end, b.length)));
+    at = end;
+  }
+  const body = cat(keep);
+  const head = new Uint8Array(12);
+  head.set(b.subarray(0, 4));
+  const size = body.length + 4;
+  head.set([size & 0xff, (size >> 8) & 0xff, (size >> 16) & 0xff, (size >> 24) & 0xff], 4);
+  head.set(b.subarray(8, 12), 8);
+  return cat([head, body]);
+}
+
+export function stripMetadata(bytes: Uint8Array, ext: string): Uint8Array {
+  switch (ext.toLowerCase().replace(/^\./, "")) {
+    case "jpg":
+    case "jpeg":
+      return stripJpeg(bytes);
+    case "png":
+      return stripPng(bytes);
+    case "webp":
+      return stripWebp(bytes);
+    default:
+      return bytes;
+  }
+}
+
+export const isStrippable = (ext: string) => ["jpg", "jpeg", "png", "webp"].includes(ext.toLowerCase().replace(/^\./, ""));

@@ -8,6 +8,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isStrippable, stripMetadata } from "./media.ts";
 import type { RunLog } from "./util.ts";
 
 export type Sequence = { prefix: string; width: number; next: number };
@@ -32,6 +33,8 @@ export type Item = {
 
 const FOLDERS = { record: "src/model/records", correction: "src/data/corrections" } as const;
 export const UPLOADS = "public/images/uploads";
+/** Where the files as received are kept when public images are stripped. Git ignores it. */
+export const ORIGINALS = "private/originals";
 
 export function assertMuseum(dir: string) {
   for (const path of ["meta/sequences.json", "meta/tombstones.json", FOLDERS.record, FOLDERS.correction])
@@ -100,8 +103,15 @@ export function commit(dir: string, plan: Item[], log: RunLog): Outcome {
   // The claims first: an ID, once handed out, is never handed out again.
   if (out.new.length) writeJson(seqPath, seq);
   mkdirSync(join(dir, UPLOADS), { recursive: true });
+  // A museum may ask that public images carry no metadata: the original is kept in private/, the public file is stripped.
+  const museumFile = join(dir, "src/model/museum.json");
+  const strip = existsSync(museumFile) && readJson<{ media_policy?: string }>(museumFile).media_policy === "strip";
   for (const { item, id } of toWrite) {
-    if (item.media) writeFileSync(join(dir, UPLOADS, `${id}.${item.media.ext}`), item.media.bytes);
+    if (item.media && strip && isStrippable(item.media.ext)) {
+      mkdirSync(join(dir, ORIGINALS), { recursive: true });
+      writeFileSync(join(dir, ORIGINALS, `${id}.${item.media.ext}`), item.media.bytes);
+      writeFileSync(join(dir, UPLOADS, `${id}.${item.media.ext}`), stripMetadata(item.media.bytes, item.media.ext));
+    } else if (item.media) writeFileSync(join(dir, UPLOADS, `${id}.${item.media.ext}`), item.media.bytes);
     writeJson(join(dir, FOLDERS[item.type], `${id}.json`), item.build(id, ref));
   }
   return out;
