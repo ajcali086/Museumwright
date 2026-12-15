@@ -20,6 +20,7 @@ import { batch } from "../batch.ts";
 import { itemsIn, pair, setVisibility } from "../items.ts";
 import { conflictMessage, scorePair, signalsOf, suggestPairs } from "../pairing.ts";
 import { readOcr } from "../ocrstore.ts";
+import { heldHashes, release } from "../breaker.ts";
 import { Pairing, Ration, newDeviceId } from "./devices.ts";
 import { COLLECTOR_SETTINGS, type AppHooks } from "./appinfo.ts";
 import { ocrAvailable } from "../ocr.ts";
@@ -178,6 +179,16 @@ export function createMuseumServer(opts: ServeOptions) {
     return suggestPairs(items.map((r) => ({ id: r.id, signals: signalsOf(r.sealedPassages!.map((p) => p.text), lib, base, r.fields ?? {}) })));
   }
 
+  /** An item the retry breaker has quarantined: counts and a kind only. The desk offers manual entry and a retry. */
+  function heldOf(r: { kind?: string; source?: unknown }) {
+    if (r.kind !== "object") return {};
+    const src = r.source as { input_hash?: string; bytes_hashes?: string[] } | undefined;
+    const held = heldHashes(dir);
+    if (!held.size) return {};
+    const hit = [src?.input_hash, ...(src?.bytes_hashes ?? [])].map((h) => (h ? held.get(h) : undefined)).find(Boolean);
+    return hit ? { readHeld: hit } : {};
+  }
+
   /** The whole desk, as one read: what the curator sees on every screen. */
   function state(who: string, keyed = true) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
@@ -212,7 +223,7 @@ export function createMuseumServer(opts: ServeOptions) {
         })
         .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || ((b as { rank?: number }).rank ?? 0) - ((a as { rank?: number }).rank ?? 0) || a.id.localeCompare(b.id, "en", { numeric: true })),
       collector: museumIntake(dir) === "item",
-      records: m.records.map((r) => ({ ...r, ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
+      records: m.records.map((r) => ({ ...r, ...heldOf(r), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
@@ -897,6 +908,14 @@ export function createMuseumServer(opts: ServeOptions) {
               throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message);
             }
             return settle(dir, path === "pair" ? `Pair ${b.id} into ${b.into}` : `Show ${b.id} as ${b.visibility}`, who);
+          }
+          case "retry-read": {
+            needMuseum();
+            const it = itemsIn(dir).find((r) => r.id === str(b.id, "the item"));
+            if (!it) throw new DeskError(404, "No such item.");
+            const src = it.source as { input_hash?: string; bytes_hashes?: string[] };
+            const lifted = [src.input_hash, ...(src.bytes_hashes ?? [])].filter((h): h is string => !!h).map((h) => release(dir, h, who, it.id)).some(Boolean);
+            return send(res, 200, { ok: true, summary: lifted ? `${it.id} will be read again the next time a photograph is added to it.` : `${it.id} was not held.` });
           }
           case "keep-confirmed":
             needMuseum();

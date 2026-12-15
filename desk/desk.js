@@ -466,6 +466,15 @@ function chip(q, item) {
     h("button", { type: "button", title: "Dismiss", "aria-label": `Dismiss ${q.proposed_text}`, onclick: () => act("decide", { ids: [q.id], status: "rejected" }) }, "✕"));
 }
 
+/** A photograph the machine stopped retrying: the owner fills the fields in by hand, or asks for another try. */
+const HELD_WHY = { noise: "only glare and marks came out each time", collapse: "nothing could be read from it each time", rejected: "what it suggested kept failing the cited-words check" };
+function heldRow(r, act) {
+  if (!r.readHeld || !can()) return null;
+  return h("p", { class: "warn", "data-held": r.id },
+    `The machine stopped trying on this photograph: ${HELD_WHY[r.readHeld] ?? "it kept failing"}. Fill in its details by hand (✎), or `,
+    h("button", { type: "button", onclick: () => act("retry-read", { id: r.id }) }, "let it try again"), ".");
+}
+
 /** "Looks like the back of…": a suggestion only. Nothing pairs until the owner picks it in the menu below. */
 function pairHintRow(r) {
   const hint = (S?.pairHints ?? []).find((x) => x.id === r.id || x.into === r.id);
@@ -506,6 +515,7 @@ function itemCard(r, items) {
     open.length ? h("p", { class: "chips" }, open.map((q) => chip(q, r))) : null,
     newWordsRow(r, act),
     pairHintRow(r),
+    heldRow(r, act),
     h("div", { class: "actions" },
       addBtn, more,
       others.length ? h("select", { "aria-label": "Pair as the back of", onchange: async (e) => {

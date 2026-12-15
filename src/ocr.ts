@@ -51,6 +51,8 @@ export type OcrReport = {
   byReason: Record<string, number>;
   /** The last photograph's clarity: the share of its tokens that were real words or numbers (0..1). */
   clarity?: number;
+  /** How the last photograph's reading ended: words (ok), only noise left (noise), or nothing at all (collapse). */
+  outcome?: "ok" | "noise" | "collapse";
 };
 
 /**
@@ -63,11 +65,13 @@ export function readWords(path: string, ctx: NullContext = {}, report?: OcrRepor
   const c = command();
   if (!c) return undefined;
   const r = spawnSync(c.cmd, c.cmd === "tesseract" ? [path, "stdout", "--psm", "11", "-l", "eng"] : [...c.args, path], { encoding: "utf8", timeout: 120_000, maxBuffer: 8 << 20 });
+  if (report) report.outcome = "collapse";
   if (r.status !== 0) return undefined;
   const lines = r.stdout
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => (l.match(/[A-Za-z0-9]/g) ?? []).length >= 2);
+  if (!lines.length) return undefined;
   const f = filterOcrSpans(lines, ctx);
   const total = lines.reduce((n, l) => n + l.split(/\s+/).filter(Boolean).length, 0);
   if (report) report.clarity = total ? Math.round((f.kept.reduce((n, k) => n + k.text.split(/\s+/).filter(Boolean).length, 0) / total) * 100) / 100 : 1;
@@ -76,5 +80,6 @@ export function readWords(path: string, ctx: NullContext = {}, report?: OcrRepor
     .map((k) => k.text)
     .filter((t) => (t.match(/[A-Za-z0-9]/g) ?? []).length >= 2)
     .join(" ");
+  if (report) report.outcome = words.length >= 4 ? "ok" : "noise";
   return words.length >= 4 ? words : undefined;
 }
