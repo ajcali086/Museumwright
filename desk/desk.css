@@ -179,3 +179,17 @@ form.inline .field { flex: 1 1 12rem; }
 .device button.danger { min-width: 6rem; border-color: var(--bad); }
 [hidden] { display: none !important; }
 button.big { min-height: 3.2rem; font-size: 1.1rem; padding: 0.6rem 1.4rem; }
+
+/* Phone: the camera first, the navigation on one scrolling line, targets a thumb can hit. */
+#take-photo { display: none; width: 100%; margin-bottom: 0.75rem; }
+.card.just { border-color: var(--good); }
+.card.just .actions .big { flex: 1 1 10rem; }
+@media (max-width: 40rem), (pointer: coarse) {
+  #take-photo { display: block; }
+  .dropzone .drop { min-height: 5rem; font-size: 1rem; }
+  .bar nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 0.25rem; }
+  .bar nav .stage { display: inline-flex; flex-wrap: nowrap; white-space: nowrap; gap: 0.25rem 0.85rem; }
+  .bar nav .stage-name { display: none; }
+  .grid2 { grid-template-columns: 1fr; }
+  button, .actions button { min-height: 2.75rem; }
+}
