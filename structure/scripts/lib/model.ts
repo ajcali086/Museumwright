@@ -44,6 +44,8 @@ export type MuseumRecord = {
   follows?: string;
   passages?: Passage[];
   rights_holder?: string;
+  /** private | public | public-no-value. None means public. A private record, and what rests only on it, is left out of the public slice. */
+  visibility?: "private" | "public" | "public-no-value";
   held: boolean;
   status: "verified" | "unverified" | "not-held";
   media?: string[];

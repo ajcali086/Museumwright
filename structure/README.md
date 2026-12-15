@@ -49,6 +49,18 @@ not a theme: replace it when the museum has one.
 The CMS signs in to GitHub with a personal access token (classic, `repo`
 scope) and commits to `@@MW_REPO@@`, branch `main`.
 
+## Visibility
+
+A record may say `"visibility": "private"`, `"public"` or `"public-no-value"`;
+none means public. A private record, and what rests only on it (evidence
+quoting it, a disagreement or link citing it, a name anchored only to it), is
+left out of the public slice, the citation file and the viewer. A record's
+reserved `private` key is never published. Values, locations and original
+photographs belong in `private/`, which git ignores and the slice never
+reads. `npm run check:model` refuses a private record in the slice, a
+`private` key in it, a public record whose media is under `private/`, and any
+other visibility.
+
 ## Citations
 
 `npm run build` also writes `public/data/cite.json`: every citable span (a

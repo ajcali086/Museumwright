@@ -19,10 +19,44 @@ const unqueued = (rows: unknown[]) =>
     return rest;
   });
 
+type Row = Record<string, unknown>;
+
+/**
+ * Visibility. A record is `private`, `public` or `public-no-value`; one with
+ * no visibility is public, so a museum from before this field is unchanged.
+ * A private record, and everything that rests on it (evidence quoting it, a
+ * disagreement or link citing it, a name anchored only to it), is left out
+ * of the slice. A record's reserved `private` key is never published,
+ * whatever its visibility: values and locations belong in private/, and this
+ * is the backstop.
+ */
+export const HIDDEN = "private";
+const recordOf = (span: string) => (span.startsWith("plate:") ? span.slice(6) : span.split("#")[0]);
+
 export function publicSlice(base: URL) {
-  const [records, entities, questions, bothStand] = PUBLIC_FOLDERS.map((dir) =>
-    readFolder(base, dir).map((f) => f.data),
+  const [allRecords, allEntities, questions, allBothStand] = PUBLIC_FOLDERS.map((dir) =>
+    readFolder(base, dir).map((f) => f.data as Row),
   );
-  const [museum, evidence, links] = PUBLIC_FILES.map((path) => readJson<unknown>(base, path, null));
-  return { museum, records, entities, questions: unqueued(questions), evidence, bothStand: unqueued(bothStand), links: unqueued((links as unknown[]) ?? []) };
+  const [museum, allEvidence, allLinks] = PUBLIC_FILES.map((path) => readJson<unknown>(base, path, null));
+  const hidden = new Set(allRecords.filter((r) => r.visibility === HIDDEN).map((r) => String(r.id)));
+  const out = (id: unknown) => typeof id === "string" && hidden.has(recordOf(id));
+  const cites = (c: unknown) => out((c as { span?: string } | undefined)?.span);
+
+  const records = allRecords
+    .filter((r) => !hidden.has(String(r.id)))
+    .map(({ private: _private, ...r }) => (out(r.found_in) || out(r.follows) ? { ...r, found_in: out(r.found_in) ? undefined : r.found_in, follows: out(r.follows) ? undefined : r.follows } : r));
+  const entities = allEntities.flatMap((e) => {
+    const anchors = (e.anchors as string[] | undefined) ?? [];
+    const kept = anchors.filter((a) => !out(a));
+    return anchors.length && !kept.length ? [] : [{ ...e, ...(anchors.length ? { anchors: kept } : {}) }];
+  });
+  const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !out(e.record) && !cites(e.claim));
+  const bothStand = allBothStand.filter((b) => !cites(b.claim_a) && !cites(b.claim_b));
+  const links = ((allLinks as Row[] | null) ?? []).filter((l) => !out(l.from) && !out(l.to));
+  const asked = questions.map((q) => ({
+    ...q,
+    ...(Array.isArray(q.last_known_source) ? { last_known_source: (q.last_known_source as string[]).filter((x) => !out(x)) } : {}),
+    ...(Array.isArray(q.evidence) ? { evidence: (q.evidence as string[]).filter((x) => !out(x)) } : {}),
+  }));
+  return { museum, records, entities, questions: unqueued(asked), evidence, bothStand: unqueued(bothStand), links: unqueued(links) };
 }

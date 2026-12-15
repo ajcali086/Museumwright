@@ -5,3 +5,6 @@ node_modules/
 # Generated on every dev start and build (scripts/cms-build.ts, scripts/build-public.ts).
 public/admin/config.yml
 public/data/
+
+# Private by default: values, locations and original photographs of a collection never leave the box in the clear.
+private/

@@ -373,6 +373,24 @@ export const checks: Check[] = [
       ];
     },
   },
+  {
+    name: "the public slice carries nothing private: no private record, no `private` key, no media from private/",
+    run: (m, base) => {
+      const slice = JSON.stringify(publicSlice(base));
+      const privateIds = m.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id);
+      return [
+        ...privateIds.flatMap((id) => fail(!slice.includes(`"${id}"`) && !slice.includes(`"${id}#`) && !slice.includes(`plate:${id}"`), `${id}: private, and in the public slice`)),
+        ...fail(!/"private":/.test(slice), "a `private` key is in the public slice"),
+        ...m.records.flatMap((r) =>
+          fail(
+            (r as { visibility?: string }).visibility === "private" || !(r.media ?? []).some((p) => /^(\.\/)?private\//.test(p)),
+            `${r.id}: public, but its media is under private/`,
+          ),
+        ),
+        ...m.records.flatMap((r) => fail([undefined, "private", "public", "public-no-value"].includes((r as { visibility?: string }).visibility), `${r.id}: visibility is private, public or public-no-value`)),
+      ];
+    },
+  },
 ];
 
 /** Every problem the checks find in the repository at `base`. */
