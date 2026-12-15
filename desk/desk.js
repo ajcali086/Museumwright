@@ -634,6 +634,20 @@ function passcodeForm() {
   return h("div", {}, h("h3", {}, "Change your passcode"), f);
 }
 
+function rotateForm() {
+  const f = h("form", { class: "inline passcode" },
+    h("label", { class: "field" }, h("span", {}, "Your passcode, to confirm"), h("input", { type: "password", name: "passcode", required: true, autocomplete: "current-password" })),
+    h("button", { type: "submit" }, "Change the key"));
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await call("vault-rotate", Object.fromEntries(new FormData(f)));
+    say(r.ok === false ? r : { ok: true, summary: "The key is changed and everything is sealed again. Other sign-ins and paired phones will need to sign in again." });
+    if (r.ok !== false) f.reset();
+  });
+  return h("div", {}, h("h3", {}, "Change the key"),
+    h("p", { class: "meta" }, "Seals every photograph and private detail again with a new key. Do this if a phone or a backup copy may have been lost. Your passcode and recovery code stay the same."), f);
+}
+
 function registerDesk() {
   if (S.tier !== "owner") return [h("p", { class: "quiet" }, "The register is the owner's to manage.")];
   const v = S.vault ?? {};
@@ -683,7 +697,7 @@ function registerDesk() {
     tiers.append(f);
   }
   out.push(tiers, h("div", { class: "card" }, h("h2", {}, "This desk"), h("p", { class: "meta" }, "It listens on this computer only. To let a phone in, restart it with  mw desk --host 0.0.0.0  and only on a network you trust. It locks itself after 15 minutes idle."),
-    h("button", { type: "button", onclick: async () => { await call("lock", {}); S = null; await refresh(); } }, "Lock now"), passcodeForm()), recoverBox);
+    h("button", { type: "button", onclick: async () => { await call("lock", {}); S = null; await refresh(); } }, "Lock now"), passcodeForm(), rotateForm()), recoverBox);
   const log = h("div", { class: "card" }, h("h2", {}, "Access log"), h("p", { class: "meta" }, "Who did what, and when. It never records a value."));
   out.push(log);
   call("audit").then((a) => {

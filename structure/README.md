@@ -108,7 +108,14 @@ photograph left by an older version is sealed in place at the next unlock, a
 file at a time by rename, so an interruption loses nothing. The owner changes
 the passcode inside the desk (Register → Change your passcode), in three steps
 that always leave one passcode working; the data key and the recovery code are
-unchanged.
+unchanged. Register → Change the key rotates the data key itself: every
+register file and photograph is sealed again under a new key, every way in
+(owner, recovery, family, appraiser) is re-sealed to its stored public key
+without anyone's passcode, other sign-ins end, and any copy of the old key,
+such as one a lost phone held, opens nothing afterwards. New files are written
+beside the old and switched in only once all are complete, so an interruption
+rolls back or forward and loses nothing. Backups made before a rotation keep
+the passcodes and key they were made with.
 
 `GET /desk/api/backup` (or Register → Download an encrypted backup) seals every
 photograph and private detail in one file; `mw restore <file> --into <folder>`
