@@ -454,7 +454,7 @@ function chip(q, item) {
     say(r);
     await refresh(false);
   };
-  return h("span", { class: `chip-card ${n >= 2 ? "agrees" : "once"}`, "data-field": q.field?.name },
+  return h("span", { class: `chip-card ${n >= 2 ? "agrees" : "once"}${q.triage === "stage" ? " ready" : ""}`, "data-field": q.field?.name, "data-triage": q.triage ?? "" },
     h("span", { class: "chip-name" }, name),
     h("span", { class: "chip-value" }, value),
     h("span", { class: "chip-why" }, n >= 2 ? `agrees in ${n} places` : "read in 1 place: check it"),
@@ -516,6 +516,7 @@ function itemCard(r, items) {
     newWordsRow(r, act),
     pairHintRow(r),
     heldRow(r, act),
+    r.reshoot && can() ? h("p", { class: "meta", "data-reshoot": r.id }, "This photograph reads weakly in your collection. A flatter, brighter shot may help.") : null,
     h("div", { class: "actions" },
       addBtn, more,
       others.length ? h("select", { "aria-label": "Pair as the back of", onchange: async (e) => {

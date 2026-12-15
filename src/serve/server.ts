@@ -20,6 +20,7 @@ import { batch } from "../batch.ts";
 import { itemsIn, pair, setVisibility } from "../items.ts";
 import { conflictMessage, scorePair, signalsOf, suggestPairs } from "../pairing.ts";
 import { readOcr } from "../ocrstore.ts";
+import { cutoffsOf, labelOf, readTriage, revertWrite } from "../triage.ts";
 import { heldHashes, release } from "../breaker.ts";
 import { Pairing, Ration, newDeviceId } from "./devices.ts";
 import { COLLECTOR_SETTINGS, type AppHooks } from "./appinfo.ts";
@@ -189,6 +190,15 @@ export function createMuseumServer(opts: ServeOptions) {
     return hit ? { readHeld: hit } : {};
   }
 
+  /** An item whose best open proposal ranks below this collection's re-shoot line: the photograph, not the reading, is likely the trouble. */
+  function reshootOf(r: { id: string; kind?: string }, corrections: { kind?: string; status?: string; rank?: number; field?: { record?: string } }[]) {
+    if (r.kind !== "object") return {};
+    const mine = corrections.filter((c) => c.kind === "field" && c.status === "proposed" && c.field?.record === r.id);
+    if (!mine.length) return {};
+    const best = Math.max(...mine.map((c) => c.rank ?? 0));
+    return best < cutoffsOf(dir).reshoot ? { reshoot: true } : {};
+  }
+
   /** The whole desk, as one read: what the curator sees on every screen. */
   function state(who: string, keyed = true) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
@@ -215,6 +225,7 @@ export function createMuseumServer(opts: ServeOptions) {
           const span = text.get(x.target);
           return {
             ...x,
+            ...(x.status === "proposed" && (x as { kind?: string }).kind === "field" ? { triage: labelOf((x as { rank?: number }).rank, cutoffsOf(dir)) } : {}),
             span: { key: x.target, text: seen(x.target, span), record: rid, recordTitle: byId.get(rid)?.title ?? null, kind: x.target.startsWith("plate:") ? "caption" : "passage" },
             ...(((x as { cites?: unknown[] }).cites ?? []).length ? { cites: ((x as unknown as { cites: { span: string; quote: string }[] }).cites).map(hide) } : {}),
             holds: x.kind === "name" ? span !== undefined && span.includes(x.proposed_text) : ((x as { cites?: { span: string; quote: string }[] }).cites ?? []).every((ct) => (unsealed(ct.span) ? !!text.get(ct.span)?.includes(ct.quote) : null)),
@@ -223,7 +234,8 @@ export function createMuseumServer(opts: ServeOptions) {
         })
         .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || ((b as { rank?: number }).rank ?? 0) - ((a as { rank?: number }).rank ?? 0) || a.id.localeCompare(b.id, "en", { numeric: true })),
       collector: museumIntake(dir) === "item",
-      records: m.records.map((r) => ({ ...r, ...heldOf(r), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
+      triage: { ...cutoffsOf(dir), changes: readTriage(dir).log.length },
+      records: m.records.map((r) => ({ ...r, ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
@@ -908,6 +920,13 @@ export function createMuseumServer(opts: ServeOptions) {
               throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message);
             }
             return settle(dir, path === "pair" ? `Pair ${b.id} into ${b.into}` : `Show ${b.id} as ${b.visibility}`, who);
+          }
+          case "triage-revert": {
+            needMuseum();
+            if (tier !== "owner") throw new DeskError(403, "Only the owner changes how the desk ranks.");
+            const w = revertWrite(dir);
+            if (!w) throw new DeskError(409, "Nothing has been retuned yet.");
+            return planned({ summary: "Put the ranking cutoffs back as they were", writes: [w] }, preview, who);
           }
           case "retry-read": {
             needMuseum();

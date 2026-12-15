@@ -8,6 +8,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { LEXICON_PATH, PrivateTermError, learn, libraryBody, readLibrary, type Learn, type Library } from "../lexicon.ts";
 import type { Pack } from "../pack.ts";
+import { tuneWrite } from "../triage.ts";
 import type { Plan } from "./actions.ts";
 
 const cache = new Map<string, { sig: string; lib: Library }>();
@@ -56,5 +57,8 @@ export function teach(dir: string, plan: Plan, events: Learn[], pack: Pack | nul
       if (!(err instanceof PrivateTermError)) throw err;
     }
   }
-  return changed ? { ...plan, writes: [...plan.writes, { path: LEXICON_PATH, after: libraryBody(lib) }] } : plan;
+  if (!changed) return plan;
+  // The same decisions are the evidence for triage: when enough have come in, the cutoffs retune in this commit too, logged and reversible.
+  const tune = tuneWrite(dir);
+  return { ...plan, writes: [...plan.writes, { path: LEXICON_PATH, after: libraryBody(lib) }, ...(tune ? [tune] : [])] };
 }
