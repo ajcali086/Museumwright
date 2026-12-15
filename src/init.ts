@@ -12,7 +12,7 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { purityHits } from "./purity.ts";
@@ -36,7 +36,7 @@ function structureFiles(dir = STRUCTURE): string[] {
     .sort()
     .flatMap((f) => {
       const p = join(dir, f);
-      return statSync(p).isDirectory() ? structureFiles(p) : [relative(STRUCTURE, p)];
+      return statSync(p).isDirectory() ? structureFiles(p) : [relative(STRUCTURE, p).split(sep).join("/")];
     });
 }
 

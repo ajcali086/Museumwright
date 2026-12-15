@@ -10,6 +10,7 @@ const view = document.getElementById("view");
 const notice = document.getElementById("notice");
 let S = null; // the last state read
 let queueFilter = "proposed";
+let APP = null; // the packaged app's status, when this desk is its own
 let lastLog = null; // the last pull or intake's run log, kept across re-renders
 
 /* ── small things ─────────────────────────────────────────────── */
@@ -139,6 +140,17 @@ async function previewThenWrite(slot, path, body, button) {
 
 function gate(configured) {
   document.getElementById("bar").hidden = true;
+  if (!configured) {
+    call("first-run").then((fr) => {
+      if (fr.app) return view.replaceChildren(wizard(fr));
+      gateForm(configured);
+    });
+    return;
+  }
+  gateForm(configured);
+}
+
+function gateForm(configured) {
   const form = h("form", { class: "card" },
     configured
       ? [h("h1", {}, "Sign in to the desk"), h("p", { class: "quiet" }, "Visitors see the museum; the desk is the curator's.")]
@@ -540,6 +552,7 @@ function collection() {
   return [
     h("h1", {}, "My collection"),
     backupBanner(),
+    gaps(),
     justCard,
     writable ? h("div", { class: "card dropzone" }, shoot, drop, h("div", { class: "actions" }, bulk, h("button", { type: "button", onclick: () => folder.click() }, "Choose a folder"), keepAll), pick, folder, camera, back) : null,
     eye.length ? [h("h2", {}, `Needs your eye (${eye.length})`), h("p", { class: "meta" }, "Read in one place, or not read at all. Check each before you keep it."), h("div", { class: "grid2" }, eye.map((r) => itemCard(r, items)))] : null,
@@ -1468,6 +1481,7 @@ async function refresh(go = true) {
     return gate(true);
   }
   S = st;
+  { const a = await call("app"); APP = a.app ? a : null; stamp(); }
   if (go) await route();
   else render();
 }
@@ -1494,7 +1508,7 @@ function render() {
   dot.className = `dot ${S.check.ok ? "ok" : "bad"}`;
   dot.title = S.check.ok ? "The check passes" : "The check finds problems";
   for (const a of document.querySelectorAll("#nav a")) a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  const screens = { phones: phonesDesk, pair: pairScreen, collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
+  const screens = { status: statusScreen, phones: phonesDesk, pair: pairScreen, collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
   const nodes = (S.tier === "appraiser" ? appraiserDesk : screens[tab] ?? (S.collector ? collection : queue))(arg);
   view.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
   document.title = `${tab[0].toUpperCase()}${tab.slice(1)} · ${S.museum.title} · Desk`;
@@ -1516,3 +1530,178 @@ window.addEventListener("hashchange", () => {
   render();
 });
 refresh();
+
+
+/* ── the packaged app: first-run wizard, status, what the box can't do yet ── */
+
+function stamp() {
+  const el = document.getElementById("ver");
+  if (el && APP) el.textContent = `Museumwright ${APP.version}`;
+}
+
+/** What the box cannot do on this computer yet, said plainly, wherever it matters. */
+function gaps() {
+  if (!APP) return null;
+  const lines = [];
+  if (!APP.ocr) lines.push("No text reader is installed on this computer: photographs still go in, but no words are read off them, so no fields are suggested. You can type the fields yourself.");
+  if (!APP.model) lines.push("No suggestion model is connected. Without one, each photograph is saved as a private draft with its words read and sealed, but no fields (name, year, set) are suggested: you type them. Connecting a model is optional.");
+  if (!APP.git) lines.push("Git isn't installed, so the collection's history can't be kept. Install Git, then open Museumwright again.");
+  return lines.length ? h("div", { class: "card warn", id: "gaps" }, h("strong", {}, "What isn't working yet"), h("ul", {}, lines.map((l) => h("li", {}, l)))) : null;
+}
+
+function wizard(fr) {
+  const root = h("div", { class: "narrow" });
+  const body = h("div");
+  root.append(h("h1", {}, "Welcome to Museumwright"), body);
+  const next = (...nodes) => body.replaceChildren(...nodes.flat(Infinity).filter(Boolean));
+  const readiness = () =>
+    h("div", { class: "card" }, h("h2", {}, "What this computer has"),
+      h("ul", {}, [
+        h("li", {}, fr.ocr ? "A text reader is built in: the words on each photograph are read and kept sealed with it." : "No text reader yet: photographs still go in, but no words are read off them (so no suggested fields) until one is added."),
+        h("li", {}, fr.model ? "A suggestion model is connected." : "No suggestion model connected yet (optional). Without one, photographs are saved as private drafts with their words read and sealed, but no fields (name, year, set) are suggested: you type them."),
+        h("li", {}, fr.git ? "Git is present: every change is kept in the collection's history." : "Git is missing: the collection's history can't be kept. Install Git and open Museumwright again."),
+      ]));
+
+  const welcome = () => next(
+    h("p", {}, "This sets up your collection on this computer. It takes about two minutes. Everything stays on this computer unless you choose to share it."),
+    h("div", { class: "card" }, h("h2", {}, "Where your collection will live"), h("p", { class: "mono" }, fr.dataDir ?? ""), h("p", { class: "meta" }, "One folder. Back it up, and you've backed up the collection. Uninstalling Museumwright never touches it.")),
+    (fr.warnings ?? []).map((w) => h("div", { class: "card warn" }, h("strong", {}, "Before you go on"), h("p", {}, w))),
+    readiness(),
+    h("div", { class: "actions" }, h("button", { class: "primary", onclick: details }, "Start")));
+
+  function details() {
+    const f = h("form", { class: "card" },
+      h("h2", {}, "Name your collection"),
+      h("label", { class: "field" }, h("span", {}, "Collection name"), h("input", { name: "title", required: true, placeholder: "Angie's Cards" })),
+      h("label", { class: "field" }, h("span", {}, "Your name (decisions are recorded under it)"), h("input", { name: "name", required: true, autocomplete: "name" })),
+      h("fieldset", {}, h("legend", {}, "What are you keeping?"),
+        h("label", { class: "check" }, h("input", { type: "radio", name: "pack", value: "collector", checked: true }), " Items I own: cards, memorabilia, photographs of things (recommended). Each photograph becomes one private item; prices and certificate numbers stay in a sealed private register."),
+        h("label", { class: "check" }, h("input", { type: "radio", name: "pack", value: "general" }), " A general archive of documents and pictures.")),
+      h("label", { class: "field" }, h("span", {}, "Name for this computer on your Wi-Fi (phones use it)"), h("input", { name: "boxName", value: fr.boxName ?? "", required: true }), h("span", { class: "meta" }, "Keep it. Fingerprint sign-in is tied to this name. It should be this computer's own name with .local after it.")),
+      h("label", { class: "field" }, h("span", {}, "Choose an owner passcode (eight characters or more; a few words is good)"), h("input", { type: "password", name: "passcode", minlength: "8", required: true, autocomplete: "new-password" })),
+      h("label", { class: "field" }, h("span", {}, "Type it again"), h("input", { type: "password", name: "again", required: true, autocomplete: "new-password" })),
+      h("p", { class: "meta" }, "The passcode seals your photographs and private details. If you forget it, the recovery code on the next screen is the only way back in."),
+      h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Create my collection")));
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(f));
+      if (v.passcode !== v.again) return say({ ok: false, refusal: "The two passcodes are different. Type the same one twice." });
+      const done = busy(f.querySelector("button[type=submit]"), "Creating…");
+      const r = await call("first-run", { title: v.title, name: v.name, pack: v.pack, boxName: v.boxName, passcode: v.passcode });
+      done();
+      if (r.ok === false) return say(r);
+      passcode = v.passcode;
+      r.recovery ? recovery(r.recovery) : phoneStep();
+    });
+    next(f);
+  }
+  let passcode = "";
+
+  function recovery(code) {
+    const last = code.split("-").pop();
+    const sheet = h("div", { id: "print-sheet" }, h("h1", {}, "Museumwright recovery code"), h("p", { class: "mono big-code" }, code), h("p", {}, "Keep this paper somewhere safe, away from the computer. It is the only way to open the sealed photographs and private details if the passcode is forgotten. It is not stored anywhere, and cannot be shown again."));
+    const sure = h("input", { type: "checkbox", id: "written" });
+    const typed = h("input", { id: "retype", autocomplete: "off", placeholder: "last four characters" });
+    const go = h("button", { class: "primary", id: "recovery-continue", disabled: true, onclick: phoneStep }, "Continue");
+    const gate_ = () => (go.disabled = !(sure.checked && typed.value.trim().toUpperCase() === last));
+    sure.addEventListener("change", gate_);
+    typed.addEventListener("input", gate_);
+    next(
+      h("div", { class: "card" }, h("h2", {}, "Your recovery code"),
+        h("p", { class: "mono big-code", id: "recovery-code" }, code),
+        h("p", {}, "This is shown once. If you forget your passcode, this code is the only way back into the sealed parts of your collection. Write it down or print it, and keep it somewhere safe, away from this computer."),
+        h("div", { class: "actions" }, h("button", { type: "button", id: "print-code", onclick: () => { document.body.classList.add("printing"); window.print(); document.body.classList.remove("printing"); } }, "Print this page")),
+        sheet),
+      h("div", { class: "card" },
+        h("label", { class: "check" }, sure, " I have written it down or printed it, and put it somewhere safe."),
+        h("label", { class: "field" }, h("span", {}, "To be sure you copied it right, type its last four characters"), typed),
+        h("div", { class: "actions" }, go)));
+  }
+
+  function phoneStep() {
+    const pw = h("input", { type: "password", id: "phone-pass", autocomplete: "current-password" });
+    const on = h("button", { class: "primary", id: "phone-on", onclick: async (e) => {
+      const done = busy(e.currentTarget, "Turning on…");
+      const r = await call("app-phone", { on: true, passcode: pw.value });
+      done();
+      if (r.ok === false) return say(r);
+      say(r);
+      setTimeout(() => (location.href = `https://${location.hostname}:${location.port}/desk/#/phones`), 1500);
+    } }, "Turn on phone access");
+    next(
+      h("div", { class: "card" }, h("h2", {}, "Use your phone? (you can skip this)"),
+        h("p", {}, "Phone access lets your own phone photograph items straight into the collection and sign in with your fingerprint. It opens this archive's sign-in page to everyone on your Wi-Fi network, so turn it on only on a network you trust, such as your home. It switches itself off every time Museumwright starts."),
+        h("p", { class: "meta" }, "Windows will ask whether to allow Museumwright through its firewall: choose Private networks only. Your phone will then need to trust a small certificate this computer makes; the Phones page walks through it."),
+        h("label", { class: "field" }, h("span", {}, "Owner passcode, to confirm"), pw),
+        h("div", { class: "actions" }, on, h("button", { id: "phone-skip", onclick: finish }, "Skip for now"))));
+  }
+
+  function finish() {
+    next(h("div", { class: "card" }, h("h2", {}, "Your collection is ready"), h("p", {}, "Add your first item with Take a photo or Add. Phone access can be turned on later, on the Status page."), h("div", { class: "actions" }, h("button", { class: "primary", id: "wizard-done", onclick: () => { location.hash = "#/collection"; refresh(); } }, "Open my collection"))));
+  }
+
+  welcome();
+  return root;
+}
+
+function statusScreen() {
+  if (!APP) return [h("h1", {}, "Status"), h("p", { class: "meta" }, "This desk isn't running inside the Museumwright app. Run `mw desk` from a terminal and watch its window.")];
+  const a = APP;
+  const out = [h("h1", {}, "Status")];
+  out.push(h("div", { class: "card ok-card", id: "running" }, h("h2", {}, "The archive is running"), h("p", {}, `Museumwright ${a.version} (build ${a.build}). The console window that opened with the app is the server. Closing it stops the archive; your collection is saved. Minimise it, and use Stop server below to stop cleanly.`), h("p", { class: "meta" }, a.sleep)));
+  if (a.update) out.push(h("div", { class: "card" }, h("h2", {}, `Version ${a.update.latest} is available`), h("p", { class: "meta" }, "Nothing was downloaded or installed. Get it here when you choose, and your collection is untouched by an update."), h("a", { href: a.update.url, target: "_blank", rel: "noopener" }, "See what's new ↗")));
+  out.push(gaps());
+  for (const w of a.warnings ?? []) out.push(h("div", { class: "card warn" }, h("strong", {}, "Your collection folder is synced"), h("p", {}, w)));
+
+  const pass = h("input", { type: "password", id: "phone-pass", autocomplete: "current-password" });
+  out.push(h("div", { class: "card", id: "phone-card" }, h("h2", {}, "Phone access"),
+    a.phone
+      ? [h("p", { id: "phone-state" }, "ON. Anyone on this Wi-Fi network can reach the sign-in page."), h("p", {}, "Your phone opens: "), (a.addresses ?? []).map((u) => h("p", { class: "mono" }, u)), h("p", { class: "mono" }, `https://${a.name}:${a.port}/desk/`),
+         h("div", { class: "actions" }, h("button", { id: "phone-off", onclick: async (e) => {
+           const done = busy(e.currentTarget, "Turning off…");
+           const r = await call("app-phone", { on: false });
+           done(); say(r);
+           setTimeout(() => (location.href = `http://localhost:${a.port}/desk/#/status`), 1500);
+         } }, "Turn phone access off")),
+         h("p", { class: "meta" }, "Turning it off returns to this computer only, closes any pairing code, and signs everyone out. Paired phones stay paired.")]
+      : [h("p", { id: "phone-state" }, "OFF. The archive is reachable from this computer only."),
+         h("p", { class: "meta" }, "Turning it on opens the sign-in page to everyone on this Wi-Fi network (use a network you trust). Windows will ask about its firewall: choose Private networks only. It switches itself off each time Museumwright starts."),
+         h("label", { class: "field" }, h("span", {}, "Owner passcode, to confirm"), pass),
+         h("div", { class: "actions" }, h("button", { class: "primary", id: "phone-on", onclick: async (e) => {
+           const done = busy(e.currentTarget, "Turning on…");
+           const r = await call("app-phone", { on: true, passcode: pass.value });
+           done(); say(r);
+           if (r.ok !== false) setTimeout(() => (location.href = `https://${location.hostname}:${a.port}/desk/#/phones`), 1500);
+         } }, "Turn on phone access"))]));
+
+  out.push(h("div", { class: "card" }, h("h2", {}, "Open"), h("div", { class: "actions" },
+    h("a", { href: "#/collection" }, h("button", { type: "button" }, "Open the desk")),
+    h("a", { href: "/", target: "_blank", rel: "noopener" }, h("button", { type: "button" }, "Open the collection site ↗")))));
+
+  out.push(h("div", { class: "card" }, h("h2", {}, "Backup"), h("p", { class: "meta" }, "A sealed file of every photograph, the words read off them, and every private detail. It opens only with your passcode or recovery code."),
+    h("div", { class: "actions" }, h("button", { class: "primary", id: "backup-now", onclick: async (e) => {
+      const btn = e.currentTarget;
+      const done = busy(btn, "Sealing…");
+      const r = await call("app-backup", {});
+      done(); say(r);
+      document.getElementById("backup-file")?.remove();
+      if (r.file) btn.parentElement.after(h("p", { class: "mono", id: "backup-file" }, r.file));
+    } }, "Back up now"))));
+
+  out.push(h("div", { class: "card" }, h("h2", {}, "Where things are"),
+    h("p", {}, "Your collection (back this whole folder up):"), h("p", { class: "mono", id: "data-dir" }, a.dataDir ?? ""),
+    h("p", { class: "meta" }, "Uninstalling Museumwright (deleting the program) never touches this folder. To move it: stop the server, move the whole folder, then start Museumwright from a shortcut whose Target ends with  --data \"<the new folder>\"  . It remembers the new place."),
+    h("p", { class: "meta" }, "Log of what the app did (no collection text, values or passcodes):"), h("p", { class: "mono" }, a.logFile ?? "")));
+
+  const login = h("input", { type: "checkbox", id: "login-item", checked: !!a.startAtLogin, onchange: async () => { const r = await call("app-login-item", { on: login.checked }); login.checked = !!r.startAtLogin; } });
+  out.push(h("div", { class: "card" }, h("h2", {}, "Start at login"), h("label", { class: "check" }, login, " Start Museumwright when I sign in to this computer (off unless you turn it on)")));
+
+  out.push(h("div", { class: "card" }, h("h2", {}, "Stop the server"), h("p", { class: "meta" }, "Stops the archive on purpose. Everything is already saved. Phones can't reach it until you open Museumwright again."),
+    h("div", { class: "actions" }, h("button", { class: "danger", id: "stop-server", onclick: async () => {
+      if (!confirm("Stop the server? Phones will lose the archive until you open Museumwright again.")) return;
+      const r = await call("app-stop", {});
+      say(r);
+      view.replaceChildren(h("div", { class: "card" }, h("h1", {}, "The server has stopped"), h("p", {}, "Everything is saved. Open Museumwright again to start it. You can close this window.")));
+    } }, "Stop server"))));
+  return out;
+}

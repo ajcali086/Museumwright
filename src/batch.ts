@@ -9,7 +9,7 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
-import { ocrAvailable, readWords } from "./ocr.ts";
+import { ocrAvailable, readWords, type OcrReport } from "./ocr.ts";
 import { museumIntake, museumWantsOcr, packFor } from "./pack.ts";
 import { attach, clearOpenFieldProposals, itemHolding, itemsIn } from "./items.ts";
 import { canSealMedia } from "./vault.ts";
@@ -42,6 +42,8 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   const plan: Item[] = [];
   const spans: Span[] = [];
   const wantsOcr = museumWantsOcr(dir) && ocrAvailable();
+  const ocrReport: OcrReport = { byReason: {} };
+  const readAll = (p: string) => readWords(p, {}, ocrReport);
   if (museumWantsOcr(dir) && !wantsOcr) log.say("ocr: the museum reads words in photographs, but no OCR engine is installed (tesseract, or MW_OCR_CMD); photographs go in unread");
   const skipped: string[] = [];
   const seen = new Set<string>();
@@ -65,7 +67,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
 
     if (kind?.type === "image" && asItems) {
       const held = itemHolding(dir, bh);
-      const words = wantsOcr ? readWords(path) : undefined;
+      const words = wantsOcr ? readAll(path) : undefined;
       if (opts.attach) {
         if (held && held.id !== opts.attach) skipped.push(`[already the photograph of ${held.id}] ${file}`);
         else attaching.push({ bytes, ext: kind.ext, hash: bh, words });
@@ -82,7 +84,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
       }
     } else if (kind?.type === "image") {
       const ihash = inputHash("file-image", bh);
-      const words = wantsOcr ? readWords(path) : undefined;
+      const words = wantsOcr ? readAll(path) : undefined;
       plan.push(imageItem({ hash: ihash, label: file, title: basename(path), caption: "", credit: "", prov, media: { bytes, ext: kind.ext }, ocr: words }));
       if (words) spans.push({ record: ihash, span: "ocr", text: words, prov });
     } else if (kind?.type === "pdf") {
@@ -129,6 +131,8 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
     }
   }
 
+  const dropped = Object.entries(ocrReport.byReason);
+  if (dropped.length) log.say(`  ocr: left out noise before reading (${dropped.map(([k, n]) => `${k} ${n}`).join(", ")})`);
   if (asItems) for (const l of skipped) log.say(`  skipped ${l}`);
   if (opts.attach) {
     clearOpenFieldProposals(dir, opts.attach);

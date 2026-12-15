@@ -90,7 +90,8 @@ describe("uploading from a paired phone, in Chromium", { skip: noBrowser }, () =
     await shot(phone, "phone-saved");
     await phone.locator("#camera-back").setInputFiles(fixture("plate-02.jpg"));
     await phone.getByText(/Added to r-/).waitFor({ timeout: 20000 });
-    assert.equal(await phone.getByRole("heading", { name: "Saved as a private draft" }).count(), 0, "the back is added, the prompt is gone");
+    // The notice shows before the screen redraws: wait for the prompt to go rather than count it once.
+    await phone.getByRole("heading", { name: "Saved as a private draft" }).waitFor({ state: "detached", timeout: 10000 });
     await shot(phone, "phone-collection");
 
     // one item, two photographs, both sealed on disk, nothing public
