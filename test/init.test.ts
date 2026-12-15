@@ -20,7 +20,7 @@ describe("mw init", () => {
     const config = parse(readFileSync(join(dir, "src/cms/config.yml"), "utf8"));
     assert.deepEqual(config.collections.map((c: { name: string }) => c.name), ["corrections", "records", "entities", "questions", "both_stand", "links", "evidence"]);
     assert.deepEqual(config.backend, { ...config.backend, name: "github", repo: "someone/plain", branch: "main", auth_methods: ["token"] });
-    assert.match(readFileSync(join(dir, "public/admin/index.html"), "utf8"), /@sveltia\/cms@\d+\.\d+\.\d+\//);
+    assert.match(readFileSync(join(dir, "public/admin/index.html"), "utf8"), /\/admin\/vendor\/sveltia-cms-\d+\.\d+\.\d+\.js/);
     assert.match(readFileSync(join(dir, ".github/workflows/ci.yml"), "utf8"), /npm run check:model/);
     assert.equal(run(dir, "scripts/check-model.ts").code, 0);
     const built = run(dir, "scripts/cms-build.ts");
