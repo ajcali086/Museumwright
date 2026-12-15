@@ -13,11 +13,13 @@
  * Offline, nothing is lost; online, the same commits go to GitHub.
  */
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createHttp, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
 import { pair, setVisibility } from "../items.ts";
+import { Pairing, newDeviceId } from "./devices.ts";
+import { createServer as createHttps } from "node:https";
 import { audit, createVault, ensureMediaKeys, makeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
 import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
@@ -65,12 +67,13 @@ const TYPES: Record<string, string> = {
   ".log": "text/plain; charset=utf-8",
 };
 
-export type ServeOptions = { museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number };
+export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number };
 
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
   const dir = resolve(opts.museum);
   const desk = new Desk(stateDirFor(dir, opts.state), { idleMs: opts.idleMs });
+  const pairing = new Pairing();
   const intakeRoot = join(desk.dir, "intake");
 
   // One write at a time: two curators deciding at once take turns.
@@ -97,7 +100,7 @@ export function createMuseumServer(opts: ServeOptions) {
 
   const cookie = (req: IncomingMessage) => /(?:^|;\s*)mw_desk=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
   const setCookie = (res: ServerResponse, token: string, maxAge: number) =>
-    res.setHeader("set-cookie", `mw_desk=${token}; HttpOnly; SameSite=Strict; Path=/desk; Max-Age=${maxAge}`);
+    res.setHeader("set-cookie", `mw_desk=${token}; HttpOnly; SameSite=Strict; Path=/desk; Max-Age=${maxAge}${opts.tls ? "; Secure" : ""}`);
 
   async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
     let size = 0;
@@ -217,12 +220,12 @@ export function createMuseumServer(opts: ServeOptions) {
     if (tier === "owner") return true;
     if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
     if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
-    return !/^(vault|register|location|insurance|tier|audit|backup)/.test(path);
+    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device)/.test(path);
   }
 
   /** The vault and the register: opened with the key this session holds, every act on the audit log. */
   function registerRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
-    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf", "passcode-change", "vault-rotate"];
+    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf", "passcode-change", "vault-rotate", "pair-open", "pair-close", "devices", "device-revoke"];
     if (!route.includes(path)) return undefined;
     return (async () => {
       needMuseum();
@@ -256,6 +259,10 @@ export function createMuseumServer(opts: ServeOptions) {
         res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="insurance-report.pdf"', "cache-control": "no-store", ...SECURITY_HEADERS });
         return void res.end(bytes);
       }
+      if (path === "devices" && method === "GET") {
+        if (tier !== "owner") throw new DeskError(403, "Only the owner manages phones.");
+        return send(res, 200, { ok: true, devices: desk.read().devices ?? [], pairing: pairing.isOpen, secure: !!opts.tls });
+      }
       if (path === "audit" && method === "GET") return send(res, 200, { ok: true, ...readAudit(dir) });
       if (path === "backup" && method === "GET") {
         const bytes = makeBackup(dir, keyed());
@@ -283,13 +290,37 @@ export function createMuseumServer(opts: ServeOptions) {
             return send(res, 200, { ok: true });
           }
           const key = keyed();
-          if (path === "vault-rotate") {
+          const rotateNow = () => {
             if (tier !== "owner") throw new DeskError(403, "Only the owner can change the key.");
             if (!desk.isOwnerPasscode(str(b.passcode, "your passcode"))) throw new DeskError(403, "That isn't the owner passcode.");
             const next = rotateVault(dir, key);
             desk.setKey(token, next);
             desk.dropOthers(token);
+          };
+          if (path === "vault-rotate") {
+            rotateNow();
             logged("key-rotated");
+            return send(res, 200, { ok: true });
+          }
+          if (path === "pair-open") {
+            if (tier !== "owner") throw new DeskError(403, "Only the owner pairs a phone.");
+            const w = pairing.start(who, key);
+            logged("pair-window-opened");
+            const base = opts.publicUrl ?? `${opts.tls ? "https" : "http"}://${req.headers.host}`;
+            return send(res, 200, { ok: true, ...w, url: `${base}/desk/#/pair/${w.code}`, caUrl: opts.tls ? `${base}/desk/ca.crt` : null, secure: !!opts.tls });
+          }
+          if (path === "pair-close") {
+            pairing.stop();
+            logged("pair-window-closed");
+            return send(res, 200, { ok: true });
+          }
+          if (path === "device-revoke") {
+            const st = desk.read();
+            const dev = (st.devices ?? []).find((d) => d.id === b.id);
+            if (!dev) throw new DeskError(404, "No such phone.");
+            rotateNow();
+            desk.write({ ...desk.read(), devices: (desk.read().devices ?? []).filter((d) => d.id !== dev.id) });
+            logged("device-revoked", dev.id);
             return send(res, 200, { ok: true });
           }
           if (path === "tier-set") {
@@ -348,6 +379,17 @@ export function createMuseumServer(opts: ServeOptions) {
     const token = cookie(req);
 
     if (path === "session" && method === "GET") return send(res, 200, { configured: desk.configured, who: desk.who(token) ?? null });
+    if (path === "pair-claim" && method === "POST") {
+      const b = await readJson(req);
+      const got = pairing.claim(str(b.code, "the pairing code"));
+      if (!got) throw new DeskError(403, "That code didn't work. It may have expired or been used: ask for a new one at the desk.");
+      const id = newDeviceId();
+      const name = str(b.name, "a name for this phone").slice(0, 40);
+      const st = desk.read();
+      desk.write({ ...st, devices: [...(st.devices ?? []), { id, name, created: new Date().toISOString() }] });
+      if (vaultExists(dir)) audit(dir, { who: got.opener, tier: "owner", action: "device-paired", item: id });
+      return send(res, 200, { ok: true, id, name });
+    }
     if (path === "setup" && method === "POST") {
       const b = await readJson(req);
       const t = desk.setUp(str(b.code, "the setup code"), str(b.passcode, "a passcode"), str(b.name, "your name"), dir);
@@ -661,11 +703,12 @@ export function createMuseumServer(opts: ServeOptions) {
     return chunks;
   }
 
-  const server = createServer(async (req, res) => {
+  const handler = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://x");
     const path = decodeURIComponent(url.pathname);
     try {
       if (path === "/desk") return res.writeHead(301, { location: "/desk/" }).end();
+      if (path === "/desk/ca.crt" && opts.tls) return void res.writeHead(200, { "content-type": "application/x-x509-ca-cert", "content-disposition": 'attachment; filename="museumwright-local-ca.crt"' }).end(opts.tls.ca);
       if (path.startsWith("/desk/api/")) return await api(req, res, path.slice("/desk/api/".length));
       if (path.startsWith("/desk/"))
         return serveFile(res, DESK_DIR, path.slice("/desk/".length) || "index.html", {
@@ -681,7 +724,8 @@ export function createMuseumServer(opts: ServeOptions) {
       if (!res.headersSent) send(res, err.status ?? 500, { ok: false, refusal: err.message });
       if (!(e instanceof DeskError) && !opts.quiet) console.error(e);
     }
-  });
+  };
+  const server = opts.tls ? createHttps({ cert: opts.tls.cert, key: opts.tls.key }, handler) : createHttp(handler);
 
-  return { server, desk, dir };
+  return { server, desk, dir, pairing };
 }

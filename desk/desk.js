@@ -648,6 +648,108 @@ function rotateForm() {
     h("p", { class: "meta" }, "Seals every photograph and private detail again with a new key. Do this if a phone or a backup copy may have been lost. Your passcode and recovery code stay the same."), f);
 }
 
+/* ── Phones: pair one, see them, revoke a lost one ── */
+
+const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "never");
+
+function phonesDesk() {
+  const out = [h("h1", {}, "Phones")];
+  if (S.tier !== "owner") return [h("p", { class: "quiet" }, "Phones are the owner's to manage.")];
+  const panel = h("div");
+  const list = h("div", { class: "card" }, h("h2", {}, "Paired phones"), h("p", { class: "meta" }, "Loading…"));
+  let timer;
+  const draw = async () => {
+    const d = await call("devices");
+    if (d.ok === false) return;
+    list.replaceChildren(h("h2", {}, "Paired phones"));
+    if (!d.devices.length) list.append(h("p", { class: "meta" }, "No phone is paired yet."));
+    for (const dev of d.devices) list.append(deviceRow(dev, draw));
+    return d;
+  };
+  const add = h("div", { class: "card" }, h("h2", {}, "Add a phone"),
+    h("p", { class: "meta" }, "Pair your own phone so you can photograph things straight into the collection and sign in with your fingerprint. The code works once and lasts five minutes."),
+    h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "add-phone", onclick: async (e) => {
+      const done = busy(e.target, "Opening…");
+      const r = await call("pair-open", {});
+      done();
+      if (r.ok === false) return say(r);
+      const before = (await call("devices")).devices?.length ?? 0;
+      panel.replaceChildren(pairingPanel(r, async () => { await call("pair-close", {}); clearInterval(timer); panel.replaceChildren(); }));
+      clearInterval(timer);
+      timer = setInterval(async () => {
+        if (location.hash.indexOf("phones") < 0) return clearInterval(timer);
+        const d = await call("devices");
+        if (d.devices && d.devices.length > before) {
+          clearInterval(timer);
+          const dev = d.devices[d.devices.length - 1];
+          panel.replaceChildren(h("div", { class: "card ok-card" }, h("h2", {}, `${dev.name} is paired`), h("p", {}, "The code has been used and is closed.")));
+          draw();
+        }
+      }, 1500);
+    } }, "Add a phone")));
+  out.push(add, panel, list);
+  draw().then((d) => {
+    if (d && !d.secure) add.after(h("div", { class: "card" }, h("h2", {}, "This desk isn't on a secure address yet"),
+      h("p", {}, "A phone only allows fingerprint sign-in and the camera on a secure address. Restart the desk with:"), h("p", { class: "mono" }, "mw desk --https --host 0.0.0.0"),
+      h("p", { class: "meta" }, "That makes a certificate on this computer and serves the desk over it. Only do this on a network you trust.")));
+  });
+  return out;
+}
+
+function pairingPanel(r, cancel) {
+  const left = h("span", { class: "meta" });
+  const end = Date.parse(r.expires);
+  const tick = () => {
+    const s = Math.max(0, Math.round((end - Date.now()) / 1000));
+    left.textContent = s ? `Closes in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "Closed. Start again for a new code.";
+  };
+  tick();
+  const t = setInterval(() => (document.body.contains(left) ? tick() : clearInterval(t)), 1000);
+  return h("div", { class: "card pairing" }, h("h2", {}, "On your phone"),
+    r.caUrl ? h("div", {}, h("p", {}, h("strong", {}, "1. Trust this computer, once. "), "Open this on the phone and install the certificate:"),
+      h("p", { class: "mono" }, r.caUrl),
+      h("p", { class: "meta" }, "This computer made that certificate itself. It only vouches for this computer's own address, so the phone will accept the desk as secure. Nothing leaves your network, and you can remove it in the phone's settings any time.")) : h("p", { class: "warn" }, "This desk isn't on a secure address, so a phone can't be paired safely yet. Restart it with  mw desk --https --host 0.0.0.0."),
+    h("p", {}, h("strong", {}, r.caUrl ? "2. Then open this address " : "Open this address "), "and type the code:"),
+    h("p", { class: "mono" }, r.url.replace(/#.*/, "")),
+    h("p", { class: "mono big-code", id: "pair-code" }, r.code),
+    h("div", { class: "actions" }, left, h("button", { type: "button", onclick: cancel }, "Cancel")));
+}
+
+function deviceRow(dev, redraw) {
+  const confirm = h("form", { class: "inline revoke", hidden: true },
+    h("p", { class: "warn" }, `Revoke ${dev.name}? It is signed out at once and its key stops working. The vault key changes and everything is sealed again, so nothing that phone kept can open anything. Your passcode and recovery code stay the same; every other sign-in will need to sign in again.`),
+    h("label", { class: "field" }, h("span", {}, "Your passcode, to confirm"), h("input", { type: "password", name: "passcode", required: true, autocomplete: "current-password" })),
+    h("div", { class: "actions" }, h("button", { type: "submit", class: "danger" }, `Revoke ${dev.name}`), h("button", { type: "button", onclick: () => (confirm.hidden = true) }, "Keep it")));
+  confirm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await call("device-revoke", { id: dev.id, passcode: new FormData(confirm).get("passcode") });
+    say(r.ok === false ? r : { ok: true, summary: `${dev.name} is revoked and the key is changed.` });
+    redraw();
+  });
+  return h("div", { class: "device" },
+    h("div", { class: "row" }, h("div", {}, h("strong", {}, dev.name), h("div", { class: "meta" }, `Paired ${when(dev.created)} · last used ${when(dev.last)}`)),
+      h("button", { type: "button", class: "danger", onclick: () => (confirm.hidden = !confirm.hidden) }, "Revoke")),
+    confirm);
+}
+
+/** What the phone sees at the address: type the code, name the phone. */
+function pairScreen(arg) {
+  const f = h("form", { class: "card" }, h("h1", {}, "Pair this phone"),
+    h("p", { class: "meta" }, "Type the code the desk is showing. It works once."),
+    h("label", { class: "field" }, h("span", {}, "Pairing code"), h("input", { type: "text", name: "code", autocomplete: "off", autocapitalize: "characters", required: true, value: arg ?? "" })),
+    h("label", { class: "field" }, h("span", {}, "What to call this phone"), h("input", { type: "text", name: "name", required: true, value: "My phone" })),
+    h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Pair this phone")));
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await call("pair-claim", Object.fromEntries(new FormData(f)));
+    if (r.ok === false) return say(r);
+    notice.hidden = true;
+    f.replaceChildren(h("h1", {}, `${r.name} is paired`), h("p", {}, "You can close this page."));
+  });
+  view.className = "narrow";
+  return f;
+}
+
 function registerDesk() {
   if (S.tier !== "owner") return [h("p", { class: "quiet" }, "The register is the owner's to manage.")];
   const v = S.vault ?? {};
@@ -1250,6 +1352,11 @@ async function refresh(go = true) {
   const s = await call("session");
   if (!s.who) {
     S = null;
+    const pair = /^#\/pair(?:\/([^/]*))?/.exec(location.hash);
+    if (pair && s.configured) {
+      document.getElementById("bar").hidden = true;
+      return view.replaceChildren(pairScreen(pair[1] && decodeURIComponent(pair[1])));
+    }
     return gate(s.configured);
   }
   const st = await call("state");
@@ -1275,6 +1382,7 @@ function render() {
   const priv = S.collector && (S.tier === "owner" || S.tier === "family");
   document.querySelector('#nav a[data-tab="register"]').hidden = !(S.collector && S.tier === "owner");
   document.querySelector('#nav a[data-tab="locations"]').hidden = !priv;
+  document.querySelector('#nav a[data-tab="phones"]').hidden = !(S.collector && S.tier === "owner");
   if (S.tier === "appraiser") for (const a of document.querySelectorAll("#nav a")) a.hidden = true;
   document.getElementById("museum-title").textContent = S.museum.title;
   document.getElementById("who").textContent = S.who;
@@ -1283,7 +1391,7 @@ function render() {
   dot.className = `dot ${S.check.ok ? "ok" : "bad"}`;
   dot.title = S.check.ok ? "The check passes" : "The check finds problems";
   for (const a of document.querySelectorAll("#nav a")) a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  const screens = { collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
+  const screens = { phones: phonesDesk, pair: pairScreen, collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
   const nodes = (S.tier === "appraiser" ? appraiserDesk : screens[tab] ?? (S.collector ? collection : queue))(arg);
   view.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
   document.title = `${tab[0].toUpperCase()}${tab.slice(1)} · ${S.museum.title} · Desk`;
