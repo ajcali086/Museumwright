@@ -127,7 +127,7 @@ describe("the shell", () => {
     writeFileSync(join(other, "x.md"), "x\n");
     git(other, "add", "-A");
     git(other, "-c", "user.name=S", "-c", "user.email=s@s", "commit", "-qm", "X");
-    git(other, "pull", "-q", "--rebase", "origin", "main");
+    git(other, "-c", "user.name=S", "-c", "user.email=s@s", "pull", "-q", "--rebase", "origin", "main");
     git(other, "push", "-q", "origin", "main");
     writeFileSync(join(museum, "y.md"), "y\n");
     git(museum, "add", "-A");
