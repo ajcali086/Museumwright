@@ -49,6 +49,22 @@ not a theme: replace it when the museum has one.
 The CMS signs in to GitHub with a personal access token (classic, `repo`
 scope) and commits to `@@MW_REPO@@`, branch `main`.
 
+## Citations
+
+`npm run build` also writes `public/data/cite.json`: every citable span (a
+passage, `r-0001#p3`, or a caption, `plate:r-0002`) with its words, a
+fingerprint of those words, the evidence that cites it and the disagreements
+standing on it. A citation that keeps the fingerprint can be re-checked
+later: if the fingerprint changes, the words did. It reads the public slice
+only, so a proposal in the queue is never citable.
+
+On a box, `mw serve` answers live: `/api/cite/passage/<record>/<passage>`,
+`/api/cite/search?q=`, `/api/cite/verify?passage=&quote=` (verdicts: exact,
+close, not-found, unknown-passage), and `/api/mcp`, a small MCP endpoint
+(search_passages, get_passage, verify_quote) for an AI assistant that should
+check the museum's words instead of guessing them. Read-only; open to any
+origin; it serves the slice as last built.
+
 ## The checks
 
 `npm run check:model` refuses, among others: a file not named for its ID;

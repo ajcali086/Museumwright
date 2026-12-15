@@ -3,6 +3,7 @@
  * for whatever render reads it. Run by `npm run build`, after the model check.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
+import { createCite, type Slice } from "./lib/cite.ts";
 import { publicSlice } from "./lib/public.ts";
 
 const root = new URL("../", import.meta.url);
@@ -10,3 +11,8 @@ mkdirSync(new URL("public/data/", root), { recursive: true });
 const slice = publicSlice(root);
 writeFileSync(new URL("public/data/museum.json", root), JSON.stringify(slice, null, 2) + "\n");
 console.log(`wrote public/data/museum.json (${slice.records.length} records, ${slice.entities.length} entities)`);
+
+// The citable spans, as static JSON: a lookup any host can serve. `mw serve` also answers /api/cite live.
+const cite = createCite(slice as unknown as Slice);
+writeFileSync(new URL("public/data/cite.json", root), JSON.stringify(cite.all(), null, 2) + "\n");
+console.log(`wrote public/data/cite.json (${cite.keys().length} spans)`);

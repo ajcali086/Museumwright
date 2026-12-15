@@ -23,10 +23,21 @@ import { pull } from "../pull.ts";
 import { RunLog } from "../util.ts";
 import { apply, check, diffOf, museumScript, planDecide, planKeep, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
 import { Desk, DeskError, stateDirFor } from "./auth.ts";
+import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
 import { planKeepContradiction, planKeepDuplicate, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import { isMuseum, readMuseum, spanRecord, spans } from "./museum.ts";
+
+/** On every response the box sends: no sniffing, no framing, no referrer leak, no sensors. */
+export const SECURITY_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "SAMEORIGIN",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-site",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+};
 
 export const DESK_DIR = fileURLToPath(new URL("../../desk/", import.meta.url));
 
@@ -65,7 +76,7 @@ export function createMuseumServer(opts: ServeOptions) {
   };
 
   const send = (res: ServerResponse, status: number, data: unknown) => {
-    res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...SECURITY_HEADERS });
     res.end(JSON.stringify(data));
   };
 
@@ -74,7 +85,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (!file.startsWith(root.endsWith(sep) ? root : root + sep) && file !== root) return res.writeHead(403).end();
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
     if (!existsSync(file)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
-    res.writeHead(200, { "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", "x-content-type-options": "nosniff", ...extra });
+    res.writeHead(200, { "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", ...SECURITY_HEADERS, ...extra });
     createReadStream(file).pipe(res);
   }
 
@@ -416,6 +427,39 @@ export function createMuseumServer(opts: ServeOptions) {
     );
   }
 
+  /** The citation API reads the public slice as last built, so it can say only what visitors can read. */
+  let citeAt = 0;
+  let citeNow: ReturnType<typeof createCite> | null = null;
+  function citing() {
+    const file = join(dir, "public/data/museum.json");
+    if (!existsSync(file)) return null;
+    const at = statSync(file).mtimeMs;
+    if (!citeNow || at !== citeAt) {
+      citeNow = createCite(JSON.parse(readFileSync(file, "utf8")) as Slice);
+      citeAt = at;
+    }
+    return citeNow;
+  }
+  async function citeRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+    const c = citing();
+    if (!c) return send(res, 404, { error: "The public slice isn't built yet (npm run build)." });
+    const body = req.method === "POST" ? Buffer.concat(await collect(req, 20_001)) : undefined;
+    const request = new Request(`http://${req.headers.host ?? "box"}${req.url}`, { method: req.method, headers: { "content-type": "application/json" }, body });
+    const out = path.startsWith("/api/mcp") ? await handleMcp(c, request) : handleCite(c, request, path.slice("/api/cite".length));
+    res.writeHead(out.status, { ...Object.fromEntries(out.headers), ...SECURITY_HEADERS });
+    res.end(Buffer.from(await out.arrayBuffer()));
+  }
+  async function collect(req: IncomingMessage, max: number) {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    for await (const c of req) {
+      n += (c as Buffer).length;
+      if (n > max) break;
+      chunks.push(c as Buffer);
+    }
+    return chunks;
+  }
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
     const path = decodeURIComponent(url.pathname);
@@ -427,6 +471,7 @@ export function createMuseumServer(opts: ServeOptions) {
           "content-security-policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'",
           "cache-control": "no-store",
         });
+      if (path === "/api/cite" || path.startsWith("/api/cite/") || path === "/api/mcp") return await citeRoute(req, res, path);
       if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405).end();
       if (!isMuseum(dir) || !existsSync(join(dir, "public"))) return serveFile(res, DESK_DIR, "setting-up.html");
       return serveFile(res, join(dir, "public"), path);
