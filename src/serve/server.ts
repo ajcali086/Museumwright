@@ -18,7 +18,7 @@ import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
 import { pair, setVisibility } from "../items.ts";
-import { audit, createVault, ensureMediaKeys, makeBackup, migrateMedia, openMedia, promoteOwner, readAudit, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { audit, createVault, ensureMediaKeys, makeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
 import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
 import { museumIntake, packFor } from "../pack.ts";
@@ -222,7 +222,7 @@ export function createMuseumServer(opts: ServeOptions) {
 
   /** The vault and the register: opened with the key this session holds, every act on the audit log. */
   function registerRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
-    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf", "passcode-change"];
+    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf", "passcode-change", "vault-rotate"];
     if (!route.includes(path)) return undefined;
     return (async () => {
       needMuseum();
@@ -283,6 +283,15 @@ export function createMuseumServer(opts: ServeOptions) {
             return send(res, 200, { ok: true });
           }
           const key = keyed();
+          if (path === "vault-rotate") {
+            if (tier !== "owner") throw new DeskError(403, "Only the owner can change the key.");
+            if (!desk.isOwnerPasscode(str(b.passcode, "your passcode"))) throw new DeskError(403, "That isn't the owner passcode.");
+            const next = rotateVault(dir, key);
+            desk.setKey(token, next);
+            desk.dropOthers(token);
+            logged("key-rotated");
+            return send(res, 200, { ok: true });
+          }
           if (path === "tier-set") {
             const t = str(b.tier, "the way in");
             if (!["family", "appraiser", "operator"].includes(t)) throw new DeskError(400, "Family, appraiser or operator.");

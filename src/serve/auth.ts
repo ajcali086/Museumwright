@@ -198,6 +198,10 @@ export class Desk {
   key(token: string | undefined): Buffer | undefined {
     return this.live(token)?.key;
   }
+  /** After the vault key changes: every other sign-in held the old key, so each ends and signs in again. */
+  dropOthers(token: string | undefined) {
+    for (const t of [...this.sessions.keys()]) if (t !== token) this.sessions.delete(t);
+  }
   setKey(token: string | undefined, key: Buffer) {
     const s = this.live(token);
     if (s) s.key = key;
