@@ -44,9 +44,9 @@ describe("OCR spans and field proposals", () => {
               { field: "player", value: "MICKEY MANTLE" },
               { field: "year", value: "1952" },
               { field: "grader", value: "PSA" },
-              { field: "cert_number", value: "12345678" },
               { field: "player", value: "Willie Mays" }, // not in the words
               { field: "current_value", value: "48000" }, // private: never proposed
+              { field: "cert_number", value: "12345678" }, // private too, in the collector pack
               { field: "year", value: "nineteen" }, // not a number, not in the words
             ],
           }
@@ -62,14 +62,14 @@ describe("OCR spans and field proposals", () => {
 
   it("holds the words read as a machine-read span, and the check passes", () => {
     assert.equal(out.code, 0, out.out);
-    const r = jsonIn(join(dir, "src/model/records")).find((x) => x.kind === "image");
+    const r = jsonIn(join(dir, "src/model/records")).find((x) => x.kind === "object");
     assert.deepEqual(r.passages, [{ id: "ocr", text: CARD, machine_read: true }]);
     assert.equal(run(dir, "scripts/check-model.ts").code, 0, run(dir, "scripts/check-model.ts").out);
   });
 
   it("proposes only values the words hold, for public fields, each cited", () => {
     const got = queue().map((c) => [c.field.name, c.proposed_text]).sort();
-    assert.deepEqual(got, [["cert_number", "cert_number: 12345678"], ["grader", "grader: PSA"], ["player", "player: MICKEY MANTLE"], ["year", "year: 1952"]]);
+    assert.deepEqual(got, [["grader", "grader: PSA"], ["player", "player: MICKEY MANTLE"], ["year", "year: 1952"]]);
     for (const c of queue()) {
       assert.equal(c.status, "proposed");
       assert.equal(c.cites[0].span, "r-0001#ocr");

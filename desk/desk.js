@@ -321,7 +321,7 @@ function pairCard(id, c) {
 function kindBody(q) {
   const cs = q.citations ?? [];
   if (q.kind === "contradiction") return [h("div", { class: "meta" }, "Two claims that can't both stand:"), h("div", { class: "grid2" }, cs.map(cited))];
-  if (q.kind === "field") return [h("p", { class: "ask" }, q.proposed_text), h("div", { class: "meta" }, cs.length > 1 ? `Read in ${cs.length} places:` : "Read once:"), cs.map(cited)];
+  if (q.kind === "field") return [h("p", { class: "ask" }, q.proposed_text), h("div", { class: "meta" }, places(q) > 1 ? `Agrees in ${places(q)} places:` : "Read in one place:"), cs.map(cited)];
   if (q.kind === "question") return [h("p", { class: "ask" }, q.question?.text), h("div", { class: "meta" }, "Raised by:"), cs.map(cited)];
   if (q.kind === "gap") {
     const hole = h("div", { class: "hole" }, `⋯ ${q.gap?.missing} ⋯`);
@@ -378,6 +378,112 @@ function kindActions(q, slot, open) {
   if (q.kind === "duplicate") return h("div", { class: "actions" }, direct("Mark for merging…"), hold("They're distinct"), reject);
   if (q.kind === "link") return h("div", { class: "actions" }, direct("Add the link…"), hold("Don't link"), reject);
   return null;
+}
+
+
+/* ── The collector's desk: upload first, items, chips ───────────── */
+
+const isItem = (r) => r.kind === "object" && Array.isArray(r.source?.bytes_hashes);
+const intakeId = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+/** Photographs go up one at a time, and each becomes (or joins) an item the moment it is saved: no form comes first. */
+async function takeIn(list, { attach, button } = {}) {
+  if (!list.length) return;
+  const intake = intakeId();
+  const done = button ? busy(button, "Saving…") : () => {};
+  for (const [i, f] of list.entries()) {
+    if (button) button.textContent = `Saving ${i + 1} of ${list.length}…`;
+    const res = await fetch(`/desk/api/upload?intake=${intake}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "x-mw-desk": "1" }, body: f, credentials: "same-origin" });
+    if (!res.ok) {
+      done();
+      return say(await res.json().catch(() => ({ ok: false, refusal: `Upload failed (${res.status}).` })));
+    }
+  }
+  if (button) button.textContent = "Reading the labels…";
+  const r = await call("ingest", { intake, propose: true, attach });
+  done();
+  say(r.ok === false ? r : { ok: true, summary: attach ? `Added to ${attach}` : `${list.length} photograph${list.length === 1 ? "" : "s"} saved as drafts; nothing is public` });
+  await refresh(false);
+}
+
+const places = (q) => new Set((q.citations ?? []).map((c) => c.span)).size;
+
+function chip(q, item) {
+  const n = places(q);
+  const [name, ...rest] = q.proposed_text.split(": ");
+  const value = rest.join(": ");
+  const act = async (path, body) => {
+    const r = await call(path, body);
+    say(r);
+    await refresh(false);
+  };
+  return h("span", { class: `chip-card ${n >= 2 ? "agrees" : "once"}`, "data-field": q.field?.name },
+    h("span", { class: "chip-name" }, name),
+    h("span", { class: "chip-value" }, value),
+    h("span", { class: "chip-why" }, n >= 2 ? `agrees in ${n} places` : "read in 1 place: check it"),
+    h("button", { type: "button", title: "Keep", "aria-label": `Keep ${q.proposed_text}`, onclick: () => act("keep", { id: q.id }) }, "✓"),
+    h("button", { type: "button", title: "Edit", "aria-label": `Edit ${name}`, onclick: () => {
+      const v = prompt(`${name} for ${item.id}`, value);
+      if (v !== null && v.trim()) act("edit-field", { id: item.id, name: q.field.name, value: v });
+    } }, "✎"),
+    h("button", { type: "button", title: "Dismiss", "aria-label": `Dismiss ${q.proposed_text}`, onclick: () => act("decide", { ids: [q.id], status: "rejected" }) }, "✕"));
+}
+
+function itemCard(r, items) {
+  const open = S.queue.filter((q) => q.kind === "field" && q.status === "proposed" && q.field?.record === r.id);
+  const kept = Object.entries(r.fields ?? {});
+  const shown = (r.visibility ?? "private") !== "private";
+  const act = async (path, body) => {
+    const x = await call(path, body);
+    say(x);
+    await refresh(false);
+  };
+  const more = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
+  const addBtn = h("button", { type: "button", onclick: () => more.click() }, "Add back or detail photo");
+  more.addEventListener("change", () => takeIn([...more.files], { attach: r.id, button: addBtn }));
+  const others = items.filter((x) => x.id !== r.id);
+  return h("article", { class: "card item", "data-item": r.id },
+    h("div", { class: "photos" }, r.media.map((m) => h("img", { src: m, alt: "", loading: "lazy" }))),
+    h("h3", {}, r.subtype ? `${r.id} · ${r.subtype}` : r.id, h("span", { class: `chip ${shown ? "good" : ""}` }, shown ? (r.visibility === "public-no-value" ? "shown, no values" : "shown") : "private draft")),
+    kept.length ? h("p", { class: "kept" }, kept.map(([k, v]) => h("span", { class: "chip good", "data-kept": k }, `${k}: ${v}`))) : h("p", { class: "meta" }, open.length ? "Proposed from the label. Nothing is kept until you tap ✓." : "Nothing read from the photograph yet."),
+    open.length ? h("p", { class: "chips" }, open.map((q) => chip(q, r))) : null,
+    h("div", { class: "actions" },
+      addBtn, more,
+      others.length ? h("select", { "aria-label": "Pair as the back of", onchange: (e) => e.target.value && act("pair", { id: r.id, into: e.target.value }) }, h("option", { value: "" }, "Pair as back of…"), others.map((o) => h("option", { value: o.id }, o.id))) : null,
+      h("select", { "aria-label": "Visibility", onchange: (e) => act("visibility", { id: r.id, visibility: e.target.value }) },
+        [["private", "Private (not on the site)"], ["public", "Show on the site"], ["public-no-value", "Show, no values"]].map(([v, label]) => h("option", { value: v, selected: v === (r.visibility ?? "private") }, label)))));
+}
+
+function collection() {
+  const items = S.records.filter(isItem);
+  const sure = S.queue.filter((q) => q.kind === "field" && q.status === "proposed" && places(q) >= 2);
+  const drop = h("label", { class: "drop", tabindex: "0" }, h("strong", {}, "Add to your collection"), h("span", { class: "meta" }, "Drop photographs here, or choose them. Each is saved as a private draft at once; nothing is public until you show it."));
+  const pick = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
+  const folder = h("input", { type: "file", webkitdirectory: true, hidden: true });
+  const camera = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true });
+  const go = (el) => el.addEventListener("change", () => takeIn([...el.files].filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp)$/i.test(f.name)), { button: bulk }));
+  const bulk = h("button", { type: "button", class: "primary", onclick: () => pick.click() }, "Choose photographs");
+  [pick, folder, camera].forEach(go);
+  drop.addEventListener("click", (e) => { e.preventDefault(); pick.click(); });
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("over");
+    takeIn([...e.dataTransfer.files].filter((f) => f.type.startsWith("image/")), { button: bulk });
+  });
+  const keepAll = sure.length ? h("button", { type: "button", onclick: async (e) => {
+    const done = busy(e.currentTarget);
+    const r = await call("keep-confirmed", {});
+    done();
+    say(r);
+    await refresh(false);
+  } }, `Keep the ${sure.length} that agree in 2 places`) : null;
+  return [
+    h("h1", {}, "My collection"),
+    h("div", { class: "card dropzone" }, drop, h("div", { class: "actions" }, bulk, h("button", { type: "button", onclick: () => folder.click() }, "Choose a folder"), h("button", { type: "button", onclick: () => camera.click() }, "Take a photo"), keepAll), pick, folder, camera),
+    items.length ? h("div", { class: "grid2" }, items.map((r) => itemCard(r, items))) : h("p", { class: "quiet" }, "No items yet. Add a photograph of a card or an object, front first."),
+  ];
 }
 
 /* ── Both Stand: disagreements standing ───────────────────────── */
@@ -920,7 +1026,8 @@ function render() {
     view.replaceChildren(...[create()].flat(Infinity).filter(Boolean));
     return;
   }
-  const [, tab = "queue", arg] = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
+  const [, tab = S.collector ? "collection" : "queue", arg] = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
+  document.querySelector('#nav a[data-tab="collection"]').hidden = !S.collector;
   document.getElementById("museum-title").textContent = S.museum.title;
   document.getElementById("who").textContent = S.who;
   document.getElementById("queue-count").textContent = String(S.queue.filter((q) => q.status === "proposed" || (q.status === "accepted" && ((q.kind ?? "text") === "text" || q.kind === "duplicate"))).length || "");
@@ -928,8 +1035,8 @@ function render() {
   dot.className = `dot ${S.check.ok ? "ok" : "bad"}`;
   dot.title = S.check.ok ? "The check passes" : "The check finds problems";
   for (const a of document.querySelectorAll("#nav a")) a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  const screens = { queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
-  const nodes = (screens[tab] ?? queue)(arg);
+  const screens = { collection, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
+  const nodes = (screens[tab] ?? (S.collector ? collection : queue))(arg);
   view.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
   document.title = `${tab[0].toUpperCase()}${tab.slice(1)} · ${S.museum.title} · Desk`;
 }

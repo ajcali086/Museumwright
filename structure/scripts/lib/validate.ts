@@ -433,6 +433,18 @@ export const checks: Check[] = [
       ];
     },
   },
+  {
+    name: "a private record's photographs are not in public/: no path into it, no copy of its file there",
+    run: (m, base) =>
+      m.records
+        .filter((r) => (r as { visibility?: string }).visibility === "private")
+        .flatMap((r) =>
+          (r.media ?? []).flatMap((p) => [
+            ...fail(!/^(\.\/)?public\//.test(p), `${r.id}: private, but its media ${p} is under public/`),
+            ...fail(!existsSync(new URL(`public/images/uploads/${p.split("/").pop()}`, base)) || /^(\.\/)?public\//.test(p), `${r.id}: private, but a copy of ${p.split("/").pop()} is in public/images/uploads`),
+          ]),
+        ),
+  },
 ];
 
 /** Every problem the checks find in the repository at `base`. */

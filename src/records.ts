@@ -1,6 +1,6 @@
 /** The shapes mw writes: records and name proposals, in the folders the admin already edits. */
 import type { Item, Ref } from "./repo.ts";
-import { mediaPath } from "./repo.ts";
+import { mediaPath, PRIVATE_MEDIA } from "./repo.ts";
 
 export const TOOL = "mw 0.1.0";
 
@@ -199,5 +199,41 @@ export function proposalItem(o: {
         source: source(o.prov, o.hash, { model: o.model }),
       };
     },
+  };
+}
+
+/**
+ * One record per physical object. The first photograph is its front; later
+ * ones (the back, a detail) attach to it. It starts private: its files live
+ * in private/media, and nothing about it reaches the public slice or the
+ * public folder until the owner shows it.
+ */
+export function itemItem(o: {
+  hash: string;
+  label: string;
+  title: string;
+  prov: Provenance;
+  media: { bytes: Uint8Array; ext: string };
+  bytesHash: string;
+  ocr?: string;
+}): Item {
+  return {
+    hash: o.hash,
+    type: "record",
+    label: o.label,
+    media: o.media,
+    dest: PRIVATE_MEDIA,
+    build: (id) => ({
+      id,
+      kind: "object",
+      title: o.title,
+      credit: "",
+      visibility: "private",
+      ...(o.ocr ? { passages: [{ id: "ocr", text: o.ocr, machine_read: true }] } : {}),
+      ...base,
+      media: [`${PRIVATE_MEDIA}/${id}.${o.media.ext}`],
+      source: source(o.prov, o.hash, { bytes_hashes: [o.bytesHash] }),
+      notes: [],
+    }),
   };
 }

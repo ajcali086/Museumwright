@@ -29,12 +29,16 @@ export type Item = {
   requires?: string[];
   /** A file to hold: written to public/images/uploads/<id>.<ext>. */
   media?: { bytes: Uint8Array; ext: string };
+  /** Where the file goes instead of public/images/uploads: private/media for a draft item, which no build ever publishes. */
+  dest?: string;
 };
 
 const FOLDERS = { record: "src/model/records", correction: "src/data/corrections" } as const;
 export const UPLOADS = "public/images/uploads";
 /** Where the files as received are kept when public images are stripped. Git ignores it. */
 export const ORIGINALS = "private/originals";
+/** Photographs of items, as received. Git ignores private/; a public copy is made, stripped, only when the owner shows the item. */
+export const PRIVATE_MEDIA = "private/media";
 
 export function assertMuseum(dir: string) {
   for (const path of ["meta/sequences.json", "meta/tombstones.json", FOLDERS.record, FOLDERS.correction])
@@ -107,7 +111,10 @@ export function commit(dir: string, plan: Item[], log: RunLog): Outcome {
   const museumFile = join(dir, "src/model/museum.json");
   const strip = existsSync(museumFile) && readJson<{ media_policy?: string }>(museumFile).media_policy === "strip";
   for (const { item, id } of toWrite) {
-    if (item.media && strip && isStrippable(item.media.ext)) {
+    if (item.media && item.dest) {
+      mkdirSync(join(dir, item.dest), { recursive: true });
+      writeFileSync(join(dir, item.dest, `${id}.${item.media.ext}`), item.media.bytes);
+    } else if (item.media && strip && isStrippable(item.media.ext)) {
       mkdirSync(join(dir, ORIGINALS), { recursive: true });
       writeFileSync(join(dir, ORIGINALS, `${id}.${item.media.ext}`), item.media.bytes);
       writeFileSync(join(dir, UPLOADS, `${id}.${item.media.ext}`), stripMetadata(item.media.bytes, item.media.ext));

@@ -5,37 +5,140 @@
     "card": {
       "label": "Card",
       "fields": {
-        "player": { "type": "string" },
-        "year": { "type": "number" },
-        "set": { "type": "string" },
-        "card_number": { "type": "string" },
-        "grader": { "type": "string" },
-        "grade": { "type": "string" },
-        "cert_number": { "type": "string" },
-        "autograph": { "type": "boolean" },
-        "condition_note": { "type": "string" },
-        "purchase_price": { "type": "number", "private": true },
-        "current_value": { "type": "number", "private": true },
-        "insured_value": { "type": "number", "private": true },
-        "location": { "type": "string", "private": true },
-        "never_sell": { "type": "boolean", "private": true },
-        "estate_note": { "type": "string", "private": true }
+        "player": {
+          "type": "string"
+        },
+        "year": {
+          "type": "number"
+        },
+        "set": {
+          "type": "string"
+        },
+        "card_number": {
+          "type": "string"
+        },
+        "grader": {
+          "type": "string"
+        },
+        "grade": {
+          "type": "string"
+        },
+        "cert_number": {
+          "type": "string",
+          "private": true
+        },
+        "autograph": {
+          "type": "boolean"
+        },
+        "condition_note": {
+          "type": "string"
+        },
+        "purchase_price": {
+          "type": "number",
+          "private": true
+        },
+        "current_value": {
+          "type": "number",
+          "private": true
+        },
+        "insured_value": {
+          "type": "number",
+          "private": true
+        },
+        "location": {
+          "type": "string",
+          "private": true
+        },
+        "never_sell": {
+          "type": "boolean",
+          "private": true
+        },
+        "estate_note": {
+          "type": "string",
+          "private": true
+        }
       }
     },
     "memorabilia": {
       "label": "Memorabilia",
       "fields": {
-        "description": { "type": "string" },
-        "year": { "type": "number" },
-        "maker": { "type": "string" },
-        "serial_number": { "type": "string", "private": true },
-        "purchase_price": { "type": "number", "private": true },
-        "current_value": { "type": "number", "private": true },
-        "insured_value": { "type": "number", "private": true },
-        "location": { "type": "string", "private": true },
-        "never_sell": { "type": "boolean", "private": true },
-        "estate_note": { "type": "string", "private": true }
+        "description": {
+          "type": "string"
+        },
+        "year": {
+          "type": "number"
+        },
+        "maker": {
+          "type": "string"
+        },
+        "serial_number": {
+          "type": "string",
+          "private": true
+        },
+        "purchase_price": {
+          "type": "number",
+          "private": true
+        },
+        "current_value": {
+          "type": "number",
+          "private": true
+        },
+        "insured_value": {
+          "type": "number",
+          "private": true
+        },
+        "location": {
+          "type": "string",
+          "private": true
+        },
+        "never_sell": {
+          "type": "boolean",
+          "private": true
+        },
+        "estate_note": {
+          "type": "string",
+          "private": true
+        }
+      }
+    },
+    "transaction": {
+      "label": "Transaction",
+      "store": "private",
+      "about": "A purchase, sale or trade. Holds prices, so it is a record of the private store, never of the repository or the public slice.",
+      "fields": {
+        "item": {
+          "type": "string",
+          "private": true
+        },
+        "date": {
+          "type": "string",
+          "private": true
+        },
+        "counterparty": {
+          "type": "string",
+          "private": true
+        },
+        "price": {
+          "type": "number",
+          "private": true
+        }
+      }
+    },
+    "location": {
+      "label": "Location",
+      "store": "private",
+      "about": "Where something is kept. A record of the private store, never of the repository or the public slice.",
+      "fields": {
+        "name": {
+          "type": "string",
+          "private": true
+        },
+        "detail": {
+          "type": "string",
+          "private": true
+        }
       }
     }
-  }
+  },
+  "intake": "item"
 }

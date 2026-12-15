@@ -17,6 +17,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
+import { pair, setVisibility } from "../items.ts";
+import { museumIntake } from "../pack.ts";
 import { init } from "../init.ts";
 import { DEFAULT_MODEL_URL } from "../propose.ts";
 import { pull } from "../pull.ts";
@@ -26,7 +28,7 @@ import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
-import { planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
+import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import { isMuseum, readMuseum, spanRecord, spans } from "./museum.ts";
 
 /** On every response the box sends: no sniffing, no framing, no referrer leak, no sensors. */
@@ -145,7 +147,8 @@ export function createMuseumServer(opts: ServeOptions) {
           };
         })
         .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || a.id.localeCompare(b.id, "en", { numeric: true })),
-      records: m.records.map((r) => ({ ...r, passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).map((p) => "/" + p.replace(/^public\//, "")) })),
+      collector: museumIntake(dir) === "item",
+      records: m.records.map((r) => ({ ...r, passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
@@ -222,6 +225,12 @@ export function createMuseumServer(opts: ServeOptions) {
     if (!who) throw new DeskError(401, "Sign in at the desk first.");
 
     if (path === "state" && method === "GET") return send(res, 200, state(who));
+    if (path === "media" && method === "GET") {
+      // A photograph of an item not shown: served to the signed-in desk only, from private/media and nowhere else.
+      const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
+      if (!/^private\/media\/[\w.-]+$/.test(p) || p.includes("..")) throw new DeskError(404, "No such photograph.");
+      return serveFile(res, dir, p, { "cache-control": "private, no-store" });
+    }
     if (path === "export" && method === "GET") {
       needMuseum();
       if (!G.log(dir, 1).length) throw new DeskError(409, "Nothing is committed yet.");
@@ -318,7 +327,7 @@ export function createMuseumServer(opts: ServeOptions) {
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has uncommitted changes. Commit or discard them on the Sync desk first.");
             const log = new RunLog(true);
             try {
-              const out = await batch(dir, folder, { propose: b.propose === true, modelUrl: opts.modelUrl || process.env.MW_MODEL_URL || DEFAULT_MODEL_URL }, log);
+              const out = await batch(dir, folder, { propose: b.propose === true, attach: typeof b.attach === "string" ? b.attach : undefined, modelUrl: opts.modelUrl || process.env.MW_MODEL_URL || DEFAULT_MODEL_URL }, log);
               log.say(`claimed ${out.new.length} new IDs; ${out.unchanged.length} unchanged`);
               // A curator's word on a file ("what this is") is a dated note on its record, never its caption.
               const notes = (b.notes ?? {}) as Record<string, string>;
@@ -346,6 +355,22 @@ export function createMuseumServer(opts: ServeOptions) {
               : kind === "duplicate" ? planKeepDuplicate(dir, id, who)
               : planKeep(dir, id, b.as as KeepAs, who);
             return planned(plan, preview, who);
+          }
+          case "edit-field":
+            needMuseum();
+            return planned(planEditField(dir, str(b.id, "the item"), str(b.name, "the field"), str(b.value, "a value"), who), preview, who);
+          case "visibility":
+          case "pair": {
+            needMuseum();
+            if (G.dirty(dir).length) throw new DeskError(409, "The museum has changes no commit holds. Commit or discard them on the Sync desk first.");
+            try {
+              if (path === "pair") pair(dir, str(b.id, "the item"), str(b.into, "the item it joins"));
+              else setVisibility(dir, str(b.id, "the item"), str(b.visibility, "private, public or public-no-value"));
+            } catch (e) {
+              G.discard(dir);
+              throw new DeskError(422, (e as Error).message);
+            }
+            return settle(dir, path === "pair" ? `Pair ${b.id} into ${b.into}` : `Show ${b.id} as ${b.visibility}`, who);
           }
           case "keep-confirmed":
             needMuseum();

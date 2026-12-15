@@ -10,7 +10,12 @@
 import { existsSync, readFileSync } from "node:fs";
 
 export type FieldDef = { type: "string" | "number" | "boolean"; private?: boolean };
-export type Pack = { name: string; types: Record<string, { label?: string; fields: Record<string, FieldDef> }> };
+export type Pack = {
+  name: string;
+  /** "item": a photograph that arrives at the desk becomes one item record, and further photographs attach to it. */
+  intake?: "item";
+  types: Record<string, { label?: string; /** "private": records of this type live in the private store, never in the repository. */ store?: "private"; fields: Record<string, FieldDef> }>;
+};
 
 export function loadPack(base: URL, name: string | undefined): Pack | null {
   if (!name || !/^[a-z0-9-]+$/.test(name)) return null;
@@ -24,6 +29,7 @@ export function packProblems(record: { id: string; subtype?: string; fields?: Re
   if (!pack) return [`${record.id}: has a subtype or fields, but the museum names no pack that declares them`];
   const type = record.subtype === undefined ? undefined : pack.types[record.subtype];
   if (!type) return [`${record.id}: subtype ${JSON.stringify(record.subtype)} isn't declared in the ${pack.name} pack`];
+  if (type.store === "private") return [`${record.id}: ${record.subtype} records live in the private store, never in the repository`];
   return Object.entries(record.fields ?? {}).flatMap(([k, v]) => {
     const def = type.fields[k];
     if (!def) return [`${record.id}: field ${k} isn't declared for ${record.subtype}`];
