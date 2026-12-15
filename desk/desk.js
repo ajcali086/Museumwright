@@ -1587,7 +1587,7 @@ function gaps() {
   if (!APP) return null;
   const lines = [];
   if (!APP.ocr) lines.push("No text reader is installed on this computer: photographs still go in, but no words are read off them, so no fields are suggested. You can type the fields yourself.");
-  if (!APP.model) lines.push("No suggestion model is connected. Without one, each photograph is saved as a private draft with its words read and sealed, but no fields (name, year, set) are suggested: you type them. Connecting a model is optional.");
+  if (!APP.model) lines.push("No suggestion model is connected (optional). Fields such as year, grader, grade and set are still suggested from the words on each photograph, using your collection's own library; a model would add names the library hasn't met yet.");
   if (!APP.git) lines.push("Git isn't installed, so the collection's history can't be kept. Install Git, then open Museumwright again.");
   return lines.length ? h("div", { class: "card warn", id: "gaps" }, h("strong", {}, "What isn't working yet"), h("ul", {}, lines.map((l) => h("li", {}, l)))) : null;
 }
@@ -1601,7 +1601,7 @@ function wizard(fr) {
     h("div", { class: "card" }, h("h2", {}, "What this computer has"),
       h("ul", {}, [
         h("li", {}, fr.ocr ? "A text reader is built in: the words on each photograph are read and kept sealed with it." : "No text reader yet: photographs still go in, but no words are read off them (so no suggested fields) until one is added."),
-        h("li", {}, fr.model ? "A suggestion model is connected." : "No suggestion model connected yet (optional). Without one, photographs are saved as private drafts with their words read and sealed, but no fields (name, year, set) are suggested: you type them."),
+        h("li", {}, fr.model ? "A suggestion model is connected." : "No suggestion model connected yet (optional). Without one, fields such as year, grader, grade and set are still suggested from each photograph's words, using your collection's library; a model would add names the library hasn't met yet."),
         h("li", {}, fr.git ? "Git is present: every change is kept in the collection's history." : "Git is missing: the collection's history can't be kept. Install Git and open Museumwright again."),
       ]));
 
