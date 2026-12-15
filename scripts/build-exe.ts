@@ -10,7 +10,7 @@
  * build all three. The result is one file; run `<file> --version`.
  */
 import { createHash } from "node:crypto";
-import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, chmodSync, statSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, chmodSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,6 +76,25 @@ rmSync(join(stage, "app", "package-lock.json"), { force: true });
 {
   const data = join(stage, "app", "node_modules", "@tesseract.js-data", "eng");
   if (existsSync(join(data, "4.0.0"))) rmSync(join(data, "4.0.0"), { recursive: true });
+}
+// The face reader (face-api with TensorFlow.js as WebAssembly) ships as installed, minus what it never loads: source maps, type files,
+// the browser and GPU builds, and the models its three nets don't use (expression, age and gender, the tiny ones).
+{
+  const nm = join(stage, "app", "node_modules");
+  const drop = (dir: string, keep: (f: string) => boolean) => {
+    for (const e of existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : []) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) drop(p, keep);
+      else if (!keep(e.name)) rmSync(p, { force: true });
+    }
+  };
+  // TensorFlow.js ships every module format; Node loads the one `.node.js` bundle of each package, and the wasm backend its binaries.
+  drop(join(nm, "@tensorflow"), (f) => /^(package\.json|LICENSE.*|.*\.node\.js|.*\.wasm|.*worker.*\.js|tfjs-backend-wasm.*\.js)$/.test(f));
+  drop(join(nm, "@vladmandic"), (f) => !/\.(map|d\.ts|md)$/.test(f));
+  rmSync(join(nm, ".bin"), { recursive: true, force: true }); // command links into packages; some now point at files this program does not carry
+  const models = join(nm, "@vladmandic", "face-api", "model");
+  drop(models, (f) => /^(ssd_mobilenetv1_model|face_landmark_68_model|face_recognition_model)/.test(f));
+  for (const d of ["src", "demo", "types", ".github"]) rmSync(join(nm, "@vladmandic", "face-api", d), { recursive: true, force: true });
 }
 const sha = (() => {
   try {

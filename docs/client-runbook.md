@@ -150,6 +150,20 @@ If Status says your collection folder is inside a synced folder, it shows a **Mo
 
 If any step fails, nothing changes: the old folder and the app's setting stay as they were, and the message says why. The button is not offered when the folder was chosen with `--data` or `MW_DATA_DIR`. `/admin` on the box simply opens the Desk; the Desk is the admin.
 
+### 1h. People in photographs
+
+The **People** tab (owner only, once the private register is on) groups faces that match each other and asks you who it is. It never names anyone itself, never looks anything up outside your collection, and nothing leaves this computer.
+
+1. Press **Look at my photographs**. The face reader inside the program looks at each photograph once (a fraction of a second to a few seconds each).
+2. For each group: "These N photographs show the same person. Who is it?" The face crops are shown only here. Type a name, or pick someone already named, and press **That's them**. Every face in the group is then that person, by your decision.
+3. Later photographs that look like someone you named appear as "Is this Samuel?" You answer yes or no; nothing changes until you do. Your answers slowly adjust how strict the matching is (kept inside fixed limits; **Undo the last change** puts it back).
+4. A wrong grouping (a Frank in with Samuel): press **Not them** under that face. It leaves the group, and is never grouped with those faces again. **Merge** joins two people who are one.
+5. **Forget** removes a name; it asks whether to delete the face data kept for their photographs too. Retiring an item deletes its photographs' face data.
+
+What is kept: a list of numbers per face and where in the photograph it is, sealed with your private register exactly like the photographs. It is never in the public site, `cite.json`, git, or the audit log (which records only that a grouping, naming or split happened), and it travels in the encrypted backup. Names given here stay private; nothing is published from this screen.
+
+Limits: JPEG and PNG photographs only; accuracy on very old, small or turned faces is lower, so the matching is strict by default and misses before it merges wrongly.
+
 ### 1f. Everyday use
 
 - **Sleep or closing the lid** pauses the server. Phones lose the page until

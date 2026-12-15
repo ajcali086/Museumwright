@@ -300,6 +300,7 @@ function queue() {
   });
   return [
     h("h1", {}, "Queue"),
+    facesNote(),
     h("p", { class: "quiet" }, "What the machine noticed, each cited in the words that say it: names, contradictions, questions, gaps, duplicates, links; and corrections to the text. The machine proposes; you keep or hold back. Nothing here reaches the museum's visitors."),
     tabs,
     queueFilter === "decided" || !rows.length ? null : [bulk, bulkSlot],
@@ -727,6 +728,103 @@ function rotateForm() {
 /* ── Phones: pair one, see them, revoke a lost one ── */
 
 const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "never");
+
+
+/* ── people in photographs: grouped by the box, named by the owner ── */
+
+/** A face, cropped for display by the browser from the photograph the owner may already open. Nothing is cut or copied on disk. */
+function faceCrop(f, size = 88) {
+  const [x, y, w, hh] = f.box;
+  const pad = 0.25;
+  const bx = Math.max(0, x - w * pad), by = Math.max(0, y - hh * pad), bw = Math.min(1 - bx, w * (1 + 2 * pad)), bh = Math.min(1 - by, hh * (1 + 2 * pad));
+  const el = h("div", { class: "face-crop", title: f.record ? `From ${f.record}` : "", role: "img", "aria-label": "A face found in a photograph" });
+  el.style.cssText = `width:${size}px;height:${size}px;border-radius:6px;background:#ddd center/cover;background-image:url("${f.media}");background-repeat:no-repeat;background-size:${100 / bw}% ${100 / bh}%;background-position:${bw >= 1 ? 0 : (bx / (1 - bw)) * 100}% ${bh >= 1 ? 0 : (by / (1 - bh)) * 100}%`;
+  return el;
+}
+
+
+/** On the Queue: a line, for the owner, when photographs may show the same person. The proposals themselves are sealed; this only counts them. */
+function facesNote() {
+  const slot = h("div", { id: "faces-note" });
+  if (S.tier === "owner" && S.vault?.present)
+    call("faces").then((v) => {
+      const n = v?.proposals?.length ?? 0;
+      if (v?.ok !== false && n) slot.replaceChildren(h("div", { class: "card" }, h("strong", {}, `${n} suggestion${n === 1 ? "" : "s"} about people in your photographs`), h("p", { class: "meta" }, "Photographs that seem to show the same person. Nothing is named until you say so."), h("div", { class: "actions" }, h("a", { href: "#/people", class: "button", id: "faces-note-link" }, "Look"))));
+    });
+  return slot;
+}
+
+function peopleDesk() {
+  const out = [h("h1", {}, "People in photographs")];
+  if (S.tier !== "owner") return [h("p", { class: "quiet" }, "People in photographs are the owner's, at the desk.")];
+  const body = h("div", { id: "people" }, h("p", { class: "meta" }, "Loading…"));
+  out.push(h("p", { class: "meta" }, "Museumwright groups faces that look alike and asks you who it is. It never names anyone itself, never looks anything up, and nothing leaves this computer. What it keeps about faces is sealed with your private register."), body);
+  const act = async (path, payload, then) => {
+    const r = await call(path, payload);
+    say(r);
+    if (r.ok !== false) { await draw(); then?.(); }
+  };
+  let timer;
+  const draw = async () => {
+    const v = await call("faces");
+    if (v.ok === false) return body.replaceChildren(h("p", { class: "bad" }, v.refusal ?? "Not available."));
+    const parts = [];
+    const job = v.job;
+    parts.push(h("div", { class: "card", id: "faces-scan-card" },
+      h("h2", {}, "Looking at photographs"),
+      v.engine ? h("p", { class: "meta" }, `${v.scanned} photograph${v.scanned === 1 ? "" : "s"} looked at. It runs on this computer; it can take a few seconds for each one.`) : h("p", { class: "meta", id: "faces-no-engine" }, "This computer has no face reader yet, so no photograph is looked at. Everything else works."),
+      job?.state === "working" ? h("p", { id: "faces-progress", "aria-live": "polite" }, `Looking… ${job.done} of ${job.total}`) : null,
+      job?.state === "failed" ? h("p", { class: "bad" }, job.message ?? "That didn't finish.") : null,
+      v.engine && job?.state !== "working" ? h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "faces-scan", onclick: (e) => { const done = busy(e.currentTarget, "Starting…"); act("faces-scan", {}).finally(done); } }, v.scanned ? "Look at new photographs" : "Look at my photographs")) : null));
+    clearTimeout(timer);
+    if (job?.state === "working") timer = setTimeout(() => location.hash.startsWith("#/people") && draw(), 1500);
+    const cluster = v.proposals.filter((p) => p.kind === "cluster");
+    const matches = v.proposals.filter((p) => p.kind === "match");
+    parts.push(h("h2", {}, `Who is this? (${cluster.length})`));
+    if (!cluster.length) parts.push(h("p", { class: "quiet" }, "Nothing to name. When two or more photographs seem to show the same person, they appear here."));
+    for (const p of cluster) {
+      const input = h("input", { placeholder: "Who is it?", "aria-label": "Who is it?", autocomplete: "off" });
+      const known = v.people.length ? h("select", { "aria-label": "Or an existing person" }, h("option", { value: "" }, "…or someone already named"), ...v.people.map((x) => h("option", { value: x.id }, x.name))) : null;
+      parts.push(h("div", { class: "card", "data-proposal": p.id },
+        h("strong", {}, `These ${p.photographs} photographs show the same person. Who is it?`),
+        h("div", { class: "faces-row", style: "display:flex;gap:8px;flex-wrap:wrap;margin:8px 0" }, ...p.faces.map((f) => h("div", {}, faceCrop(f), h("button", { type: "button", class: "link", "data-separate": f.key, title: "This isn't the same person", onclick: () => act("faces-separate", { keys: [f.key] }) }, "Not them")))),
+        h("div", { class: "actions" }, input, known, h("button", { type: "button", class: "primary", "data-name": p.id, onclick: () => {
+          const payload = { keys: p.faces.map((f) => f.key) };
+          if (known?.value) payload.person = known.value; else payload.name = input.value;
+          if (!payload.person && !payload.name.trim()) return say({ ok: false, refusal: "Say who it is." });
+          act("faces-name", payload);
+        } }, "That's them"))));
+    }
+    parts.push(h("h2", {}, `Is this someone you've named? (${matches.length})`));
+    if (!matches.length) parts.push(h("p", { class: "quiet" }, "No new photographs look like someone you have named."));
+    for (const p of matches) parts.push(h("div", { class: "card", "data-proposal": p.id },
+      h("div", { style: "display:flex;gap:12px;align-items:center" }, faceCrop(p.faces[0]), h("div", {}, h("strong", {}, `Is this ${p.name}?`), h("p", { class: "meta" }, "A suggestion only. It changes nothing until you say yes."))),
+      h("div", { class: "actions" },
+        h("button", { type: "button", class: "primary", "data-yes": p.id, onclick: () => act("faces-answer", { keys: [p.faces[0].key], person: p.person, yes: true }) }, "Yes"),
+        h("button", { type: "button", "data-no": p.id, onclick: () => act("faces-answer", { keys: [p.faces[0].key], person: p.person, yes: false }) }, "No, not them"))));
+    parts.push(h("h2", {}, `People you've named (${v.people.length})`));
+    if (!v.people.length) parts.push(h("p", { class: "quiet" }, "No one yet."));
+    for (const p of v.people) {
+      const merge = v.people.length > 1 ? h("select", { "aria-label": `Fold ${p.name} into…` }, h("option", { value: "" }, "Same person as…"), ...v.people.filter((x) => x.id !== p.id).map((x) => h("option", { value: x.id }, x.name))) : null;
+      parts.push(h("div", { class: "card", "data-person": p.id },
+        h("strong", {}, p.name), h("span", { class: "meta" }, `  ${p.photographs} photograph${p.photographs === 1 ? "" : "s"}. Private: not shown to visitors.`),
+        h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin:8px 0" }, ...p.faces.map((f) => h("div", {}, faceCrop(f, 64), h("button", { type: "button", class: "link", title: "Take this one out. It won't be grouped with them again.", onclick: () => act("faces-separate", { keys: [f.key] }) }, "Not them")))),
+        h("div", { class: "actions" },
+          merge,
+          merge ? h("button", { type: "button", onclick: () => merge.value && confirm(`Treat ${p.name} and the person you picked as one?`) && act("faces-merge", { keep: merge.value, gone: p.id }) }, "Merge") : null,
+          h("button", { type: "button", onclick: () => { const n = prompt("Their name", p.name); if (n) act("faces-rename", { id: p.id, name: n }); } }, "Rename"),
+          h("button", { type: "button", class: "danger", "data-forget": p.id, onclick: () => {
+            if (!confirm(`Forget ${p.name}?\n\nTheir name is removed. Their photographs stay.`)) return;
+            const data = confirm("Also delete the face data kept for their photographs?\n\nOK deletes it. Cancel keeps it (you can look again later).");
+            act("faces-forget", { id: p.id, embeddings: data });
+          } }, "Forget"))));
+    }
+    parts.push(h("p", { class: "meta" }, `Matching strictness: ${v.threshold} (kept between ${v.bounds[0]} and ${v.bounds[1]}; it adjusts slowly from your answers). `, v.cutoffChanges.length ? h("button", { type: "button", class: "link", id: "faces-revert", onclick: () => act("faces-revert", {}) }, "Undo the last change") : null));
+    body.replaceChildren(...parts.flat());
+  };
+  draw();
+  return out;
+}
 
 function phonesDesk() {
   const out = [h("h1", {}, "Phones")];
@@ -1545,6 +1643,7 @@ function render() {
   document.querySelector('#nav a[data-tab="register"]').hidden = S.tier !== "owner";
   document.querySelector('#nav a[data-tab="locations"]').hidden = !priv;
   document.querySelector('#nav a[data-tab="phones"]').hidden = S.tier !== "owner";
+  document.querySelector('#nav a[data-tab="people"]').hidden = S.tier !== "owner" || !S.vault?.present;
   if (S.tier === "appraiser") for (const a of document.querySelectorAll("#nav a")) a.hidden = true;
   document.getElementById("museum-title").textContent = S.museum.title;
   document.getElementById("who").textContent = S.who;
@@ -1553,7 +1652,7 @@ function render() {
   dot.className = `dot ${S.check.ok ? "ok" : "bad"}`;
   dot.title = S.check.ok ? "The check passes" : "The check finds problems";
   for (const a of document.querySelectorAll("#nav a")) a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  const screens = { status: statusScreen, phones: phonesDesk, pair: pairScreen, collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
+  const screens = { status: statusScreen, phones: phonesDesk, people: peopleDesk, pair: pairScreen, collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
   const nodes = (S.tier === "appraiser" ? appraiserDesk : screens[tab] ?? (S.collector ? collection : queue))(arg);
   view.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
   document.title = `${tab[0].toUpperCase()}${tab.slice(1)} · ${S.museum.title} · Desk`;
