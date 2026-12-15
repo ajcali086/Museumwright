@@ -5,8 +5,10 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { CODE_ALPHABET, randomCode } from "../src/codes.ts";
-import { issueLeafForTest, isPrivateIp, localTls } from "../src/serve/tls.ts";
-import { tmp } from "./helpers.ts";
+import { issueLeafForTest, isPrivateIp, localTls, pem } from "../src/serve/tls.ts";
+import { box, client } from "./admin/box.ts";
+import { Ration } from "../src/serve/devices.ts";
+import { freshMuseum, tmp } from "./helpers.ts";
 
 describe("the local CA only vouches for this box's own names", () => {
   const verify = (ca: string, cert: string, ...more: string[]) => {
@@ -79,5 +81,45 @@ describe("codes are drawn without modulo bias", () => {
   });
   it("the real source gives the right length, from the alphabet only", () => {
     for (const n of [8, 16, 24]) assert.match(randomCode(n), new RegExp(`^[${CODE_ALPHABET}]{${n}}$`));
+  });
+});
+
+describe("PEM text", () => {
+  it("has no blank line when the base64 is an exact multiple of 64 characters (a 48-, 96- or 478-byte certificate)", () => {
+    for (const n of [48, 96, 144, 478]) {
+      const text = pem(Buffer.alloc(n, 7), "CERTIFICATE");
+      assert.ok(!text.includes("\n\n"), `${n} bytes`);
+      assert.ok(text.endsWith("-----END CERTIFICATE-----\n"));
+    }
+  });
+});
+
+describe("sign-in challenges are rationed per client, with a box-wide ceiling", () => {
+  it("one client using up its share does not block another; the box-wide ceiling still caps the total", () => {
+    let t = 0;
+    const r = new Ration(20, 100, 60_000, () => t);
+    for (let i = 0; i < 20; i++) assert.equal(r.take("a"), true);
+    assert.equal(r.take("a"), false, "a is out of its twenty");
+    assert.equal(r.take("b"), true, "b is untouched");
+    for (let c = 0; c < 4; c++) for (let i = 0; i < 20; i++) r.take(`c${c}`); // 20 + 1 + 80 = 101 asked
+    assert.equal(r.take("late"), false, "a hundred in the minute, whoever asks");
+    t += 61_000;
+    assert.equal(r.take("a"), true, "the window passes");
+  });
+  it("at the desk: the sixth client is served while the first is refused, and many clients together hit the ceiling", async () => {
+    const b = await box(freshMuseum("ration"), tmp("ration-state"), { publicUrl: "http://mill.example:8443", clientOf: (req) => String(req.headers["x-test-client"] ?? "x") });
+    try {
+      const c = client(b.url);
+      const ask = (who: string) => c.req("passkey-begin", {}, { "x-test-client": who }).then((r) => r.status);
+      for (let i = 0; i < 20; i++) assert.equal(await ask("one"), 200);
+      assert.equal(await ask("one"), 429);
+      assert.equal(await ask("two"), 200, "another client is not blocked");
+      let ok = 0;
+      for (let k = 0; k < 10; k++) for (let i = 0; i < 20; i++) if ((await ask(`client-${k}`)) === 200) ok++;
+      assert.ok(ok <= 100 - 21, `the box-wide ceiling caps total challenges (${ok} more were made)`);
+      assert.equal(await ask("fresh"), 429, "and a new client meets the ceiling");
+    } finally {
+      b.server.close();
+    }
   });
 });

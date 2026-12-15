@@ -9,6 +9,8 @@ Built to the Starter Spec v2 (2026-10-04). The structure it generates was
 learned from [The Spirit of Martinez](https://github.com/ajcali086/spirit-of-martinez)'s
 workbench and the Angie pilot.
 
+Running the collector archive from a laptop with a phone? Follow [docs/client-runbook.md](docs/client-runbook.md).
+
 ## Install, and the five commands
 
 ```bash

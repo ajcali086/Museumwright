@@ -51,3 +51,38 @@ export class Pairing {
 }
 
 export const newDeviceId = () => `d-${randomBytes(4).toString("hex")}`;
+
+/**
+ * A sliding-window ration: each client gets `perClient` in the window, and the
+ * whole box `ceiling`, so one chatty client can't use up everyone's share and
+ * many clients together still can't flood the box. A refused request counts
+ * against neither.
+ */
+export class Ration {
+  private each = new Map<string, number[]>();
+  private all: number[] = [];
+  private perClient: number;
+  private ceiling: number;
+  private windowMs: number;
+  private now: () => number;
+  constructor(perClient: number, ceiling: number, windowMs = 60_000, now: () => number = Date.now) {
+    this.perClient = perClient;
+    this.ceiling = ceiling;
+    this.windowMs = windowMs;
+    this.now = now;
+  }
+  take(client: string): boolean {
+    const t = this.now();
+    while (this.all.length && this.all[0] <= t - this.windowMs) this.all.shift();
+    for (const [k, v] of this.each) {
+      while (v.length && v[0] <= t - this.windowMs) v.shift();
+      if (!v.length) this.each.delete(k); // bounded: only clients active in the window are kept
+    }
+    const mine = this.each.get(client) ?? [];
+    if (mine.length >= this.perClient || this.all.length >= this.ceiling) return false;
+    mine.push(t);
+    this.each.set(client, mine);
+    this.all.push(t);
+    return true;
+  }
+}

@@ -88,7 +88,7 @@ function ipBytes(ip: string): Buffer {
   if (ip.includes(":")) throw new Error("IPv6 names are not supported");
   return Buffer.from(ip.split(".").map(Number));
 }
-const pem = (der: Buffer, label: string) => `-----BEGIN ${label}-----\n${der.toString("base64").replace(/(.{64})/g, "$1\n")}\n-----END ${label}-----\n`;
+export const pem = (der: Buffer, label: string) => `-----BEGIN ${label}-----\n${(der.toString("base64").match(/.{1,64}/g) ?? []).join("\n")}\n-----END ${label}-----\n`;
 
 export type Tls = { cert: string; key: string; ca: string; names: string[]; /** true when the CA was made afresh, so phones must trust it again */ renewed: boolean };
 

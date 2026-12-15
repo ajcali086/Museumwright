@@ -18,7 +18,7 @@ import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
 import { pair, setVisibility } from "../items.ts";
-import { Pairing, newDeviceId } from "./devices.ts";
+import { Pairing, Ration, newDeviceId } from "./devices.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
 import { createServer as createHttps } from "node:https";
@@ -70,7 +70,7 @@ const TYPES: Record<string, string> = {
   ".log": "text/plain; charset=utf-8",
 };
 
-export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number };
+export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string };
 
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
@@ -81,7 +81,9 @@ export function createMuseumServer(opts: ServeOptions) {
   /** A claimed pairing window, until the phone's passkey is registered: two minutes, once. */
   const tickets = new Map<string, { name: string; opener: string; token: string; until: number }>();
   /** Sign-in challenges are free to ask for, so asking is rationed. */
-  const begun: number[] = [];
+  const begun = new Ration(20, 100);
+  /** Who is asking, for rationing: the connection's address (a test may say otherwise). */
+  const clientOf = (req: IncomingMessage) => opts.clientOf?.(req) ?? req.socket.remoteAddress ?? "unknown";
   /** Passkeys are tied to the box's name, so the name in the address is the site they belong to. */
   const where = (req: IncomingMessage) => {
     // When the box was told its public address, that is the site name and origin, whatever Host a request claims.
@@ -510,11 +512,8 @@ export function createMuseumServer(opts: ServeOptions) {
     }
     if (path === "passkey-begin" && method === "POST") {
       const w = where(req);
-      // Ask for challenges as often as you like, up to twenty a minute for the whole box. The phone already knows its own passkey, so none is listed here.
-      const now = Date.now();
-      while (begun.length && begun[0] < now - 60_000) begun.shift();
-      if (begun.length >= 20) throw new DeskError(429, "Too many sign-in attempts. Wait a minute.");
-      begun.push(now);
+      // Twenty a minute for each client, and a hundred a minute for the whole box as a backstop. The phone already knows its own passkey, so none is listed here.
+      if (!begun.take(clientOf(req))) throw new DeskError(429, "Too many sign-in attempts. Wait a minute.");
       return send(res, 200, { ok: true, challenge: challenges.make(), rpId: w.rpId });
     }
     if (path === "passkey-finish" && method === "POST") {
