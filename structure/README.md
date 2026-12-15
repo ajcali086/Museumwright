@@ -61,6 +61,22 @@ reads. `npm run check:model` refuses a private record in the slice, a
 `private` key in it, a public record whose media is under `private/`, and any
 other visibility.
 
+## Packs, and public images
+
+`museum.json` may name a `pack`; `packs/<name>.json` declares record types
+and typed fields (`packs/collector.json` is one, for cards and memorabilia).
+A record of a declared type keeps its fields in `fields`. A field the pack
+marks `private` never lives in these folders: it is kept in
+`private/fields/<id>.json`, which git ignores and the public slice never
+reads. `check:model` refuses a private field in a record, an undeclared
+field, and a wrong type; the slice drops a private field even so.
+
+`"media_policy": "strip"` in `museum.json` makes `mw add` keep each image as
+received in `private/originals/` and publish a copy with no EXIF (GPS,
+camera, time), XMP, IPTC or text chunks; a JPEG keeps only its orientation.
+The check refuses a public image that still carries any. Without the
+setting, files are held as received.
+
 ## Citations
 
 `npm run build` also writes `public/data/cite.json`: every citable span (a

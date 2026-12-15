@@ -1,0 +1,41 @@
+{
+  "name": "collector",
+  "about": "A collection of objects whose provenance is worth money: cards, memorabilia, coins, stamps, watches. Public fields may reach the site; private fields never enter the repository or the public slice.",
+  "types": {
+    "card": {
+      "label": "Card",
+      "fields": {
+        "player": { "type": "string" },
+        "year": { "type": "number" },
+        "set": { "type": "string" },
+        "card_number": { "type": "string" },
+        "grader": { "type": "string" },
+        "grade": { "type": "string" },
+        "cert_number": { "type": "string" },
+        "autograph": { "type": "boolean" },
+        "condition_note": { "type": "string" },
+        "purchase_price": { "type": "number", "private": true },
+        "current_value": { "type": "number", "private": true },
+        "insured_value": { "type": "number", "private": true },
+        "location": { "type": "string", "private": true },
+        "never_sell": { "type": "boolean", "private": true },
+        "estate_note": { "type": "string", "private": true }
+      }
+    },
+    "memorabilia": {
+      "label": "Memorabilia",
+      "fields": {
+        "description": { "type": "string" },
+        "year": { "type": "number" },
+        "maker": { "type": "string" },
+        "serial_number": { "type": "string", "private": true },
+        "purchase_price": { "type": "number", "private": true },
+        "current_value": { "type": "number", "private": true },
+        "insured_value": { "type": "number", "private": true },
+        "location": { "type": "string", "private": true },
+        "never_sell": { "type": "boolean", "private": true },
+        "estate_note": { "type": "string", "private": true }
+      }
+    }
+  }
+}

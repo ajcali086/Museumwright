@@ -15,6 +15,8 @@ import {
   type Model,
   type Sequence,
 } from "./model.ts";
+import { metadataIn } from "./media-check.ts";
+import { loadPack, packProblems } from "./pack.ts";
 import { PUBLIC_FILES, PUBLIC_FOLDERS, publicSlice } from "./public.ts";
 
 const iso = /^\d{4}-\d{2}-\d{2}$/;
@@ -372,6 +374,31 @@ export const checks: Check[] = [
         ...m.corrections.flatMap((c) => fail(!slice.includes(`"${c.id}"`), `${c.id}: in the public slice`)),
       ];
     },
+  },
+  {
+    name: "a record's type and fields are declared by the museum's pack, and no private field is in the repository",
+    run: (m, base) => {
+      const pack = loadPack(base, m.museum?.pack);
+      return [
+        ...fail(!m.museum?.pack || pack !== null, `museum.json names the pack ${m.museum?.pack}, and packs/${m.museum?.pack}.json isn't there`),
+        ...m.records.flatMap((r) => packProblems(r, pack)),
+      ];
+    },
+  },
+  {
+    name: "when the museum strips metadata, no public image carries any: no GPS, no camera, no time",
+    run: (m, base) =>
+      m.museum?.media_policy !== "strip"
+        ? []
+        : m.records
+            .filter((r) => (r as { visibility?: string }).visibility !== "private")
+            .flatMap((r) =>
+              (r.media ?? []).flatMap((path) => {
+                const file = new URL(path, base);
+                const ext = path.split(".").pop() ?? "";
+                return existsSync(file) ? fail(metadataIn(readFileSync(file), ext).length === 0, `${r.id}: ${path} carries ${metadataIn(readFileSync(file), ext).join(", ")}`) : [];
+              }),
+            ),
   },
   {
     name: "the public slice carries nothing private: no private record, no `private` key, no media from private/",
