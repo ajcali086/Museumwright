@@ -136,7 +136,7 @@ default `http://127.0.0.1:8080`). Run `serve` on another port, for example
 `WorkingDirectory` set to where the museum should live.
 
 This is the "box track" the App Spec v1 deferred ("no local-git backend
-in v1"): Sveltia can't run without GitHub and unpkg, so on an offline box
+in v1"): Sveltia can't run without GitHub, so on an offline box
 the desk is the editor. Sveltia at `/admin` still works for the same
 repository on GitHub, and the two never disagree: there is one set of
 folders, and Sync carries commits both ways.
@@ -293,8 +293,8 @@ npm run typecheck
 ```
 
 - `test/admin.test.ts` opens a generated museum's `/admin` in Chromium:
-  the pinned Sveltia (served from the `@sveltia/cms` npm package of the
-  same version, in place of unpkg) loads the generated config, signs in
+  the vendored Sveltia (held equal to the `@sveltia/cms` npm package of the
+  same version, so a museum's curator page runs no script from unpkg) loads the generated config, signs in
   with a token, and lists what is committed, once for an empty museum and
   once after `mw pull --propose`, down to a plate's caption in the editor.
   GitHub is [a stand-in](test/admin/github.ts) answered from the

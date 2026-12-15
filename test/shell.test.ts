@@ -101,13 +101,13 @@ describe("the shell", () => {
   });
 
   it("mw sync sends, takes, and says what to do when both sides moved", async () => {
-    const none = await mw(["sync"], {}, museum);
+    const none = await mw(["sync"], gitUser, museum);
     assert.match(none.out, /No GitHub repository is set[\s\S]*git remote add origin/);
     const bare = join(root, "github.git");
     git(root, "init", "-q", "--bare", "-b", "main", bare);
     git(museum, "remote", "add", "origin", bare);
-    assert.match((await mw(["sync"], {}, museum)).out, /✓ Sent the museum to .* \(it was empty there\)/);
-    assert.match((await mw(["sync"], {}, museum)).out, /✓ Already in step with GitHub/);
+    assert.match((await mw(["sync"], gitUser, museum)).out, /✓ Sent the museum to .* \(it was empty there\)/);
+    assert.match((await mw(["sync"], gitUser, museum)).out, /✓ Already in step with GitHub/);
 
     const other = join(root, "elsewhere");
     git(root, "clone", "-q", bare, other);
@@ -115,24 +115,24 @@ describe("the shell", () => {
     writeFileSync(join(other, "src/model/museum.json"), JSON.stringify({ ...m, rights_holder: "The family" }, null, 2) + "\n");
     git(other, "-c", "user.name=S", "-c", "user.email=s@s", "commit", "-qam", "Rights");
     git(other, "push", "-q", "origin", "main");
-    const took = await mw(["sync"], {}, museum);
+    const took = await mw(["sync"], gitUser, museum);
     assert.match(took.out, /✓ Took 1 commit from GitHub\.\n✓ The museum's check passes\./);
 
     writeFileSync(join(museum, "notes.md"), "box\n");
-    assert.match((await mw(["sync"], {}, museum)).out, /changes no commit holds yet:[\s\S]*notes\.md[\s\S]*git add -A/);
+    assert.match((await mw(["sync"], gitUser, museum)).out, /changes no commit holds yet:[\s\S]*notes\.md[\s\S]*git add -A/);
     git(museum, "add", "-A");
     git(museum, "-c", "user.name=A", "-c", "user.email=a@a", "commit", "-qm", "Notes");
-    assert.match((await mw(["sync"], {}, museum)).out, /✓ Sent 1 commit to GitHub\./);
+    assert.match((await mw(["sync"], gitUser, museum)).out, /✓ Sent 1 commit to GitHub\./);
 
     writeFileSync(join(other, "x.md"), "x\n");
     git(other, "add", "-A");
     git(other, "-c", "user.name=S", "-c", "user.email=s@s", "commit", "-qm", "X");
-    git(other, "pull", "-q", "--rebase", "origin", "main");
+    git(other, "-c", "user.name=S", "-c", "user.email=s@s", "pull", "-q", "--rebase", "origin", "main");
     git(other, "push", "-q", "origin", "main");
     writeFileSync(join(museum, "y.md"), "y\n");
     git(museum, "add", "-A");
     git(museum, "-c", "user.name=A", "-c", "user.email=a@a", "commit", "-qm", "Y");
-    const both = await mw(["sync"], {}, museum);
+    const both = await mw(["sync"], gitUser, museum);
     assert.equal(both.code, 1);
     assert.match(both.out, /Both sides moved: this box has 1 commit GitHub doesn't, and GitHub has 1 this box doesn't\. Nothing was sent or taken\.[\s\S]*git pull --rebase origin main/);
   });
