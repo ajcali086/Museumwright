@@ -88,5 +88,5 @@ jobs:
         run: |
           f=$(ls exe/Museumwright-* | grep -v '\.sha256$' | head -1)
           chmod +x "$f" || true
-          MW_EXE="$PWD/$f" MW_EXE_REPORT="$PWD/exe-report.json" node --experimental-strip-types --no-warnings=ExperimentalWarning --test --test-concurrency=1 test/exe.test.ts
+          MW_EXE="$PWD/$f" MW_EXE_REPORT="$PWD/exe-report.json" node --experimental-strip-types --no-warnings=ExperimentalWarning --test --test-force-exit --test-concurrency=1 test/exe.test.ts
           cat exe-report.json
