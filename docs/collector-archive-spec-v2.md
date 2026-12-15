@@ -139,8 +139,17 @@ Changed or added:
    `private/originals`; packs, with private fields held out of the repository
    and the slice). Still to come in step 4: the encrypted private register
    that reads and writes `private/fields`.
-2. OCR spans and the field proposal kind.
-3. Upload screen and chips.
+2. OCR spans and the field proposal kind. **Done** (`media_ocr: true` reads
+   words off each photograph with tesseract or `MW_OCR_CMD` into a
+   machine-read span; the model proposes only public pack fields, each value
+   verbatim in a span, citing every span that holds it; "keep what the machine
+   can vouch for" keeps only values in two or more spans with no rival).
+3. Upload screen and chips. **Thin slice done**: one item record per object
+   (photographs attach to it), private by default with its files in
+   `private/media`; the desk's "My collection" screen (drop, folder, camera,
+   chips with keep, edit and dismiss, pairing, per-item visibility); a check
+   that a private record's photographs are never in `public/`. Not yet:
+   tracking views, the private register, phones over HTTPS.
 4. Private register, encryption, tiers, pairing.
 5. Insurance PDF and `archive.html`.
 

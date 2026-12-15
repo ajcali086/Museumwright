@@ -4,6 +4,7 @@
  * verbatim or empty, its file fetched into public/images/uploads; what the
  * extraction dropped is a log record. All status unverified.
  */
+import { packFor } from "./pack.ts";
 import { extract, type ImageBlock } from "./extract.ts";
 import { fetchBytes, fetchText } from "./fetch.ts";
 import { documentItem, imageItem, logItem, type Provenance } from "./records.ts";
@@ -102,6 +103,6 @@ export async function pull(dir: string, url: string, opts: PullOptions, log: Run
     plan.push(logItem({ hash: inputHash("page-log", docHash), title: `What the pull skipped: ${ex.title || page.url}`, parent: docHash, lines: skipped, prov }));
   log.say(`  ${passages.length} passages, ${position} plates, ${skipped.length} pieces skipped${opts.skipLog ? " (not logged: --no-skip-log)" : ""}`);
 
-  if (opts.propose) plan.push(...(await propose(spans, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles })));
+  if (opts.propose) plan.push(...(await propose(spans, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles, pack: packFor(dir) ?? undefined })));
   return commit(dir, plan, log);
 }

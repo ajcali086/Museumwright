@@ -13,6 +13,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { publicFields, type Pack } from "./pack.ts";
 import { proposalItem, type CiteRef, type Kind, type Provenance, type RecordRef } from "./records.ts";
 import type { Item } from "./repo.ts";
 import { inputHash } from "./util.ts";
@@ -61,7 +62,7 @@ function museumRecords(dir: string | undefined, runHashes: Set<string>): { id: s
     }));
 }
 
-export async function proposeKinds(o: { spans: RunSpan[]; ask: Ask; model: string; dir?: string; kinds: Kind[]; titles?: Map<string, string> }): Promise<{ items: Item[]; dropped: number }> {
+export async function proposeKinds(o: { spans: RunSpan[]; ask: Ask; model: string; dir?: string; kinds: Kind[]; titles?: Map<string, string>; pack?: Pack; subtype?: string }): Promise<{ items: Item[]; dropped: number }> {
   const items: Item[] = [];
   let dropped = 0;
   const spans = o.spans.filter((s) => s.text.trim());
@@ -122,6 +123,40 @@ export async function proposeKinds(o: { spans: RunSpan[]; ask: Ask; model: strin
             cites: [cite(s, q.quote)],
             question: { text: q.question.trim(), record: { hash: record } },
             summary: () => q.question.trim(),
+            model: o.model,
+            prov,
+          }),
+        );
+      }
+    }
+    // Fields: values for the pack's public fields, each one in the words of a span, cited. A private field is never asked for.
+    const subtype = o.subtype ?? Object.keys(o.pack?.types ?? {})[0];
+    const fields = o.pack && subtype ? publicFields(o.pack, subtype) : [];
+    if (o.kinds.includes("field") && fields.length) {
+      const out = await o.ask(
+        prompt("fields", `You read the words on a photograph of a ${o.pack!.types[subtype!].label ?? subtype}: ${fields.map(([n, d]) => `${n} (${d.type})`).join(", ")}. For each field the words state outright, give the field and the value exactly as the words spell it, character for character. Leave out any field the words do not state.`, body),
+        listGrammar("fields", [["field", fields.map(([n]) => n)], ["value", "string"]], 12),
+      );
+      const seenValue = new Set<string>();
+      for (const f of asList(out, "fields")) {
+        const def = fields.find(([n]) => n === f.field)?.[1];
+        const value = f.value?.trim();
+        const holding = value ? own.filter((s) => s.text.includes(value)) : [];
+        const numeric = def?.type === "number" && value ? /^-?\d+(\.\d+)?$/.test(value) : true;
+        if (!def || !value || value.length < 1 || !holding.length || !numeric || (def.type === "boolean" && value !== "true" && value !== "false")) {
+          dropped++;
+          continue;
+        }
+        if (seenValue.has(`${f.field}=${value}`)) continue;
+        seenValue.add(`${f.field}=${value}`);
+        items.push(
+          proposalItem({
+            hash: inputHash("field", record, f.field, value),
+            kind: "field",
+            // Every span of the record that holds the value: that count is the proposal's mechanical agreement.
+            cites: holding.map((s) => cite(s, value)),
+            field: { record: { hash: record }, name: f.field, subtype: subtype! },
+            summary: () => `${f.field}: ${value}`,
             model: o.model,
             prov,
           }),

@@ -16,6 +16,7 @@ import { NEW_KINDS, proposeKinds } from "./kinds.ts";
 import { inputHash, type RunLog } from "./util.ts";
 import type { Kind } from "./records.ts";
 import { nameItem, type Provenance } from "./records.ts";
+import type { Pack } from "./pack.ts";
 import type { Item } from "./repo.ts";
 
 export const DEFAULT_MODEL_URL = "http://127.0.0.1:8080";
@@ -88,6 +89,10 @@ export type ProposeOptions = {
   kinds?: Kind[];
   /** Each run record's title, by input hash, for the catalogue the model reads. */
   titles?: Map<string, string>;
+  /** The museum's pack: with one, the machine also proposes values for its public fields. */
+  pack?: Pack;
+  /** Which of the pack's types a photograph is taken to be (default: the first). */
+  subtype?: string;
 };
 
 /** Proposal items for every span, of every kind. An empty pile, logged, if no model answers. */
@@ -121,10 +126,10 @@ export async function propose(spans: Span[], base: string, log: RunLog, opts: Pr
     return [];
   }
   log.say(`propose: ${items.length} names noticed; ${dropped} dropped by the span rule (not in their span as spelled)`);
-  const kinds = opts.kinds ?? NEW_KINDS;
+  const kinds = [...(opts.kinds ?? NEW_KINDS), ...(opts.pack && !(opts.kinds ?? []).includes("field") ? (["field"] as Kind[]) : [])];
   if (!kinds.length) return items;
   try {
-    const more = await proposeKinds({ spans, ask: (p, g) => complete(base, p, g), model: reached.model, dir: opts.dir, kinds, titles: opts.titles });
+    const more = await proposeKinds({ spans, ask: (p, g) => complete(base, p, g), model: reached.model, dir: opts.dir, kinds, titles: opts.titles, pack: opts.pack, subtype: opts.subtype });
     const count = (k: string) => more.items.filter((i) => i.label === `${k} proposal`).length;
     log.say(`propose: ${kinds.map((k) => `${count(k)} ${k}${count(k) === 1 ? "" : "s"}`).join(", ")}; ${more.dropped} dropped by the span rule (a quote not in its span)`);
     return [...items, ...more.items];

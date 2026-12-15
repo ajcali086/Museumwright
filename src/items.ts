@@ -1,0 +1,138 @@
+/**
+ * Items: one record per physical object, the photographs its media.
+ *
+ * An item starts private, and its files live in private/media (git ignores
+ * it; no build reads it). Showing an item makes a stripped copy of each
+ * photograph in public/images/uploads and points the record at the copies;
+ * making it private again takes the copies away and points the record back.
+ * The original is never moved, so the two states differ by one folder.
+ * Pairing a back or a detail photograph is attaching it to the item.
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { stripMetadata, isStrippable } from "./media.ts";
+import { PRIVATE_MEDIA, UPLOADS } from "./repo.ts";
+import { runInstant } from "./util.ts";
+
+export const VISIBILITIES = ["private", "public", "public-no-value"] as const;
+export type Visibility = (typeof VISIBILITIES)[number];
+
+type Rec = Record<string, unknown> & { id: string; media?: string[]; passages?: { id: string; text: string; machine_read?: boolean }[]; source?: Record<string, unknown>; visibility?: string };
+
+const recordFile = (dir: string, id: string) => join(dir, "src/model/records", `${id}.json`);
+const read = (dir: string, id: string): Rec => {
+  if (!/^[\w-]+$/.test(id) || !existsSync(recordFile(dir, id))) throw new Error(`No record ${id}.`);
+  return JSON.parse(readFileSync(recordFile(dir, id), "utf8")) as Rec;
+};
+const write = (dir: string, r: Rec) => writeFileSync(recordFile(dir, r.id), JSON.stringify(r, null, 2) + "\n");
+
+const isItem = (r: Rec) => r.kind === "object" && Array.isArray(r.source?.bytes_hashes);
+const hashesOf = (r: Rec) => (r.source?.bytes_hashes as string[] | undefined) ?? [];
+
+/** The original of each photograph, by file name: always in private/media. */
+const nameOf = (path: string) => basename(path);
+
+/** Point a record's media at the right folder for its visibility, making or removing public copies. */
+function sync(dir: string, r: Rec) {
+  const shown = (r.visibility ?? "private") !== "private";
+  const names = (r.media ?? []).map(nameOf);
+  mkdirSync(join(dir, UPLOADS), { recursive: true });
+  for (const name of names) {
+    const copy = join(dir, UPLOADS, name);
+    if (shown) {
+      const original = join(dir, PRIVATE_MEDIA, name);
+      const ext = name.split(".").pop()!.toLowerCase();
+      writeFileSync(copy, isStrippable(ext) ? stripMetadata(new Uint8Array(readFileSync(original)), ext) : readFileSync(original));
+    } else rmSync(copy, { force: true });
+  }
+  r.media = names.map((n) => `${shown ? UPLOADS : PRIVATE_MEDIA}/${n}`);
+}
+
+/** Every item the museum holds, as the desk lists them. */
+export function itemsIn(dir: string): Rec[] {
+  const folder = join(dir, "src/model/records");
+  return readdirSync(folder)
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => JSON.parse(readFileSync(join(folder, f), "utf8")) as Rec)
+    .filter(isItem);
+}
+
+/** The item holding these bytes, if any: a photograph is one input, wherever it has been attached. */
+export const itemHolding = (dir: string, bytesHash: string) => itemsIn(dir).find((r) => hashesOf(r).includes(bytesHash));
+
+/** Attach photographs to an item: the next ones are its back or details. Returns the new spans' IDs. */
+export function attach(dir: string, id: string, parts: { bytes: Uint8Array; ext: string; hash: string; words?: string }[]): { added: number; skipped: number } {
+  const r = read(dir, id);
+  if (!isItem(r)) throw new Error(`${id} isn't an item.`);
+  let added = 0;
+  let skipped = 0;
+  for (const p of parts) {
+    if (hashesOf(r).includes(p.hash)) {
+      skipped++;
+      continue;
+    }
+    const n = (r.media ?? []).length + 1;
+    const name = `${id}-${n}.${p.ext}`;
+    mkdirSync(join(dir, PRIVATE_MEDIA), { recursive: true });
+    writeFileSync(join(dir, PRIVATE_MEDIA, name), p.bytes);
+    r.media = [...(r.media ?? []), `${PRIVATE_MEDIA}/${name}`];
+    if (p.words) r.passages = [...(r.passages ?? []), { id: `ocr-${n}`, text: p.words, machine_read: true }];
+    r.source = { ...r.source, bytes_hashes: [...hashesOf(r), p.hash] };
+    added++;
+  }
+  sync(dir, r);
+  write(dir, r);
+  return { added, skipped };
+}
+
+/** Show an item (all of it but what the pack keeps private) or take it down. */
+export function setVisibility(dir: string, id: string, v: string) {
+  if (!(VISIBILITIES as readonly string[]).includes(v)) throw new Error(`Visibility is private, public or public-no-value.`);
+  const r = read(dir, id);
+  if (!isItem(r)) throw new Error(`${id} isn't an item.`);
+  r.visibility = v;
+  sync(dir, r);
+  write(dir, r);
+}
+
+/** One more photograph of an item already held: `from` becomes media of `into`, and `from` is retired (its ID tombstoned, never reissued). */
+export function pair(dir: string, from: string, into: string) {
+  if (from === into) throw new Error("An item can't be paired with itself.");
+  const a = read(dir, from);
+  const b = read(dir, into);
+  if (!isItem(a) || !isItem(b)) throw new Error("Only items pair.");
+  (a.media ?? []).forEach((path, i) => {
+    const old = nameOf(path);
+    const ext = old.split(".").pop()!;
+    const n = (b.media ?? []).length + 1;
+    const name = `${into}-${n}.${ext}`;
+    writeFileSync(join(dir, PRIVATE_MEDIA, name), readFileSync(join(dir, PRIVATE_MEDIA, old)));
+    rmSync(join(dir, PRIVATE_MEDIA, old), { force: true });
+    rmSync(join(dir, UPLOADS, old), { force: true });
+    b.media = [...(b.media ?? []), `${PRIVATE_MEDIA}/${name}`];
+    const words = a.passages?.find((x) => x.id === (i === 0 ? "ocr" : `ocr-${i + 1}`));
+    if (words) b.passages = [...(b.passages ?? []), { id: `ocr-${n}`, text: words.text, machine_read: true }];
+  });
+  b.source = { ...b.source, bytes_hashes: [...hashesOf(b), ...hashesOf(a)] };
+  sync(dir, b);
+  write(dir, b);
+  // The open proposals about the retired item are the machine's, and now stale: they go.
+  const corr = join(dir, "src/data/corrections");
+  for (const f of readdirSync(corr).filter((x) => x.endsWith(".json"))) {
+    const c = JSON.parse(readFileSync(join(corr, f), "utf8")) as { status?: string; field?: { record?: string }; target?: string };
+    if (c.status === "proposed" && (c.field?.record === from || c.target?.startsWith(`${from}#`))) rmSync(join(corr, f));
+  }
+  rmSync(recordFile(dir, from));
+  const tomb = join(dir, "meta/tombstones.json");
+  const t = JSON.parse(readFileSync(tomb, "utf8")) as unknown[];
+  writeFileSync(tomb, JSON.stringify([...t, { id: from, date: runInstant().slice(0, 10), reason: `Paired into ${into}` }], null, 2) + "\n");
+}
+
+/** The machine's open field proposals about one item: removed before it proposes again, so the queue holds one set. */
+export function clearOpenFieldProposals(dir: string, id: string) {
+  const corr = join(dir, "src/data/corrections");
+  for (const f of readdirSync(corr).filter((x) => x.endsWith(".json"))) {
+    const c = JSON.parse(readFileSync(join(corr, f), "utf8")) as { kind?: string; status?: string; field?: { record?: string } };
+    if (c.kind === "field" && c.status === "proposed" && c.field?.record === id) rmSync(join(corr, f));
+  }
+}

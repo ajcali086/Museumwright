@@ -71,6 +71,21 @@ marks `private` never lives in these folders: it is kept in
 reads. `check:model` refuses a private field in a record, an undeclared
 field, and a wrong type; the slice drops a private field even so.
 
+### Items (the collector pack)
+
+A pack with `"intake": "item"` makes every photograph that arrives (`mw add`,
+or the desk's "Add to your collection") one `object` record, the item, with the
+photograph as its media; later photographs (the back, a detail) attach to it.
+An item starts `private`: its files live in `private/media` (git ignores it),
+and neither the slice nor `public/` holds anything of it. Showing it
+(`public` or `public-no-value`) makes a stripped copy of each photograph in
+`public/images/uploads`; making it private again removes the copies. A
+photograph is one input: the same bytes never make a second item, and a
+retired item's ID is never reissued. Words a machine read off a photograph
+(`machine_read` passages) stay in the repository and never enter the slice.
+`check:model` refuses a private record with a path into `public/`, or a copy
+of its file there.
+
 `"media_policy": "strip"` in `museum.json` makes `mw add` keep each image as
 received in `private/originals/` and publish a copy with no EXIF (GPS,
 camera, time), XMP, IPTC or text chunks; a JPEG keeps only its orientation.

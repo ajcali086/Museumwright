@@ -17,12 +17,13 @@ import { body, today, type Plan, type Write } from "./actions.ts";
 import { planNote } from "./actions.ts";
 import { planRetire } from "./edit.ts";
 import { PATHS, readMuseum, spans, type Correction, type Museum } from "./museum.ts";
+import { packFor } from "../pack.ts";
 import { slugify } from "../util.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 type Cite = { span: string; quote: string };
-type Proposal = Correction & { cites?: Cite[]; question?: { text: string; record: string }; gap?: { record: string; missing: string }; pair?: { a: string; b: string }; basis?: string };
+type Proposal = Correction & { cites?: Cite[]; question?: { text: string; record: string }; gap?: { record: string; missing: string }; pair?: { a: string; b: string }; basis?: string; field?: { record: string; name: string; subtype: string } };
 
 function proposal(m: Museum, id: string, kind?: string): Proposal {
   const c = m.corrections.find((x) => x.id === id) as Proposal | undefined;
@@ -169,4 +170,87 @@ export function planSettle(dir: string, bid: string, note: string): Plan {
   if (!note.trim()) throw new DeskError(400, "A Both Stand entry is settled only with a note saying how.");
   if (entry.status === "settled") throw new DeskError(409, `${bid} is already settled.`);
   return { summary: `Settle ${bid}`, writes: [{ path: `src/model/both-stand/${bid}.json`, after: body({ ...entry, status: "settled", settled_note: note.trim() }) }] };
+}
+
+/** A field proposal's value, as the pack types it; a refusal if it does not fit. */
+export function typed(value: string, type: "string" | "number" | "boolean", name: string): string | number | boolean {
+  if (type === "number") {
+    const n = Number(value);
+    if (!/^-?\d+(\.\d+)?$/.test(value.trim()) || !Number.isFinite(n)) throw new DeskError(422, `${name} is a number; “${value}” isn't one.`);
+    return n;
+  }
+  if (type === "boolean") {
+    if (value !== "true" && value !== "false") throw new DeskError(422, `${name} is true or false.`);
+    return value === "true";
+  }
+  return value;
+}
+
+/** How many distinct spans hold a field proposal's value: the machine's mechanical agreement, never a score. */
+export const agreement = (c: Proposal) => new Set((c.cites ?? []).map((x) => x.span)).size;
+
+/**
+ * Keep field proposals: each sets a field on its record, from the span's own
+ * words, and marks the proposal kept. `ids` names the ones to keep; with no
+ * ids, every proposal the machine can vouch for mechanically (its value in
+ * two or more distinct spans, and no rival value for the same field) is kept
+ * at once. Nothing else is kept in bulk.
+ */
+export function planKeepFields(dir: string, ids: string[] | null, who: string): Plan {
+  const m = readMuseum(dir);
+  const pack = packFor(dir);
+  if (!pack) throw new DeskError(409, "This museum names no pack, so there are no fields to keep.");
+  const all = m.corrections.filter((c) => c.kind === "field" && (c.status === "proposed" || c.status === "held")) as Proposal[];
+  let chosen: Proposal[];
+  if (ids) {
+    chosen = ids.map((id) => proposal(m, id, "field"));
+  } else {
+    const values = new Map<string, Set<string>>();
+    for (const c of all) values.set(`${c.field!.record}:${c.field!.name}`, (values.get(`${c.field!.record}:${c.field!.name}`) ?? new Set()).add(c.proposed_text));
+    chosen = all.filter((c) => c.status === "proposed" && agreement(c) >= 2 && values.get(`${c.field!.record}:${c.field!.name}`)!.size === 1 && !citeRefusal(m, c));
+    if (!chosen.length) throw new DeskError(409, "Nothing here the machine can vouch for: a value must stand in two spans, with no rival.");
+  }
+  const records = new Map<string, Record<string, unknown>>();
+  const writes: Write[] = [];
+  for (const c of chosen) {
+    guard(m, c);
+    const f = c.field;
+    if (!f) throw new DeskError(400, `${c.id} names no field.`);
+    const def = pack.types[f.subtype]?.fields[f.name];
+    if (!def || def.private) throw new DeskError(422, `${f.name} isn't a public field of ${f.subtype}.`);
+    const r = records.get(f.record) ?? (m.records.find((x) => x.id === f.record) as Record<string, unknown> | undefined);
+    if (!r) throw new DeskError(404, `No record ${f.record}.`);
+    if (r.subtype && r.subtype !== f.subtype) throw new DeskError(409, `${f.record} is a ${r.subtype}, not a ${f.subtype}.`);
+    const value = typed(c.proposed_text.replace(/^[^:]*: /, ""), def.type, f.name);
+    records.set(f.record, { ...r, subtype: f.subtype, fields: { ...((r.fields as Record<string, unknown>) ?? {}), [f.name]: value } });
+    writes.push(accepted(c, who));
+  }
+  for (const [rid, r] of records) writes.push({ path: `${PATHS.records}/${rid}.json`, after: body(r) });
+  return { summary: chosen.length === 1 ? `Keep ${chosen[0].id}: ${chosen[0].proposed_text}` : `Keep ${chosen.length} fields the machine read twice`, writes };
+}
+
+/**
+ * The owner's own word for a field, typed at the desk: a human's write, not
+ * a proposal, so it needs no cited span. Only a public field of the pack
+ * (a private one belongs in the private register, which is not built yet);
+ * the machine's open proposals for that field of that record are set aside.
+ */
+export function planEditField(dir: string, id: string, name: string, value: string, who: string): Plan {
+  const m = readMuseum(dir);
+  const pack = packFor(dir);
+  if (!pack) throw new DeskError(409, "This museum names no pack, so there are no fields.");
+  const r = m.records.find((x) => x.id === id) as Record<string, unknown> | undefined;
+  if (!r) throw new DeskError(404, `No record ${id}.`);
+  const subtype = (r.subtype as string | undefined) ?? Object.keys(pack.types)[0];
+  const def = pack.types[subtype]?.fields[name];
+  if (!def) throw new DeskError(422, `${name} isn't a field of ${subtype}.`);
+  if (def.private) throw new DeskError(422, `${name} is private: it is kept in the private register, never here.`);
+  const v = typed(value.trim(), def.type, name);
+  const rejected = (m.corrections as Proposal[])
+    .filter((c) => c.kind === "field" && c.status === "proposed" && c.field?.record === id && c.field.name === name)
+    .map((c): Write => ({ path: `${PATHS.corrections}/${c.id}.json`, after: body({ ...c, status: "rejected", decided_by: who, decided_on: today() }) }));
+  return {
+    summary: `Set ${name} of ${id} to ${v}`,
+    writes: [{ path: `${PATHS.records}/${id}.json`, after: body({ ...r, subtype, fields: { ...((r.fields as Record<string, unknown>) ?? {}), [name]: v } }) }, ...rejected],
+  };
 }

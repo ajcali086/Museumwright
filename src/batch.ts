@@ -9,8 +9,11 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
+import { ocrAvailable, readWords } from "./ocr.ts";
+import { museumIntake, museumWantsOcr, packFor } from "./pack.ts";
+import { attach, clearOpenFieldProposals, itemHolding, itemsIn } from "./items.ts";
 import { readPdf } from "./pdf.ts";
-import { documentItem, imageItem, logItem, type Provenance } from "./records.ts";
+import { documentItem, imageItem, itemItem, logItem, type Provenance } from "./records.ts";
 import { commit, type Item, type Outcome } from "./repo.ts";
 import { propose, type Span } from "./propose.ts";
 import type { Kind } from "./records.ts";
@@ -28,7 +31,7 @@ function walk(dir: string): string[] {
     });
 }
 
-export type BatchOptions = { skipLog?: boolean; propose?: boolean; modelUrl?: string; kinds?: Kind[] };
+export type BatchOptions = { skipLog?: boolean; propose?: boolean; modelUrl?: string; kinds?: Kind[]; /** An item to attach every photograph to (its back, a detail) instead of making new items. */ attach?: string };
 
 export async function batch(dir: string, folder: string, opts: BatchOptions, log: RunLog): Promise<Outcome> {
   const at = runInstant();
@@ -36,9 +39,13 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   log.say(`batch ${root}`);
   const plan: Item[] = [];
   const spans: Span[] = [];
+  const wantsOcr = museumWantsOcr(dir) && ocrAvailable();
+  if (museumWantsOcr(dir) && !wantsOcr) log.say("ocr: the museum reads words in photographs, but no OCR engine is installed (tesseract, or MW_OCR_CMD); photographs go in unread");
   const skipped: string[] = [];
   const seen = new Set<string>();
   const titles = new Map<string, string>();
+  const asItems = museumIntake(dir) === "item" || opts.attach !== undefined;
+  const attaching: { bytes: Uint8Array; ext: string; hash: string; words?: string }[] = [];
 
   for (const path of walk(root)) {
     const file = relative(root, path);
@@ -53,8 +60,24 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
     const kind = sniff(bytes);
     const ext = extname(path).toLowerCase();
 
-    if (kind?.type === "image") {
-      plan.push(imageItem({ hash: inputHash("file-image", bh), label: file, title: basename(path), caption: "", credit: "", prov, media: { bytes, ext: kind.ext } }));
+    if (kind?.type === "image" && asItems) {
+      const held = itemHolding(dir, bh);
+      const words = wantsOcr ? readWords(path) : undefined;
+      if (opts.attach) {
+        if (held && held.id !== opts.attach) skipped.push(`[already the photograph of ${held.id}] ${file}`);
+        else attaching.push({ bytes, ext: kind.ext, hash: bh, words });
+      } else if (held) {
+        skipped.push(`[already the photograph of ${held.id}] ${file}`);
+      } else {
+        const ihash = inputHash("file-item", bh);
+        plan.push(itemItem({ hash: ihash, label: file, title: basename(path), prov, media: { bytes, ext: kind.ext }, bytesHash: bh, ocr: words }));
+        if (words) spans.push({ record: ihash, span: "ocr", text: words, prov });
+      }
+    } else if (kind?.type === "image") {
+      const ihash = inputHash("file-image", bh);
+      const words = wantsOcr ? readWords(path) : undefined;
+      plan.push(imageItem({ hash: ihash, label: file, title: basename(path), caption: "", credit: "", prov, media: { bytes, ext: kind.ext }, ocr: words }));
+      if (words) spans.push({ record: ihash, span: "ocr", text: words, prov });
     } else if (kind?.type === "pdf") {
       const hash = inputHash("file-pdf", bh);
       let pages;
@@ -99,9 +122,19 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
     }
   }
 
-  if (skipped.length && !opts.skipLog)
+  if (asItems) for (const l of skipped) log.say(`  skipped ${l}`);
+  if (opts.attach) {
+    clearOpenFieldProposals(dir, opts.attach);
+    const done = attach(dir, opts.attach, attaching);
+    log.say(`  ${done.added} photographs attached to ${opts.attach}${done.skipped ? `, ${done.skipped} already there` : ""}`);
+    // The item's spans now include every photograph's words, so what the machine proposes is checked against all of them.
+    const item = itemsIn(dir).find((r) => r.id === opts.attach)!;
+    const key = String(item.source?.input_hash);
+    for (const p of (item.passages as { id: string; text: string }[] | undefined) ?? []) spans.push({ record: key, span: p.id, text: p.text, prov: { file: ".", extracted_at: at } });
+  }
+  if (skipped.length && !opts.skipLog && !asItems)
     plan.push(logItem({ hash: inputHash("batch-log", JSON.stringify(skipped)), title: `What the batch skipped: ${basename(root)}`, lines: skipped, prov: { file: ".", extracted_at: at } }));
   log.say(`  ${plan.length} records planned, ${skipped.length} files skipped`);
-  if (opts.propose) plan.push(...(await propose(spans, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles })));
+  if (opts.propose) plan.push(...(await propose(spans, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles, pack: packFor(dir) ?? undefined })));
   return commit(dir, plan, log);
 }

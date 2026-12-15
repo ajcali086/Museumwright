@@ -1,6 +1,6 @@
 /** The shapes mw writes: records and name proposals, in the folders the admin already edits. */
 import type { Item, Ref } from "./repo.ts";
-import { mediaPath } from "./repo.ts";
+import { mediaPath, PRIVATE_MEDIA } from "./repo.ts";
 
 export const TOOL = "mw 0.1.0";
 
@@ -59,6 +59,8 @@ export function imageItem(o: {
   follows?: string;
   prov: Provenance;
   media: { bytes: Uint8Array; ext: string };
+  /** The words OCR read from the photograph, if any: held as a machine-read span. */
+  ocr?: string;
 }): Item {
   return {
     hash: o.hash,
@@ -77,6 +79,7 @@ export function imageItem(o: {
         ...(found ? { found_in: found } : {}),
         ...(found && o.position ? { position: o.position } : {}),
         ...(found && o.follows ? { follows: o.follows } : {}),
+        ...(o.ocr ? { passages: [{ id: "ocr", text: o.ocr, machine_read: true }] } : {}),
         ...base,
         media: [mediaPath(id, o.media.ext)],
         source: source(o.prov, o.hash),
@@ -147,7 +150,7 @@ export type RecordRef = { hash: string } | { id: string };
 /** A citation: the record, the span within it ("p3", "caption", or for a record the museum has, its full span key), the words. */
 export type CiteRef = { ref: RecordRef; span: string; quote: string };
 
-export type Kind = "contradiction" | "question" | "gap" | "duplicate" | "link";
+export type Kind = "contradiction" | "question" | "gap" | "duplicate" | "link" | "field";
 
 /**
  * A proposal of one of the newer kinds, in the queue's shape: status
@@ -163,10 +166,12 @@ export function proposalItem(o: {
   gap?: { record: RecordRef; missing: string };
   pair?: { a: RecordRef; b: RecordRef };
   basis?: string;
+  /** field: a value for one of the pack's public fields, read from the cited spans. */
+  field?: { record: RecordRef; name: string; subtype: string };
   model: string;
   prov: Provenance;
 }): Item {
-  const refs = [...o.cites.map((c) => c.ref), ...(o.question ? [o.question.record] : []), ...(o.gap ? [o.gap.record] : []), ...(o.pair ? [o.pair.a, o.pair.b] : [])];
+  const refs = [...o.cites.map((c) => c.ref), ...(o.field ? [o.field.record] : []), ...(o.question ? [o.question.record] : []), ...(o.gap ? [o.gap.record] : []), ...(o.pair ? [o.pair.a, o.pair.b] : [])];
   return {
     hash: o.hash,
     type: "correction",
@@ -186,6 +191,7 @@ export function proposalItem(o: {
         ...(o.gap ? { gap: { record: rid(o.gap.record), missing: o.gap.missing } } : {}),
         ...(o.pair ? { pair: { a: rid(o.pair.a), b: rid(o.pair.b) } } : {}),
         ...(o.basis ? { basis: o.basis } : {}),
+        ...(o.field ? { field: { record: rid(o.field.record), name: o.field.name, subtype: o.field.subtype } } : {}),
         reason: `Noticed by the local model. A proposal: the curator keeps it or holds it back.`,
         proposed_by: "mw",
         date: o.prov.extracted_at.slice(0, 10),
@@ -193,5 +199,41 @@ export function proposalItem(o: {
         source: source(o.prov, o.hash, { model: o.model }),
       };
     },
+  };
+}
+
+/**
+ * One record per physical object. The first photograph is its front; later
+ * ones (the back, a detail) attach to it. It starts private: its files live
+ * in private/media, and nothing about it reaches the public slice or the
+ * public folder until the owner shows it.
+ */
+export function itemItem(o: {
+  hash: string;
+  label: string;
+  title: string;
+  prov: Provenance;
+  media: { bytes: Uint8Array; ext: string };
+  bytesHash: string;
+  ocr?: string;
+}): Item {
+  return {
+    hash: o.hash,
+    type: "record",
+    label: o.label,
+    media: o.media,
+    dest: PRIVATE_MEDIA,
+    build: (id) => ({
+      id,
+      kind: "object",
+      title: o.title,
+      credit: "",
+      visibility: "private",
+      ...(o.ocr ? { passages: [{ id: "ocr", text: o.ocr, machine_read: true }] } : {}),
+      ...base,
+      media: [`${PRIVATE_MEDIA}/${id}.${o.media.ext}`],
+      source: source(o.prov, o.hash, { bytes_hashes: [o.bytesHash] }),
+      notes: [],
+    }),
   };
 }
