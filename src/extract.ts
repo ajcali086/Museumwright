@@ -131,7 +131,9 @@ function imageUrls(img: El, base: string, maxWidth: number): string[] {
   const cands = sets.filter(Boolean).flatMap((s) => parseSrcset(s!));
   const best = bestCandidate(cands, maxWidth);
   const srcs = ["data-src", "data-lazy-src", "data-original", "src"].map((a) => img.getAttribute(a)).filter((u): u is string => !!u && !u.startsWith("data:"));
-  const urls = [best?.url, ...srcs].filter((u): u is string => !!u);
+  const href = img.parentElement?.tagName === "A" ? img.parentElement.getAttribute("href") : null;
+  const full = href && /\.(jpe?g|png|webp|gif)(\?.*)?$/i.test(href) ? href : null;
+  const urls = [full, best?.url, ...srcs].filter((u): u is string => !!u);
   const resolved = urls.flatMap((u) => {
     try {
       return [new URL(u, base).href];
@@ -199,15 +201,20 @@ export function extract(html: string, pageUrl: string, opts: { maxWidth?: number
     skipped.push({ where: `${why}: ${describe(el)}`, text: parts.join(" ") });
   };
 
-  // Outside the content: everything that doesn't hold the root.
+  // Outside the content: everything that doesn't hold the root. Except a section that shows pictures
+  // (an album, a gallery): pictures are the page's content too, so it is read in place, never dropped.
+  const hasPictures = (el: El) => [...(el.tagName === "IMG" ? [el] : el.querySelectorAll("img"))].some((i) => [i.getAttribute("src"), i.getAttribute("data-src"), i.getAttribute("data-lazy-src"), i.getAttribute("srcset")].some((u) => !!u && !u.startsWith("data:")));
+  const extra: El[] = [];
   const outside = (el: El) => {
     for (const child of [...el.children]) {
       if (child === root) continue;
       if (child.contains(root)) outside(child);
+      else if (!isChrome(child) && hasPictures(child)) extra.push(child);
       else skip(child, "outside the content");
     }
   };
   if (root !== body) outside(body);
+  const roots = new Set<El>([root, ...extra]);
 
   const blocks: Block[] = [];
   const consumed = new Set<El>();
@@ -222,7 +229,7 @@ export function extract(html: string, pageUrl: string, opts: { maxWidth?: number
   };
   /** The caption the page puts right after an image (or after the wrapper that holds only it). */
   const captionAfter = (node: El): El | undefined => {
-    for (let el: El | null = node, i = 0; el && el !== root && i < 4; el = el.parentElement, i++) {
+    for (let el: El | null = node, i = 0; el && !roots.has(el) && i < 4; el = el.parentElement, i++) {
       const next = el.nextElementSibling;
       if (isCaption(next)) return next;
       if (next || normalize(el.parentElement?.textContent ?? "") !== normalize(el.textContent ?? "")) break;
@@ -234,7 +241,7 @@ export function extract(html: string, pageUrl: string, opts: { maxWidth?: number
 
   const visit = (el: El) => {
     if (consumed.has(el)) return;
-    if (el !== root && isChrome(el)) return skip(el, "chrome in the content");
+    if (!roots.has(el) && isChrome(el)) return skip(el, "chrome in the content");
     if (el.tagName === "H1" && el === h1) return pushText(el.textContent ?? "");
     if (el.tagName === "FIGURE") {
       const cap = [...el.querySelectorAll("figcaption")].find(Boolean) ?? [...el.querySelectorAll("*")].find(isCaption);
@@ -274,7 +281,8 @@ export function extract(html: string, pageUrl: string, opts: { maxWidth?: number
     }
     pushText(run);
   };
-  visit(root);
+  // The content and the picture sections, in the order the page shows them.
+  [...roots].sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1)).forEach(visit);
 
   return { title, author, blocks, skipped };
 }

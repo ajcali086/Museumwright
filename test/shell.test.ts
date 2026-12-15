@@ -84,10 +84,11 @@ describe("the shell", () => {
     writeFileSync(join(box, "note.txt"), "The Watts Towers, from the train.\n");
     const r = await mw(["add", box], { ...NO_MODEL, ...gitUser }, museum);
     assert.equal(r.code, 0, r.out);
-    assert.match(r.out, /no model reachable at http:\/\/127\.0\.0\.1:9 .*the pile is empty/);
+    assert.match(r.out, /no suggestion model is connected \(optional/);
+    assert.ok(!/the pile is empty/.test(r.out));
     assert.match(r.out, /Committed [0-9a-f]+: Add /);
     const again = await mw(["batch", box], { ...NO_MODEL, ...gitUser }, museum);
-    assert.match(again.out, /Claimed 0 new IDs; 1 already here/);
+    assert.match(again.out, /Claimed 0 new IDs; 2 already here/);
   });
 
   it("a page that isn't there: said plainly, and nothing is kept", async () => {

@@ -1033,7 +1033,7 @@ function add() {
     h("h2", {}, "Pull a page from the web"),
     h("p", { class: "meta" }, "The page's text becomes a document record, each image a plate with its caption as written (or none), all unverified. Needs the web."),
     h("label", { class: "field" }, h("span", {}, "Page address"), h("input", { type: "url", name: "url", required: true, placeholder: "https://…" })),
-    h("label", { class: "check" }, h("input", { type: "checkbox", name: "propose", checked: true }), "Propose names with the local model"),
+    h("label", { class: "check" }, h("input", { type: "checkbox", name: "propose", checked: true }), "Suggest names in the page (found by pattern; a connected local model, if any, reads more of them)"),
     h("label", { class: "field" }, h("span", {}, "Local model (llama.cpp server)"), h("input", { type: "text", name: "modelUrl", value: S.modelUrl })),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Pull it in")),
   );
@@ -1064,7 +1064,7 @@ function add() {
     h("label", { class: "field" }, h("span", {}, "Files"), files),
     h("label", { class: "field" }, h("span", {}, "Take a photo"), camera),
     picked,
-    h("label", { class: "check" }, proposeFiles, "Propose names in their text with the local model"),
+    h("label", { class: "check" }, proposeFiles, "Suggest names in their text (by pattern; a connected local model reads more)"),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Take them in")),
   );
   upload.addEventListener("submit", async (e) => {
@@ -1596,7 +1596,11 @@ function wizard(fr) {
   const root = h("div", { class: "narrow" });
   const body = h("div");
   root.append(h("h1", {}, "Welcome to Museumwright"), body);
-  const next = (...nodes) => body.replaceChildren(...nodes.flat(Infinity).filter(Boolean));
+  const STEPS = ["Welcome", "Your collection", "Recovery code", "Phone", "Done"];
+  /** Every step says where you are, and its main button stays on screen however short the window. */
+  let step = 0;
+  const stepBar = () => h("p", { class: "step", id: "step", "aria-live": "polite" }, `Step ${step} of ${STEPS.length} · ${STEPS[step - 1]}`);
+  const next = (...nodes) => body.replaceChildren(stepBar(), ...nodes.flat(Infinity).filter(Boolean));
   const readiness = () =>
     h("div", { class: "card" }, h("h2", {}, "What this computer has"),
       h("ul", {}, [
@@ -1605,26 +1609,27 @@ function wizard(fr) {
         h("li", {}, fr.git ? "Git is present: every change is kept in the collection's history." : "Git is missing: the collection's history can't be kept. Install Git and open Museumwright again."),
       ]));
 
-  const welcome = () => next(
+  const welcome = () => (step = 1, next(
     h("p", {}, "This sets up your collection on this computer. It takes about two minutes. Everything stays on this computer unless you choose to share it."),
     h("div", { class: "card" }, h("h2", {}, "Where your collection will live"), h("p", { class: "mono" }, fr.dataDir ?? ""), h("p", { class: "meta" }, "One folder. Back it up, and you've backed up the collection. Uninstalling Museumwright never touches it.")),
     (fr.warnings ?? []).map((w) => h("div", { class: "card warn" }, h("strong", {}, "Before you go on"), h("p", {}, w))),
     readiness(),
-    h("div", { class: "actions" }, h("button", { class: "primary", onclick: details }, "Start")));
+    h("div", { class: "actions wizard-actions" }, h("button", { class: "primary", onclick: details }, "Start"))));
 
   function details() {
+    step = 2;
     const f = h("form", { class: "card" },
       h("h2", {}, "Name your collection"),
-      h("label", { class: "field" }, h("span", {}, "Collection name"), h("input", { name: "title", required: true, placeholder: "Angie's Cards" })),
-      h("label", { class: "field" }, h("span", {}, "Your name (decisions are recorded under it)"), h("input", { name: "name", required: true, autocomplete: "name" })),
+      h("label", { class: "field" }, h("span", {}, "Collection name"), h("input", { name: "title", required: true, placeholder: "for example: Angie's Cards" })),
+      h("label", { class: "field" }, h("span", {}, "Your name (decisions are recorded under it)"), h("input", { name: "name", required: true, autocomplete: "name", placeholder: "for example: Angie" })),
       h("fieldset", {}, h("legend", {}, "What are you keeping?"),
         h("label", { class: "check" }, h("input", { type: "radio", name: "pack", value: "collector", checked: true }), " Items I own: cards, memorabilia, photographs of things (recommended). Each photograph becomes one private item; prices and certificate numbers stay in a sealed private register."),
         h("label", { class: "check" }, h("input", { type: "radio", name: "pack", value: "general" }), " A general archive of documents and pictures.")),
-      h("label", { class: "field" }, h("span", {}, "Name for this computer on your Wi-Fi (phones use it)"), h("input", { name: "boxName", value: fr.boxName ?? "", required: true }), h("span", { class: "meta" }, "Keep it. Fingerprint sign-in is tied to this name. It should be this computer's own name with .local after it.")),
+      boxNameField(),
       h("label", { class: "field" }, h("span", {}, "Choose an owner passcode (eight characters or more; a few words is good)"), h("input", { type: "password", name: "passcode", minlength: "8", required: true, autocomplete: "new-password" })),
       h("label", { class: "field" }, h("span", {}, "Type it again"), h("input", { type: "password", name: "again", required: true, autocomplete: "new-password" })),
       h("p", { class: "meta" }, "The passcode seals your photographs and private details. If you forget it, the recovery code on the next screen is the only way back in."),
-      h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Create my collection")));
+      h("div", { class: "actions wizard-actions" }, h("button", { type: "submit", class: "primary" }, "Create my collection")));
     f.addEventListener("submit", async (e) => {
       e.preventDefault();
       const v = Object.fromEntries(new FormData(f));
@@ -1640,7 +1645,16 @@ function wizard(fr) {
   }
   let passcode = "";
 
+  /** This computer's name on the Wi-Fi: suggested, and locked. Changing it is possible, after being told what it costs. */
+  function boxNameField() {
+    const input = h("input", { name: "boxName", value: fr.boxName ?? "", required: true, readOnly: true, class: "locked" });
+    const warn = h("p", { class: "warn", hidden: true, id: "boxname-warn" }, "Fingerprint sign-in on your phone is tied to this name. If you change it, any phone you pair will have to be set up again, and a name this computer doesn't really answer to will stop phones finding it.");
+    const change = h("button", { type: "button", id: "boxname-change", onclick: () => { input.readOnly = false; input.classList.remove("locked"); warn.hidden = false; change.hidden = true; input.focus(); } }, "Change it…");
+    return h("label", { class: "field" }, h("span", {}, "Name for this computer on your Wi-Fi (phones use it)"), h("span", { class: "row-inline" }, input, change), h("span", { class: "meta" }, "This is suggested for you: this computer's own name with .local after it. Leave it as it is unless you know you need to change it."), warn);
+  }
+
   function recovery(code) {
+    step = 3;
     const last = code.split("-").pop();
     const sheet = h("div", { id: "print-sheet" }, h("h1", {}, "Museumwright recovery code"), h("p", { class: "mono big-code" }, code), h("p", {}, "Keep this paper somewhere safe, away from the computer. It is the only way to open the sealed photographs and private details if the passcode is forgotten. It is not stored anywhere, and cannot be shown again."));
     const sure = h("input", { type: "checkbox", id: "written" });
@@ -1658,10 +1672,11 @@ function wizard(fr) {
       h("div", { class: "card" },
         h("label", { class: "check" }, sure, " I have written it down or printed it, and put it somewhere safe."),
         h("label", { class: "field" }, h("span", {}, "To be sure you copied it right, type its last four characters"), typed),
-        h("div", { class: "actions" }, go)));
+        h("div", { class: "actions wizard-actions" }, go)));
   }
 
   function phoneStep() {
+    step = 4;
     const pw = h("input", { type: "password", id: "phone-pass", autocomplete: "current-password" });
     const on = h("button", { class: "primary", id: "phone-on", onclick: async (e) => {
       const done = busy(e.currentTarget, "Turning on…");
@@ -1676,11 +1691,12 @@ function wizard(fr) {
         h("p", {}, "Phone access lets your own phone photograph items straight into the collection and sign in with your fingerprint. It opens this archive's sign-in page to everyone on your Wi-Fi network, so turn it on only on a network you trust, such as your home. It switches itself off every time Museumwright starts."),
         h("p", { class: "meta" }, "Windows will ask whether to allow Museumwright through its firewall: choose Private networks only. Your phone will then need to trust a small certificate this computer makes; the Phones page walks through it."),
         h("label", { class: "field" }, h("span", {}, "Owner passcode, to confirm"), pw),
-        h("div", { class: "actions" }, on, h("button", { id: "phone-skip", onclick: finish }, "Skip for now"))));
+        h("div", { class: "actions wizard-actions" }, on, h("button", { id: "phone-skip", onclick: finish }, "Skip for now"))));
   }
 
   function finish() {
-    next(h("div", { class: "card" }, h("h2", {}, "Your collection is ready"), h("p", {}, "Add your first item with Take a photo or Add. Phone access can be turned on later, on the Status page."), h("div", { class: "actions" }, h("button", { class: "primary", id: "wizard-done", onclick: () => { location.hash = "#/collection"; refresh(); } }, "Open my collection"))));
+    step = 5;
+    next(h("div", { class: "card" }, h("h2", {}, "Your collection is ready"), h("p", {}, "Add your first item with Take a photo or Add. Phone access can be turned on later, on the Status page."), h("div", { class: "actions wizard-actions" }, h("button", { class: "primary", id: "wizard-done", onclick: () => { location.hash = "#/collection"; refresh(); } }, "Open my collection"))));
   }
 
   welcome();
