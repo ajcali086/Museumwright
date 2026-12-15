@@ -78,9 +78,17 @@ export function createMuseumServer(opts: ServeOptions) {
   const pairing = new Pairing();
   const challenges = new Challenges();
   /** A claimed pairing window, until the phone's passkey is registered: two minutes, once. */
-  const tickets = new Map<string, { name: string; opener: string; key?: Buffer; until: number }>();
+  const tickets = new Map<string, { name: string; opener: string; token: string; until: number }>();
+  /** Sign-in challenges are free to ask for, so asking is rationed. */
+  const begun: number[] = [];
   /** Passkeys are tied to the box's name, so the name in the address is the site they belong to. */
   const where = (req: IncomingMessage) => {
+    // When the box was told its public address, that is the site name and origin, whatever Host a request claims.
+    if (opts.publicUrl) {
+      const u = new URL(opts.publicUrl);
+      if (/^[\d.]+$/.test(u.hostname)) throw new DeskError(400, "A phone can only use a passkey with the box's name (such as mill.local), not a number.");
+      return { rpId: u.hostname, origin: u.origin };
+    }
     const host = String(req.headers.host ?? "");
     const rpId = host.replace(/:\d+$/, "");
     if (!rpId || /^[\d.]+$/.test(rpId) || rpId.includes(":")) throw new DeskError(400, "A phone can only use a passkey with the box's name (such as mill.local), not a number. Open the desk by its name.");
@@ -253,6 +261,7 @@ export function createMuseumServer(opts: ServeOptions) {
       if (path === "vault" && method === "GET")
         return send(res, 200, { present: vaultExists(dir), unlocked: !!desk.key(token), tier, tiers: { family: desk.read().tiers?.family ? "set" : "unset", appraiser: desk.read().tiers?.appraiser ? "set" : "unset", operator: desk.read().tiers?.operator ? "set" : "unset" }, bind: bindNote });
       if (path === "lock" && method === "POST") {
+        pairing.stopFor(token);
         desk.signOut(token);
         setCookie(res, "", 0);
         return send(res, 200, { ok: true });
@@ -324,6 +333,9 @@ export function createMuseumServer(opts: ServeOptions) {
             const next = rotateVault(dir, key);
             desk.setKey(token, next);
             desk.dropOthers(token);
+            // a pairing window opened before the key changed would hand out a key that no longer opens anything
+            pairing.stop();
+            tickets.clear();
           };
           if (path === "vault-rotate") {
             rotateNow();
@@ -332,7 +344,7 @@ export function createMuseumServer(opts: ServeOptions) {
           }
           if (path === "pair-open") {
             if (tier !== "owner") throw new DeskError(403, "Only the owner pairs a phone.");
-            const w = pairing.start(who, key);
+            const w = pairing.start(who, token);
             logged("pair-window-opened");
             const base = opts.publicUrl ?? `${opts.tls ? "https" : "http"}://${req.headers.host}`;
             return send(res, 200, { ok: true, ...w, url: `${base}/desk/#/pair/${w.code}`, caUrl: opts.tls ? `${base}/desk/ca.crt` : null, secure: !!opts.tls });
@@ -348,6 +360,7 @@ export function createMuseumServer(opts: ServeOptions) {
             if (!dev) throw new DeskError(404, "No such phone.");
             rotateNow();
             desk.write({ ...desk.read(), devices: (desk.read().devices ?? []).filter((d) => d.id !== dev.id) });
+            // (rotateNow already closed any pairing window)
             logged("device-revoked", dev.id);
             return send(res, 200, { ok: true });
           }
@@ -420,12 +433,13 @@ export function createMuseumServer(opts: ServeOptions) {
       const w = where(req);
       const got = pairing.claim(str(b.code, "the pairing code"));
       if (!got) throw new DeskError(403, "That code didn't work. It may have expired or been used: ask for a new one at the desk.");
+      // The window is the opener's, and only while they are still signed in and unlocked.
+      if (!desk.peekKey(got.token)) throw new DeskError(403, "The desk was locked while this phone was pairing. Open it again and ask for a new code.");
       const ticket = randomBytes(16).toString("base64url");
       const name = str(b.name, "a name for this phone").slice(0, 40);
-      tickets.set(ticket, { name, opener: got.opener, key: got.key, until: Date.now() + 2 * 60_000 });
-      // The vault key goes to the phone only over TLS (or from this computer itself), to be wrapped there.
-      const key = got.key && (opts.tls || loopback(req)) ? got.key.toString("base64") : undefined;
-      return send(res, 200, { ok: true, ticket, name, challenge: challenges.make(), rp: { id: w.rpId, name: museumTitle() }, user: { id: randomBytes(16).toString("base64url"), name }, ...(key ? { key } : {}) });
+      tickets.set(ticket, { name, opener: got.opener, token: got.token, until: Date.now() + 2 * 60_000 });
+      // No key yet: it is released only once this phone's passkey has been registered.
+      return send(res, 200, { ok: true, ticket, name, challenge: challenges.make(), rp: { id: w.rpId, name: museumTitle() }, user: { id: randomBytes(16).toString("base64url"), name } });
     }
     if (path === "pair-register" && method === "POST") {
       const b = await readJson(req);
@@ -433,6 +447,8 @@ export function createMuseumServer(opts: ServeOptions) {
       const t = tickets.get(str(b.ticket, "the ticket"));
       tickets.delete(String(b.ticket));
       if (!t || t.until < Date.now()) throw new DeskError(403, "That pairing took too long. Start again with a new code.");
+      const key = desk.peekKey(t.token);
+      if (!key) throw new DeskError(403, "The desk was locked while this phone was pairing. Open it again and ask for a new code.");
       let cred;
       try {
         cred = verifyRegistration((b.credential ?? {}) as { clientDataJSON: string; attestationObject: string }, w, challenges);
@@ -444,11 +460,17 @@ export function createMuseumServer(opts: ServeOptions) {
       const st = desk.read();
       desk.write({ ...st, devices: [...(st.devices ?? []), { id, name: t.name, created: new Date().toISOString(), cred }] });
       if (vaultExists(dir)) audit(dir, { who: t.opener, tier: "owner", action: "device-paired", item: id });
-      return send(res, 200, { ok: true, id, name: t.name });
+      // Only now, with a registered passkey, and only over TLS (or from this computer itself), does the phone get the key to wrap.
+      return send(res, 200, { ok: true, id, name: t.name, ...(opts.tls || loopback(req) ? { key: key.toString("base64") } : {}) });
     }
     if (path === "passkey-begin" && method === "POST") {
       const w = where(req);
-      return send(res, 200, { ok: true, challenge: challenges.make(), rpId: w.rpId, credentials: (desk.read().devices ?? []).flatMap((d) => (d.cred ? [d.cred.id] : [])) });
+      // Ask for challenges as often as you like, up to twenty a minute for the whole box. The phone already knows its own passkey, so none is listed here.
+      const now = Date.now();
+      while (begun.length && begun[0] < now - 60_000) begun.shift();
+      if (begun.length >= 20) throw new DeskError(429, "Too many sign-in attempts. Wait a minute.");
+      begun.push(now);
+      return send(res, 200, { ok: true, challenge: challenges.make(), rpId: w.rpId });
     }
     if (path === "passkey-finish" && method === "POST") {
       const b = await readJson(req);
@@ -496,6 +518,7 @@ export function createMuseumServer(opts: ServeOptions) {
       return send(res, 200, { ok: true });
     }
     if (path === "logout" && method === "POST") {
+      pairing.stopFor(token);
       desk.signOut(token);
       setCookie(res, "", 0);
       return send(res, 200, { ok: true });

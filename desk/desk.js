@@ -840,9 +840,10 @@ function pairScreen(arg) {
       return say({ ok: false, refusal: "The fingerprint step didn't finish, so nothing was paired. Ask the desk for a new code and try again." });
     }
     const credId = enc(made.rawId);
-    const wrapped = claim.key ? await wrapForPhone(Uint8Array.from(atob(claim.key), (c) => c.charCodeAt(0)), made, credId) : undefined;
     const r = await call("pair-register", { ticket: claim.ticket, credential: { clientDataJSON: enc(made.response.clientDataJSON), attestationObject: enc(made.response.attestationObject) } });
     if (r.ok === false) return say(r);
+    // The box hands over the key only now that the passkey is registered; it is wrapped here and never stored bare.
+    const wrapped = r.key ? await wrapForPhone(Uint8Array.from(atob(r.key), (c) => c.charCodeAt(0)), made, credId).catch(() => undefined) : undefined;
     await kv("put", "device", { id: r.id, cred: credId, mode: wrapped?.mode, wk: wrapped?.wk, wrapped: wrapped && { iv: wrapped.iv, ct: wrapped.ct } });
     notice.hidden = true;
     f.replaceChildren(h("h1", {}, `${r.name} is paired`), h("p", {}, wrapped ? "From now on this phone signs in with your fingerprint, face or screen lock." : "Paired. This connection wasn't secure enough to hand this phone the key, so it can't open private details until it is paired over https."), h("div", { class: "actions" }, h("button", { type: "button", class: "primary", onclick: () => { location.hash = ""; refresh(); } }, "Go to the desk")));

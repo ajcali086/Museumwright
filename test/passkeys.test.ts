@@ -118,17 +118,17 @@ describe("passkeys on the box", () => {
   });
 
   it("(3) the phone hands over its wrapped key: the box takes only a key that opens the vault, and a device session can't pair, set tiers or revoke", async () => {
-    const { key, claim } = await pair("Third");
+    const { key, vaultKey } = await pair("Third");
     const phone = client(named);
     assert.equal((await passkeySignIn(phone, named, key)).status, 200);
-    assert.equal(claim.key !== undefined, true, "the key reaches the phone over loopback or TLS");
+    assert.equal(vaultKey !== undefined, true, "the key reaches the phone, after registration, over loopback or TLS");
     assert.equal((await phone.req("session-key", { key: Buffer.alloc(32, 1).toString("base64") })).status, 409, "a key that opens nothing is refused");
     assert.equal((await phone.req("vault")).body.unlocked, false);
-    assert.equal((await phone.req("session-key", { key: claim.key })).status, 200);
+    assert.equal((await phone.req("session-key", { key: vaultKey })).status, 200);
     assert.equal((await phone.req("vault")).body.unlocked, true);
     for (const p of ["pair-open", "tier-set", "vault-rotate", "passcode-change", "device-revoke"]) assert.equal((await phone.req(p, { passcode: "owner passcode ok", id: "x", tier: "family", current: "x", next: "yyyyyyyy" })).status, 403, `a phone can't ${p}`);
     // the passcode sessions never use session-key
-    assert.equal((await owner.req("session-key", { key: claim.key })).status, 400);
+    assert.equal((await owner.req("session-key", { key: vaultKey })).status, 400);
   });
 
   it("(4) revoked: the passkey stops working and a stale wrapped key opens nothing after the rotation; passcode and recovery still sign in", async () => {
@@ -137,7 +137,7 @@ describe("passkeys on the box", () => {
     const list = (await owner.req("devices")).body.devices as { id: string; name: string }[];
     const lost = list.find((d) => d.name === "Lost phone")!;
     assert.equal((await passkeySignIn(client(named), named, a.key)).status, 200, "works before");
-    const staleKey = Buffer.from(a.claim.key, "base64");
+    const staleKey = Buffer.from(a.vaultKey!, "base64");
     assert.equal(keyOpensVault(dir, staleKey), true);
     assert.equal((await owner.req("device-revoke", { id: lost.id, passcode: "owner passcode ok" })).status, 200);
     assert.equal((await passkeySignIn(client(named), named, a.key)).status, 403, "a revoked passkey fails");
@@ -145,7 +145,7 @@ describe("passkeys on the box", () => {
     // the other phone's passkey still signs in, but its key from before is stale too: refused, fail closed
     const other = client(named);
     assert.equal((await passkeySignIn(other, named, bPhone.key)).status, 200);
-    assert.equal((await other.req("session-key", { key: bPhone.claim.key })).status, 409);
+    assert.equal((await other.req("session-key", { key: bPhone.vaultKey })).status, 409);
     assert.equal((await other.req("vault")).body.unlocked, false);
     // passcode and recovery code, throughout
     assert.equal((await client(b.url).req("login", { passcode: "owner passcode ok", name: "Owner" })).status, 200);
@@ -276,5 +276,33 @@ describe("passkeys on a phone, in Chromium with a virtual authenticator", { skip
     assert.deepEqual(errors, []);
     await owner.close();
     await phoneCtx.close();
+  });
+
+  it("(8) a pairing the box refuses is not shown as paired and leaves nothing on the phone", async () => {
+    const ownerCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    const owner = await ownerCtx.newPage();
+    await owner.goto(`${origin()}/desk/`);
+    await owner.getByLabel(/Passcode/).first().fill("owner passcode ok");
+    await owner.getByLabel(/Your name/).fill("Owner");
+    await owner.getByRole("button", { name: "Sign in", exact: true }).click();
+    await owner.locator('#nav a[data-tab="phones"]').click();
+    await owner.getByRole("button", { name: "Add a phone" }).first().click();
+    await owner.locator("#pair-code").waitFor();
+    const code = (await owner.locator("#pair-code").innerText()).trim();
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, isMobile: true });
+    const phone = await ctx.newPage();
+    const cdp = await ctx.newCDPSession(phone);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+    await phone.route("**/desk/api/pair-register", (r) => r.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ ok: false, refusal: "The box refused that pairing." }) }));
+    await phone.goto(`${origin()}/desk/#/pair/${code}`);
+    await phone.reload();
+    await phone.getByRole("button", { name: "Pair this phone" }).click();
+    await phone.getByText("The box refused that pairing.").waitFor();
+    assert.equal(await phone.getByText(/is paired/).count(), 0);
+    const saved = await phone.evaluate(() => new Promise((ok) => { const r = indexedDB.open("mw-phone", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => { const q = r.result.transaction("kv").objectStore("kv").get("device"); q.onsuccess = () => ok(q.result ?? null); }; }));
+    assert.equal(saved, null, "nothing was saved on the phone");
+    await ctx.close();
+    await ownerCtx.close();
   });
 });

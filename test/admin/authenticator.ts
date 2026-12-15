@@ -51,10 +51,10 @@ export function passkey(opts: { uv?: boolean; counter?: boolean } = {}) {
 export async function pairPhone(phone: { req: (p: string, b?: unknown) => Promise<{ status: number; body: any }> }, base: string, code: string, name: string, key: Passkey = passkey()) {
   const origin = new URL(base).origin;
   const claim = await phone.req("pair-claim", { code, name });
-  if (claim.status !== 200) return { status: claim.status, body: claim.body, key, claim: claim.body };
+  if (claim.status !== 200) return { status: claim.status, body: claim.body, key, claim: claim.body, vaultKey: undefined as string | undefined };
   const credential = key.create({ challenge: claim.body.challenge, origin, rpId: claim.body.rp.id });
   const r = await phone.req("pair-register", { ticket: claim.body.ticket, credential });
-  return { ...r, key, claim: claim.body };
+  return { ...r, key, claim: claim.body, vaultKey: r.body.key as string | undefined };
 }
 
 /** The phone's sign-in with its passkey. */
