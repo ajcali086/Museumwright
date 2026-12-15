@@ -8,6 +8,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeMedia } from "./vault.ts";
 import { isStrippable, stripMetadata } from "./media.ts";
 import type { RunLog } from "./util.ts";
 
@@ -112,8 +113,8 @@ export function commit(dir: string, plan: Item[], log: RunLog): Outcome {
   const strip = existsSync(museumFile) && readJson<{ media_policy?: string }>(museumFile).media_policy === "strip";
   for (const { item, id } of toWrite) {
     if (item.media && item.dest) {
-      mkdirSync(join(dir, item.dest), { recursive: true });
-      writeFileSync(join(dir, item.dest, `${id}.${item.media.ext}`), item.media.bytes);
+      // Sealed to the vault's public key as it is written: no plaintext copy is ever kept under private/.
+      writeMedia(dir, `${item.dest}/${id}.${item.media.ext}`, item.media.bytes);
     } else if (item.media && strip && isStrippable(item.media.ext)) {
       mkdirSync(join(dir, ORIGINALS), { recursive: true });
       writeFileSync(join(dir, ORIGINALS, `${id}.${item.media.ext}`), item.media.bytes);

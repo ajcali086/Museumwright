@@ -12,6 +12,7 @@ import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
+import { createVault } from "../src/vault.ts";
 import { freshMuseum, jsonIn, mw, run, stubModel, tmp } from "./helpers.ts";
 
 const CARD = "1952 TOPPS MICKEY MANTLE No. 311 PSA 7 NM Cert 12345678";
@@ -23,8 +24,11 @@ function collector(name: string) {
   copyFileSync(new URL("../structure/packs/collector.json", import.meta.url), join(dir, "packs/collector.json"));
   const f = join(dir, "src/model/museum.json");
   write(dir, "src/model/museum.json", { ...JSON.parse(readFileSync(f, "utf8")), pack: "collector", media_ocr: true });
+  createVault(dir, "a passcode for the vault"); // photographs are sealed from the first one
   return dir;
 }
+
+process.env.MW_VAULT_FAST = "1";
 
 describe("OCR spans and field proposals", () => {
   let dir: string;

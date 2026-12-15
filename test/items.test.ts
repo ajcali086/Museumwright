@@ -10,6 +10,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSy
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
+process.env.MW_VAULT_FAST = "1";
 import { freshMuseum, jsonIn, run, stubModel, tmp } from "./helpers.ts";
 
 const FRONT = "1952 TOPPS MICKEY MANTLE No. 311 PSA 7 Cert 12345678";

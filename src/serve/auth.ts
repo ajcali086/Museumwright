@@ -8,10 +8,10 @@
  * restart signs everyone out.
  */
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { resetOwner, unlockOwner, unlockRecovery, unlockTier, vaultExists, VaultError, type Tier } from "../vault.ts";
+import { promoteOwner, resetOwner, stageOwner, unlockOwner, unlockRecovery, unlockTier, vaultExists, VaultError, type Tier } from "../vault.ts";
 
 export type DeskState = {
   passcode?: { salt: string; hash: string };
@@ -58,7 +58,10 @@ export class Desk {
   }
 
   write(state: DeskState) {
-    writeFileSync(this.file, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+    // Whole or not at all: a crash can't leave a half-written passcode file.
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+    renameSync(tmp, this.file);
   }
 
   get configured() {
@@ -119,6 +122,34 @@ export class Desk {
     const salt = randomBytes(16).toString("hex");
     const st = this.read();
     this.write({ ...st, tiers: { ...st.tiers, [tier]: { salt, hash: hashOf(passcode, salt) } } });
+  }
+
+  /**
+   * A new owner passcode, from inside the desk. In three steps, so that a
+   * failure at any point leaves one passcode that works and the data intact:
+   * the new wrap of the vault key goes in beside the old; the desk takes the
+   * new passcode; the old wrap is dropped. The data key itself is unchanged,
+   * and the recovery code is untouched. `stopAfter` is for the tests.
+   */
+  changePasscode(museum: string, current: string, next: string, stopAfter?: 1 | 2): void {
+    if (!this.isOwnerPasscode(current)) throw new DeskError(403, "That isn't the current passcode.");
+    if (next.length < 8) throw new DeskError(400, "A passcode needs at least eight characters.");
+    if (this.tierOf(next)) throw new DeskError(409, "That passcode is already in use. Each way in needs its own.");
+    const hasVault = vaultExists(museum);
+    let key: Buffer | undefined;
+    if (hasVault) {
+      try {
+        key = unlockOwner(museum, current);
+      } catch {
+        throw new DeskError(403, "That isn't the current passcode.");
+      }
+      stageOwner(museum, key, next);
+    }
+    if (stopAfter === 1) throw new Error("interrupted (test)");
+    const salt = randomBytes(16).toString("hex");
+    this.write({ ...this.read(), passcode: { salt, hash: hashOf(next, salt) } });
+    if (stopAfter === 2) throw new Error("interrupted (test)");
+    if (hasVault) promoteOwner(museum);
   }
 
   /** The recovery code stands in for a lost passcode: a new one is set, and the desk opens as the owner. */

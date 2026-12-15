@@ -11,6 +11,7 @@ import { after, before, describe, it } from "node:test";
 import { chromium, type Browser } from "playwright-core";
 import { box, type Box } from "./admin/box.ts";
 import { executablePath, noBrowser } from "./admin/browser.ts";
+process.env.MW_VAULT_FAST = "1";
 import { freshMuseum, jsonIn, stubModel, tmp } from "./helpers.ts";
 
 describe("the collector's screen, in Chromium", { skip: noBrowser }, () => {
@@ -55,6 +56,7 @@ describe("the collector's screen, in Chromium", { skip: noBrowser }, () => {
     await page.getByLabel(/Choose a passcode/).fill("correct horse battery");
     await page.getByLabel(/Your name/).fill("Owner");
     await page.getByRole("button", { name: "Set up" }).click();
+    await page.getByRole("button", { name: "I have kept it safe" }).click();
     await page.getByRole("heading", { name: "My collection" }).waitFor();
     await page.getByText("Add to your collection").waitFor();
 

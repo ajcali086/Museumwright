@@ -59,6 +59,11 @@ describe("the owner's desk, in Chromium", { skip: noBrowser }, () => {
     await page.getByLabel(/Choose a passcode/).fill("owner passcode ok");
     await page.getByLabel(/Your name/).fill("Owner");
     await page.getByRole("button", { name: "Set up" }).click();
+    const code = (await page.locator(".big-code").textContent()) ?? "";
+    assert.match(code, /^([A-Z2-9]{4}-){5}[A-Z2-9]{4}$/);
+    assert.match((await page.locator(".warn").first().textContent()) ?? "", /lose both your passcode and this code/);
+    await shot("0-recovery-code");
+    await page.getByRole("button", { name: "I have kept it safe" }).click();
     await page.getByRole("heading", { name: "My collection" }).waitFor();
     assert.match((await page.locator(".banner").textContent()) ?? "", /on this computer only until encrypted backup is set up/);
     await shot("0-empty");
@@ -73,15 +78,8 @@ describe("the owner's desk, in Chromium", { skip: noBrowser }, () => {
     await shot("1-collection");
 
     await page.locator('#nav a[data-tab="register"]').click();
-    await page.getByRole("heading", { name: "Turn on the private register" }).waitFor();
-    assert.match((await page.locator(".warn").first().textContent()) ?? "", /lose both your passcode and the recovery code/);
-    await page.getByLabel(/owner passcode, to confirm/).fill("owner passcode ok");
-    await page.getByRole("button", { name: "Turn on" }).click();
-    const code = (await page.locator(".big-code").textContent()) ?? "";
-    assert.match(code, /^([A-Z2-9]{4}-){5}[A-Z2-9]{4}$/);
-    await shot("2-recovery-code");
-    await page.getByRole("link", { name: "I have kept it safe" }).click();
     await page.getByRole("heading", { name: "Encrypted backup" }).waitFor();
+    await page.getByRole("heading", { name: "Change your passcode" }).waitFor();
     await shot("3-register");
 
     await page.locator('#nav a[data-tab="locations"]').click();

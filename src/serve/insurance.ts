@@ -10,7 +10,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { isStrippable, stripMetadata } from "../media.ts";
 import { packFor } from "../pack.ts";
-import { readLocations, readRegister, registerIds, type Register } from "../vault.ts";
+import { isSealed, openMedia, readLocations, readRegister, registerIds, type Register } from "../vault.ts";
 import { readMuseum } from "./museum.ts";
 
 const W = 612;
@@ -97,7 +97,8 @@ export function insuranceReport(dir: string, key: Buffer, preparedBy: string, no
     let at = 0;
     const photo = it.media?.[0];
     if (photo && /\.jpe?g$/i.test(photo) && existsSync(join(dir, photo))) {
-      const raw = new Uint8Array(readFileSync(join(dir, photo)));
+      const file = readFileSync(join(dir, photo));
+      const raw = new Uint8Array(isSealed(file) ? openMedia(dir, key, file) : file);
       const bytes = isStrippable("jpg") ? stripMetadata(raw, "jpg") : raw;
       const info = jpegInfo(bytes);
       if (info) {

@@ -41,21 +41,20 @@ describe("the private register", () => {
     g("commit", "-qm", "a collector museum");
     b = await box(dir, tmp("register-state"));
     c = client(b.url);
-    await c.req("setup", { code: b.setupCode, passcode: "owner passcode ok", name: "Owner" });
+    const first = await c.req("setup", { code: b.setupCode, passcode: "owner passcode ok", name: "Owner" });
+    recovery = first.body.recovery;
     const up = await c.upload("aaaaaaaaaaaa", "front.jpg", fx("plate-01.jpg"));
     assert.equal(up.status, 200);
     assert.equal((await c.req("ingest", { intake: "aaaaaaaaaaaa" })).body.ok, true);
   });
   after(() => b.server.close());
 
-  it("before the vault exists the register is locked, and turning it on needs the owner passcode", async () => {
-    assert.equal((await c.req("register?id=r-0001")).status, 423);
-    assert.equal((await c.req("vault-init", { passcode: "not the passcode" })).status, 403);
-    const r = await c.req("vault-init", { passcode: "owner passcode ok" });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    recovery = r.body.recovery;
+  it("a collection's vault is made when the owner first signs in, and the recovery code is shown once, in the same breath", async () => {
     assert.match(recovery, /^([A-Z2-9]{4}-){5}[A-Z2-9]{4}$/);
-    assert.equal((await c.req("vault-init", { passcode: "owner passcode ok" })).status, 409);
+    assert.equal((await c.req("vault-init", { passcode: "owner passcode ok" })).status, 409, "already on");
+    assert.equal((await client(b.url).req("register?id=r-0001")).status, 401);
+    const again = await as("owner passcode ok");
+    assert.equal(again.r.body.recovery, undefined, "the code is never shown a second time");
   });
 
   it("the owner keeps private fields, provenance, condition and values, and only the pack's private fields", async () => {
