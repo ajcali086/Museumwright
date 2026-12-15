@@ -1,6 +1,6 @@
 {
   "name": "museumwright",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "mw: writes the folders a museum's admin already edits, from a URL or a folder.",
   "type": "module",
