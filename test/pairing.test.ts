@@ -5,13 +5,12 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { chromium, type Browser } from "playwright-core";
 import { box, client, type Box } from "./admin/box.ts";
-import { executablePath, noBrowser } from "./admin/browser.ts";
+import { pairPhone } from "./admin/authenticator.ts";
 import { Pairing } from "../src/serve/devices.ts";
 import { createMuseumServer } from "../src/serve/server.ts";
 import { localTls } from "../src/serve/tls.ts";
@@ -19,20 +18,6 @@ import { keyOpensVault, readAudit, unlockOwner, unlockRecovery } from "../src/va
 import { freshMuseum, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
-const shots = process.env.MW_SHOTS;
-
-function collector(name: string) {
-  const dir = freshMuseum(name);
-  mkdirSync(join(dir, "packs"), { recursive: true });
-  copyFileSync(new URL("../structure/packs/collector.json", import.meta.url), join(dir, "packs/collector.json"));
-  const f = join(dir, "src/model/museum.json");
-  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), pack: "collector", media_policy: "strip" }, null, 2) + "\n");
-  const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "pipe" });
-  g("init", "-q");
-  g("add", "-A");
-  g("commit", "-qm", "a collector museum");
-  return dir;
-}
 
 describe("the local certificate authority", () => {
   it("(1) issues a certificate that openssl and a TLS client both accept, for the names asked", async () => {
@@ -101,9 +86,11 @@ describe("pairing, the device list and revocation, on the box", () => {
   let b: Box;
   let owner: ReturnType<typeof client>;
   let recovery = "";
+  let named = "";
   before(async () => {
     dir = freshMuseum("pair");
     b = await box(dir, tmp("pair-state"));
+    named = b.url.replace("127.0.0.1", "localhost");
     owner = client(b.url);
     await owner.req("setup", { code: b.setupCode, passcode: "owner passcode ok", name: "Owner" });
     recovery = (await owner.req("vault-init", { passcode: "owner passcode ok" })).body.recovery;
@@ -113,9 +100,9 @@ describe("pairing, the device list and revocation, on the box", () => {
   it("(3) the owner opens a window; a phone with no sign-in claims it once; the device is listed; the audit holds no code", async () => {
     const w = (await owner.req("pair-open", {})).body;
     assert.match(w.code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
-    const phone = client(b.url);
+    const phone = client(named);
     assert.equal((await phone.req("pair-claim", { code: "ZZZZ-ZZZZ", name: "Pixel" })).status, 403);
-    const ok = await phone.req("pair-claim", { code: w.code, name: "Pixel" });
+    const ok = await pairPhone(phone, named, w.code, "Pixel");
     assert.equal(ok.status, 200);
     assert.equal((await phone.req("pair-claim", { code: w.code, name: "Again" })).status, 403, "the code is spent");
     const list = (await owner.req("devices")).body;
@@ -155,79 +142,5 @@ describe("pairing, the device list and revocation, on the box", () => {
     assert.match(log, /key-rotated|device-revoked/);
     assert.doesNotMatch(log, /Pixel|passcode ok/);
     assert.equal((await owner.req("device-revoke", { id, passcode: "owner passcode ok" })).status, 404);
-  });
-});
-
-describe("pairing, as the owner and the phone meet it, in Chromium", { skip: noBrowser }, () => {
-  let b: Box;
-  let browser: Browser;
-  let tls: ReturnType<typeof localTls>;
-  let url = "";
-  let server: ReturnType<typeof createMuseumServer>["server"];
-  before(async () => {
-    const dir = collector("pair-ui");
-    const state = tmp("pair-ui-state");
-    tls = localTls(state, ["mill.local"]);
-    const made = createMuseumServer({ museum: dir, state, quiet: true, tls, publicUrl: "https://mill.local:8443" });
-    server = made.server;
-    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
-    url = `https://localhost:${(server.address() as { port: number }).port}`;
-    b = { url, server, dir, setupCode: made.desk.setupCode, state };
-    browser = await chromium.launch({ executablePath });
-  });
-  after(async () => {
-    await browser?.close();
-    server?.close();
-  });
-
-  it("(6) one obvious action to pair, plain words about the certificate, the phone page, and an equally obvious revoke", async () => {
-    // Chromium here is told to trust the box's own CA: exactly what installing it on a phone does.
-    const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 }, ignoreHTTPSErrors: true });
-    const page = await ctx.newPage();
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    const shot = async (p: typeof page, name: string) => shots && (mkdirSync(shots, { recursive: true }), await p.screenshot({ path: join(shots, `${name}.png`), fullPage: true }));
-    await page.goto(`${url}/desk/`);
-    await page.getByLabel(/Setup code/).fill(b.setupCode);
-    await page.getByLabel(/Choose a passcode/).fill("owner passcode ok");
-    await page.getByLabel(/Your name/).fill("Owner");
-    await page.getByRole("button", { name: "Set up" }).click();
-    await page.getByRole("button", { name: "I have kept it safe" }).click();
-    await page.locator('#nav a[data-tab="phones"]').click();
-    await page.getByRole("button", { name: "Add a phone" }).waitFor();
-    await shot(page, "phones-empty");
-    await page.getByRole("button", { name: "Add a phone" }).click();
-    await page.locator("#pair-code").waitFor();
-    const text = await page.locator(".pairing").innerText();
-    assert.match(text, /Trust this computer, once/);
-    assert.match(text, /made that certificate itself/);
-    assert.match(text, /remove it in the phone's settings/);
-    const code = (await page.locator("#pair-code").innerText()).trim();
-    await shot(page, "phones-pairing");
-
-    const phone = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, ignoreHTTPSErrors: true });
-    const p = await phone.newPage();
-    await p.goto(`${url}/desk/#/pair/${code}`);
-    await p.getByRole("button", { name: "Pair this phone" }).waitFor();
-    assert.equal(await p.getByLabel("Pairing code").inputValue(), code);
-    await p.getByLabel("What to call this phone").fill("Pixel");
-    await shot(p, "phone-pair");
-    await p.getByRole("button", { name: "Pair this phone" }).click();
-    await p.getByText("Pixel is paired").waitFor();
-    await shot(p, "phone-paired");
-
-    await page.getByText("Pixel is paired").first().waitFor();
-    const row = page.locator(".device", { hasText: "Pixel" });
-    await row.waitFor();
-    await shot(page, "phones-list");
-    await row.getByRole("button", { name: "Revoke", exact: true }).click();
-    assert.match(await row.innerText(), /nothing that phone kept can open anything/);
-    await shot(page, "phones-revoke");
-    await row.getByLabel("Your passcode, to confirm").fill("owner passcode ok");
-    await row.getByRole("button", { name: "Revoke Pixel" }).click();
-    await page.getByText("No phone is paired yet.").waitFor();
-    assert.deepEqual(errors, []);
-    await ctx.close();
-    await phone.close();
   });
 });

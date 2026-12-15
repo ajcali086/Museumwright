@@ -36,7 +36,7 @@ const hashOf = (passcode: string, salt: string) => scryptSync(passcode, salt, 32
 export class Desk {
   readonly dir: string;
   readonly setupCode: string;
-  private sessions = new Map<string, { name: string; tier: Tier; key?: Buffer; until: number; last: number }>();
+  private sessions = new Map<string, { name: string; tier: Tier; key?: Buffer; until: number; last: number; device?: string }>();
   private failures = 0;
   /** A desk left alone this long locks: the session, and the vault key it held, are forgotten. */
   readonly idleMs: number;
@@ -177,6 +177,16 @@ export class Desk {
     const token = randomBytes(32).toString("base64url");
     this.sessions.set(token, { name: who.slice(0, 80), tier, key, until: Date.now() + 12 * 3600_000, last: Date.now() });
     return token;
+  }
+
+  /** A paired phone, after its passkey checked out: the owner's tier, but with no vault key until the phone hands it over, and never able to pair, revoke or rotate. */
+  openDevice(name: string, deviceId: string): string {
+    const token = this.open(name, "owner");
+    this.sessions.get(token)!.device = deviceId;
+    return token;
+  }
+  deviceOf(token: string | undefined): string | undefined {
+    return this.live(token)?.device;
   }
 
   private live(token: string | undefined) {

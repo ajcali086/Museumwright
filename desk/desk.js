@@ -174,6 +174,13 @@ function gate(configured) {
     await refresh();
   });
   view.replaceChildren(form, recover);
+  if (window.PublicKeyCredential) {
+    kv("get", "device").then((d) => {
+      if (!d) return;
+      const b = h("button", { type: "button", class: "primary big", id: "fingerprint", onclick: () => phoneSignIn() }, "Sign in with fingerprint");
+      view.prepend(h("div", { class: "card" }, h("h1", {}, "Welcome back"), h("p", { class: "meta" }, "This phone is paired."), h("div", { class: "actions" }, b)));
+    }).catch(() => {});
+  }
 }
 
 function localStorageGet(k) {
@@ -717,7 +724,7 @@ function pairingPanel(r, cancel) {
 
 function deviceRow(dev, redraw) {
   const confirm = h("form", { class: "inline revoke", hidden: true },
-    h("p", { class: "warn" }, `Revoke ${dev.name}? It is signed out at once and its key stops working. The vault key changes and everything is sealed again, so nothing that phone kept can open anything. Your passcode and recovery code stay the same; every other sign-in will need to sign in again.`),
+    h("p", { class: "warn" }, `Revoke ${dev.name}? It is signed out at once and its key stops working. The vault key changes and everything is sealed again, so nothing that phone kept can open anything. Your passcode and recovery code stay the same. Every other sign-in has to sign in again, and any other paired phone must be paired again before it can open private details (its fingerprint sign-in still works for everything else).`),
     h("label", { class: "field" }, h("span", {}, "Your passcode, to confirm"), h("input", { type: "password", name: "passcode", required: true, autocomplete: "current-password" })),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "danger" }, `Revoke ${dev.name}`), h("button", { type: "button", onclick: () => (confirm.hidden = true) }, "Keep it")));
   confirm.addEventListener("submit", async (e) => {
@@ -732,19 +739,100 @@ function deviceRow(dev, redraw) {
     confirm);
 }
 
-/** What the phone sees at the address: type the code, name the phone. */
+/* ── This phone's saved key. The vault key is handed to the phone once, at pairing, and kept here wrapped:
+      with the passkey's own secret (PRF) where the phone offers one, so only your fingerprint or face can unwrap it;
+      otherwise with a key the browser holds and will not export, and the box still refuses to sign in without the fingerprint. ── */
+
+const enc = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const dec = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const store = () => new Promise((ok, fail) => {
+  const r = indexedDB.open("mw-phone", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("kv");
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => fail(r.error);
+});
+const kv = async (mode, k, v) => {
+  const db = await store();
+  return new Promise((ok, fail) => {
+    const t = db.transaction("kv", mode === "get" ? "readonly" : "readwrite").objectStore("kv");
+    const q = mode === "get" ? t.get(k) : mode === "put" ? t.put(v, k) : t.delete(k);
+    q.onsuccess = () => ok(q.result);
+    q.onerror = () => fail(q.error);
+  });
+};
+const prfKey = async (out) => crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: new TextEncoder().encode("mw-phone-key") }, await crypto.subtle.importKey("raw", out, "HKDF", false, ["deriveKey"]), { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+const PRF_SALT = new TextEncoder().encode("museumwright phone key v1").buffer;
+
+async function wrapForPhone(keyBytes, credential, credId) {
+  let wk, mode = "local";
+  const prf = credential.getClientExtensionResults().prf;
+  if (prf?.enabled || prf?.results?.first) {
+    const out = prf.results?.first ?? (await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: "public-key", id: dec(credId) }], userVerification: "required", extensions: { prf: { eval: { first: PRF_SALT } } } } }).catch(() => null))?.getClientExtensionResults().prf?.results?.first;
+    if (out) {
+      wk = await prfKey(out);
+      mode = "prf";
+    }
+  }
+  if (!wk) wk = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wk, keyBytes);
+  return { mode, wk: mode === "local" ? wk : undefined, iv, ct };
+}
+
+async function phoneSignIn() {
+  const saved = await kv("get", "device");
+  if (!saved) return say({ ok: false, refusal: "This phone isn't paired. Sign in with your passcode." });
+  const begin = await call("passkey-begin", {});
+  const got = await navigator.credentials.get({ publicKey: { challenge: dec(begin.challenge), rpId: begin.rpId, allowCredentials: [{ type: "public-key", id: dec(saved.cred) }], userVerification: "required", extensions: saved.mode === "prf" ? { prf: { eval: { first: PRF_SALT } } } : undefined } }).catch((e) => ({ error: e }));
+  if (got.error) return say({ ok: false, refusal: "The fingerprint check didn't finish. Try again, or sign in with your passcode." });
+  const r = await call("passkey-finish", { id: saved.cred, assertion: { clientDataJSON: enc(got.response.clientDataJSON), authenticatorData: enc(got.response.authenticatorData), signature: enc(got.response.signature) } });
+  if (r.ok === false) return say(r);
+  if (saved.wrapped) {
+    try {
+      const wk = saved.mode === "prf" ? await prfKey(got.getClientExtensionResults().prf.results.first) : saved.wk;
+      const k = await crypto.subtle.decrypt({ name: "AES-GCM", iv: saved.wrapped.iv }, wk, saved.wrapped.ct);
+      const u = await call("session-key", { key: btoa(String.fromCharCode(...new Uint8Array(k))) });
+      if (u.ok === false) {
+        await kv("del", "device");
+        await call("logout", {});
+        await refresh();
+        return say({ ok: false, refusal: u.refusal });
+      }
+    } catch {
+      await kv("del", "device");
+      await call("logout", {});
+      await refresh();
+      return say({ ok: false, refusal: "This phone's saved key couldn't be opened. Sign in with your passcode and pair the phone again." });
+    }
+  }
+  await refresh();
+}
+
+/** What the phone sees at the address: type the code, name the phone, confirm with a fingerprint. */
 function pairScreen(arg) {
   const f = h("form", { class: "card" }, h("h1", {}, "Pair this phone"),
-    h("p", { class: "meta" }, "Type the code the desk is showing. It works once."),
+    h("p", { class: "meta" }, "Type the code the desk is showing. It works once. Then your phone will ask for your fingerprint, face or screen lock: that is how this phone will sign in from now on. Your passcode still works too."),
     h("label", { class: "field" }, h("span", {}, "Pairing code"), h("input", { type: "text", name: "code", autocomplete: "off", autocapitalize: "characters", required: true, value: arg ?? "" })),
     h("label", { class: "field" }, h("span", {}, "What to call this phone"), h("input", { type: "text", name: "name", required: true, value: "My phone" })),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Pair this phone")));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const r = await call("pair-claim", Object.fromEntries(new FormData(f)));
+    if (!window.PublicKeyCredential || !window.isSecureContext) return say({ ok: false, refusal: "This page isn't on a secure address, so the phone can't make a passkey. Open the desk by its name over https, after trusting the certificate." });
+    const claim = await call("pair-claim", Object.fromEntries(new FormData(f)));
+    if (claim.ok === false) return say(claim);
+    let made;
+    try {
+      made = await navigator.credentials.create({ publicKey: { challenge: dec(claim.challenge), rp: claim.rp, user: { id: dec(claim.user.id), name: claim.user.name, displayName: claim.user.name }, pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { residentKey: "preferred", userVerification: "required" }, attestation: "none", extensions: { prf: {} } } });
+    } catch {
+      return say({ ok: false, refusal: "The fingerprint step didn't finish, so nothing was paired. Ask the desk for a new code and try again." });
+    }
+    const credId = enc(made.rawId);
+    const wrapped = claim.key ? await wrapForPhone(Uint8Array.from(atob(claim.key), (c) => c.charCodeAt(0)), made, credId) : undefined;
+    const r = await call("pair-register", { ticket: claim.ticket, credential: { clientDataJSON: enc(made.response.clientDataJSON), attestationObject: enc(made.response.attestationObject) } });
     if (r.ok === false) return say(r);
+    await kv("put", "device", { id: r.id, cred: credId, mode: wrapped?.mode, wk: wrapped?.wk, wrapped: wrapped && { iv: wrapped.iv, ct: wrapped.ct } });
     notice.hidden = true;
-    f.replaceChildren(h("h1", {}, `${r.name} is paired`), h("p", {}, "You can close this page."));
+    f.replaceChildren(h("h1", {}, `${r.name} is paired`), h("p", {}, wrapped ? "From now on this phone signs in with your fingerprint, face or screen lock." : "Paired. This connection wasn't secure enough to hand this phone the key, so it can't open private details until it is paired over https."), h("div", { class: "actions" }, h("button", { type: "button", class: "primary", onclick: () => { location.hash = ""; refresh(); } }, "Go to the desk")));
   });
   view.className = "narrow";
   return f;
