@@ -46,7 +46,7 @@ describe("the first-run wizard and the status screen, in Chromium", { skip: noBr
   });
 
   it("walks a first-time owner through setup, in plain words, and won't move on without the recovery code written down", async () => {
-    const page = await browser.newPage({ viewport: { width: 900, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1000, height: 560 } }); // a small laptop window
     const shot = async (n: string) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, `wizard-${n}.png`) }); } };
     page.on("dialog", (d) => d.accept());
     await page.goto(`${b.url}/desk/`);
@@ -58,7 +58,32 @@ describe("the first-run wizard and the status screen, in Chromium", { skip: noBr
     assert.match(t, /No text reader yet: photographs still go in, but no words are read off them/);
     assert.match(t, /A suggestion model is connected/);
     await shot("1-welcome");
+    const inView = async (name: string | RegExp) => {
+      const box = await page.getByRole("button", { name }).boundingBox();
+      const h = page.viewportSize()!.height;
+      assert.ok(box && box.y >= 0 && box.y + box.height <= h, `${name} is on screen without scrolling (y ${box?.y}+${box?.height} of ${h})`);
+    };
+    const stepText = async () => (await page.locator("#step").innerText()).trim();
+    assert.equal(await stepText(), "Step 1 of 5 · Welcome");
+    await inView("Start");
     await page.getByRole("button", { name: "Start" }).click();
+    assert.equal(await stepText(), "Step 2 of 5 · Your collection");
+    await inView("Create my collection");
+    await shot("1b-details-small-window");
+    // Example text reads as an example: greyed and italic, not the colour of a typed value, and the input itself is empty.
+    const ph = await page.getByLabel("Collection name").evaluate((el) => ({ value: (el as HTMLInputElement).value, ph: (el as HTMLInputElement).placeholder, style: getComputedStyle(el, "::placeholder").fontStyle, input: getComputedStyle(el).color, hint: getComputedStyle(el, "::placeholder").color }));
+    assert.equal(ph.value, "");
+    assert.match(ph.ph, /^for example/);
+    assert.equal(ph.style, "italic");
+    assert.notEqual(ph.hint, ph.input, "placeholder colour differs from typed text");
+    // The Wi-Fi name is suggested and locked; changing it says what that costs.
+    const wifi = page.getByLabel(/Name for this computer on your Wi-Fi/);
+    assert.equal(await wifi.inputValue(), "mill.local");
+    assert.equal(await wifi.evaluate((el) => (el as HTMLInputElement).readOnly), true);
+    assert.equal(await page.locator("#boxname-warn").isHidden(), true);
+    await page.locator("#boxname-change").click();
+    assert.match(await page.locator("#boxname-warn").innerText(), /Fingerprint sign-in on your phone is tied to this name/);
+    assert.equal(await wifi.evaluate((el) => (el as HTMLInputElement).readOnly), false);
     await page.getByLabel("Collection name").fill("Angie's Cards");
     await page.getByLabel("Your name (decisions are recorded under it)").fill("Angie");
     assert.equal(await page.getByLabel(/Items I own/).isChecked(), true, "the collector pack is chosen for them, in plain words");
@@ -69,6 +94,8 @@ describe("the first-run wizard and the status screen, in Chromium", { skip: noBr
     await page.getByLabel("Type it again").fill("a long passcode here");
     await page.getByRole("button", { name: "Create my collection" }).click();
     await page.getByRole("heading", { name: "Your recovery code" }).waitFor();
+    assert.equal(await stepText(), "Step 3 of 5 · Recovery code");
+    await inView("Continue");
     const code = (await page.locator("#recovery-code").innerText()).trim();
     assert.match(code, /^([A-Z2-9]{4}-){5}[A-Z2-9]{4}$/);
     assert.ok(await page.getByRole("button", { name: "Print this page" }).isVisible());

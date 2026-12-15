@@ -328,6 +328,13 @@ All of this runs on this computer, in milliseconds, with no AI. Everything it do
 - **A photograph that keeps failing is set aside.** After the same failure three times in a row (only glare came out, nothing came out, or what was suggested kept failing the check), the machine stops retrying, says so on that item, and leaves it for you to fill in by hand. **Let it try again** lifts that. Each stop is on the audit log by kind, never with any words from the photograph.
 - **The ranking learns from you.** After about twenty decisions the desk moves its "ready to confirm", "worth a look" and "weak photograph" lines toward where *your* collection actually keeps and drops suggestions, inside limits set by the designer, a quarter of the way at a time. Each change is in the history and can be undone from the desk. It only changes the order and labels; it never loosens any rule about what may be written.
 
+## 5d. Pulling a page (a memorial site, an article)
+
+- **Pictures are content.** Every photograph on the page, including an album or gallery section beside the text, comes in as a plate, with its caption where the page gave one (a caption under it, or a real description in its alt text, never a file name). Thumbnails linked to a full-size picture bring the full-size one.
+- **Nothing is left out silently.** The report after a pull names each kind of piece it skipped (menus and footers, tiny icons, pictures that could not be downloaded) with how many and an example. A picture that fails to download is named; it does not stop the pull.
+- **Pulling again is safe.** The report says "N new, M already here". Nothing doubles, and a name you dismissed stays dismissed.
+- **Names without a model.** Names in the text (people, families, places, organisations) are suggested by their shape and checked against what the collection already has, each quoting its passage. A connected model, if you choose one, reads more of them.
+
 ## 6. Known limits, and what to do if each bites
 
 | Limit | What you'll see | What to do |

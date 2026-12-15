@@ -24,6 +24,21 @@ export type PullOptions = {
   minSide?: number;
 };
 
+/** An alt that says something: not empty, not a file name or a bare number. */
+const usefulAlt = (alt: string) => alt.length >= 4 && !/^(img|dsc|image|photo|pic)?[-_ ]?\d+(\.\w+)?$/i.test(alt) && !/\.(jpe?g|png|gif|webp)$/i.test(alt);
+
+/** What a skipped piece was, in words a client reads. */
+const PLAIN: [RegExp, string][] = [
+  [/^outside the content/, "left out as page furniture (menus, headers, footers, side panels)"],
+  [/^chrome in the content/, "left out as page furniture inside the text (share bars, related links)"],
+  [/^a caption with no image/, "a caption with no picture beside it"],
+  [/^image not fetched/, "a picture the page names but that could not be downloaded"],
+  [/^not an image this tool keeps/, "a file that is not a picture Museumwright keeps"],
+  [/^decoration/, "a tiny picture (icon or spacer)"],
+  [/^the same image again/, "a picture already imported from this page"],
+];
+const plain = (line: string) => PLAIN.find(([re]) => re.test(line.replace(/^\[/, "")))?.[1] ?? "left out";
+
 export async function pull(dir: string, url: string, opts: PullOptions, log: RunLog): Promise<Outcome> {
   const at = runInstant();
   log.say(`pull ${url}`);
@@ -79,13 +94,15 @@ export async function pull(dir: string, url: string, opts: PullOptions, log: Run
     }
     seenBytes.add(bh);
     position++;
-    const hash = inputHash("page-image", page.url, bh, block.caption, block.credit);
+    // A caption is what the page marks as one; failing that, the picture's own description (alt) when it is one, not a file name.
+    const caption = block.caption || (usefulAlt(block.alt) ? block.alt : "");
+    const hash = inputHash("page-image", page.url, bh, caption, block.credit);
     plan.push(
       imageItem({
         hash,
         label: `plate ${position}`,
         title: `Plate ${position}`,
-        caption: block.caption,
+        caption,
         credit: block.credit,
         alt: block.alt,
         parent: docHash,
@@ -95,14 +112,25 @@ export async function pull(dir: string, url: string, opts: PullOptions, log: Run
         media: { bytes: got.bytes, ext: kind.ext },
       }),
     );
-    if (block.caption) spans.push({ record: hash, span: "caption", text: block.caption, prov });
+    if (caption) spans.push({ record: hash, span: "caption", text: caption, prov });
     titles.set(hash, `Plate ${position}`);
   }
 
   if (skipped.length && !opts.skipLog)
     plan.push(logItem({ hash: inputHash("page-log", docHash), title: `What the pull skipped: ${ex.title || page.url}`, parent: docHash, lines: skipped, prov }));
   log.say(`  ${passages.length} passages, ${position} plates, ${skipped.length} pieces skipped${opts.skipLog ? " (not logged: --no-skip-log)" : ""}`);
+  // Nothing is left out silently: each kind of skipped piece is named, with how many and the first example.
+  const why = new Map<string, { n: number; first: string }>();
+  for (const line of skipped) {
+    const k = plain(line);
+    const e = why.get(k) ?? { n: 0, first: line };
+    e.n++;
+    why.set(k, e);
+  }
+  for (const [k, e] of why) log.say(`  skipped ${e.n}: ${k} — for example ${e.first.length > 140 ? e.first.slice(0, 140) + "…" : e.first}`);
 
   if (opts.propose) plan.push(...(await propose(spans, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles, pack: packFor(dir) ?? undefined })));
-  return commit(dir, plan, log);
+  const done = commit(dir, plan, log);
+  log.say(`  ${done.new.length} new, ${done.unchanged.length} already here${done.restored.length ? `, ${done.restored.length} brought back` : ""}`);
+  return done;
 }

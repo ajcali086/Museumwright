@@ -147,12 +147,15 @@ describe("the Angie test", () => {
     assert.deepEqual(readJson(join(other, "meta/sequences.json")), readJson(join(dir, "meta/sequences.json")));
   });
 
-  it("with no model reachable, the run completes with an empty pile and says so", async () => {
+  it("with no model reachable, the run completes, says the model is optional, and the names come from patterns alone", async () => {
     const other = freshMuseum("angie-nomodel");
     const r = await mw(["pull", `${site.url}/post/angie`, "--propose", "--model-url", "http://127.0.0.1:9", "--museum", other]);
     assert.equal(r.code, 0, r.out);
-    assert.match(r.out, /no model reachable .*the pile is empty/);
-    assert.deepEqual(readdirSync(join(other, "src/data/corrections")), [".gitkeep"]);
+    assert.match(r.out, /no suggestion model is connected \(optional/);
+    assert.ok(!/the pile is empty/.test(r.out));
+    const names = jsonIn(join(other, "src/data/corrections")).filter((c) => c.kind === "name").map((c) => c.proposed_text);
+    assert.ok(names.length >= 3, `names without a model: ${names}`);
+    assert.ok(names.includes("Virginia Sullivan"), names.join(" | "));
     assert.equal(jsonIn(join(other, "src/model/records")).length, 11);
   });
 });

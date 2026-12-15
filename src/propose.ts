@@ -16,6 +16,7 @@ import { NEW_KINDS, proposeKinds } from "./kinds.ts";
 import { inputHash, type RunLog } from "./util.ts";
 import type { Kind } from "./records.ts";
 import { nameItem, type Provenance } from "./records.ts";
+import { knownNames, localNames } from "./names.ts";
 import type { Pack } from "./pack.ts";
 import type { Item } from "./repo.ts";
 
@@ -100,12 +101,28 @@ export type ProposeOptions = {
 /** Proposal items for every span, of every kind. An empty pile, logged, if no model answers. */
 export async function propose(spans: Span[], base: string, log: RunLog, opts: ProposeOptions = {}): Promise<Item[]> {
   const reached = await reach(base);
+  const have = opts.dir ? knownNames(opts.dir) : new Set<string>();
+  const items: Item[] = [];
+  const hashes = new Set<string>();
+  // With no model connected, the built-in way: names by their shape, minus what the museum already has. A proposal, citing its passage.
+  // (A connected model is the better reader and takes over; it is an optional enhancer, not a requirement.)
+  let byPattern = 0;
+  if ("why" in reached) for (const s of spans) {
+    if (!s.text.trim() || s.sealed) continue;
+    for (const n of localNames(s.text, have)) {
+      if (!spanHolds(s.text, n.name)) continue;
+      const hash = inputHash("name", s.record, s.span, s.text, n.name, n.kind);
+      if (hashes.has(hash)) continue;
+      hashes.add(hash);
+      byPattern++;
+      items.push(nameItem({ hash, record: s.record, span: s.span, name: n.name, kind: n.kind, model: "name patterns (no model)", by: "the built-in name patterns", prov: s.prov }));
+    }
+  }
   if ("why" in reached) {
-    log.say(`propose: ${reached.why}; the pile is empty`);
-    return [];
+    log.say(`propose: no suggestion model is connected (optional; it reads more names than patterns do); ${byPattern} names found by pattern, no model needed`);
+    return items;
   }
   log.say(`propose: ${reached.model} at ${base}, ${spans.length} spans`);
-  const items: Item[] = [];
   let dropped = 0;
   try {
     for (const s of spans) {
@@ -120,12 +137,14 @@ export async function propose(spans: Span[], base: string, log: RunLog, opts: Pr
         if (seen.has(name)) continue;
         seen.add(name);
         const hash = inputHash("name", s.record, s.span, s.text, name, n.kind);
+        if (hashes.has(hash)) continue;
+        hashes.add(hash);
         items.push(nameItem({ hash, record: s.record, span: s.span, name, kind: n.kind, model: reached.model, prov: s.prov }));
       }
     }
   } catch (e) {
-    log.say(`propose: the model failed mid-run (${(e as Error).message}); the pile is empty`);
-    return [];
+    log.say(`propose: the model failed mid-run (${(e as Error).message}); the names found by pattern are kept`);
+    return items;
   }
   log.say(`propose: ${items.length} names noticed; ${dropped} dropped by the span rule (not in their span as spelled)`);
   const kinds = [...(opts.kinds ?? NEW_KINDS), ...(opts.pack && !(opts.kinds ?? []).includes("field") ? (["field"] as Kind[]) : [])];

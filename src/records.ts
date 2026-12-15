@@ -120,6 +120,8 @@ export function nameItem(o: {
   name: string;
   kind: string;
   model: string;
+  /** Who noticed it, in the reason's words (default: the local model). */
+  by?: string;
   prov: Provenance;
 }): Item {
   return {
@@ -135,7 +137,7 @@ export function nameItem(o: {
         target,
         proposed_text: o.name,
         entity_kind: o.kind,
-        reason: `Noticed in ${target} by the local model. A proposal, not an entity: keep it by creating the entity, anchored to ${ref(o.record)}, or hold it back.`,
+        reason: `Noticed in ${target} by ${o.by ?? "the local model"}. A proposal, not an entity: keep it by creating the entity, anchored to ${ref(o.record)}, or hold it back.`,
         proposed_by: "mw",
         date: o.prov.extracted_at.slice(0, 10),
         status: "proposed",
