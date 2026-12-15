@@ -249,7 +249,7 @@ const COMMANDS: Record<string, Command> = {
     options: [
       ["--museum <folder>", "the museum (default: this folder if it is one, else ./museum, which the desk can create)"],
       ["--port <n>", "the port (default 8080, or PORT)"],
-      ["--host <address>", "where to listen (default 0.0.0.0: the whole network)"],
+      ["--host <address>", "where to listen (default 127.0.0.1: this computer only; 0.0.0.0 opens it to the whole network)"],
       ["--state <folder>", "where the passcode is kept (default ~/.local/state/museumwright/…)"],
       ["--model-url <url>", `the local model (default ${DEFAULT_MODEL_URL})`],
     ],
@@ -258,7 +258,7 @@ const COMMANDS: Record<string, Command> = {
       const { createMuseumServer } = await import("./serve/server.ts");
       const museum = str(flags, "museum") ?? (isMuseum(process.cwd()) ? "." : "museum");
       const port = Number(str(flags, "port") ?? process.env.PORT ?? 8080);
-      const host = str(flags, "host") ?? "0.0.0.0";
+      const host = str(flags, "host") ?? "127.0.0.1";
       const { server, desk, dir } = createMuseumServer({ museum, state: str(flags, "state"), modelUrl: str(flags, "model-url") });
       await new Promise<void>((ok, fail) => {
         server.once("error", (e: NodeJS.ErrnoException) =>
@@ -267,7 +267,8 @@ const COMMANDS: Record<string, Command> = {
         server.listen(port, host, ok);
       });
       const actual = (server.address() as { port: number }).port;
-      const lan = Object.values(networkInterfaces())
+      const open = host === "0.0.0.0" || host === "::";
+      const lan = !open ? [] : Object.values(networkInterfaces())
         .flat()
         .filter((i) => i && i.family === "IPv4" && !i.internal)
         .map((i) => `http://${i!.address}:${actual}`);
@@ -275,6 +276,7 @@ const COMMANDS: Record<string, Command> = {
       console.log(`  Museum:   ${dir}${isMuseum(dir) ? "" : "  (not made yet: create it at the desk)"}`);
       console.log(`  Desk:     http://localhost:${actual}/desk/${lan.length ? `\n            ${lan.map((u) => `${u}/desk/`).join("\n            ")}   (from other devices)` : ""}`);
       console.log(`  Visitors: http://localhost:${actual}/${lan.length ? `   ${lan.map((u) => `${u}/`).join("   ")}` : ""}`);
+      if (!open) console.log(`\n  Listening on ${host} only: nothing else on the network can reach it. To let a phone in, restart with  mw desk --host 0.0.0.0`);
       if (!desk.configured) console.log(`\n  Setup code: ${desk.setupCode}\n  Type it at the desk once, with a passcode you choose.`);
       await new Promise(() => undefined);
       return 0;

@@ -18,6 +18,8 @@ import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
 import { pair, setVisibility } from "../items.ts";
+import { audit, createVault, makeBackup, readAudit, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
 import { museumIntake } from "../pack.ts";
 import { init } from "../init.ts";
 import { DEFAULT_MODEL_URL } from "../propose.ts";
@@ -62,11 +64,12 @@ const TYPES: Record<string, string> = {
   ".log": "text/plain; charset=utf-8",
 };
 
-export type ServeOptions = { museum: string; state?: string; modelUrl?: string; quiet?: boolean };
+export type ServeOptions = { museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number };
 
 export function createMuseumServer(opts: ServeOptions) {
+  const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
   const dir = resolve(opts.museum);
-  const desk = new Desk(stateDirFor(dir, opts.state));
+  const desk = new Desk(stateDirFor(dir, opts.state), { idleMs: opts.idleMs });
   const intakeRoot = join(desk.dir, "intake");
 
   // One write at a time: two curators deciding at once take turns.
@@ -185,6 +188,104 @@ export function createMuseumServer(opts: ServeOptions) {
     return apply(dir, plan, who);
   }
 
+  /** Who may reach what. The operator runs the archive but never the register; the family reads; the appraiser gets one report. */
+  function allowed(tier: string, method: string, path: string): boolean {
+    if (path === "logout" || path === "session" || path === "lock") return true;
+    if (tier === "owner") return true;
+    if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
+    if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
+    return !/^(vault|register|location|insurance|tier|audit|backup)/.test(path);
+  }
+
+  /** The vault and the register: opened with the key this session holds, every act on the audit log. */
+  function registerRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
+    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock"];
+    if (!route.includes(path)) return undefined;
+    return (async () => {
+      needMuseum();
+      const q = new URL(req.url ?? "", "http://x").searchParams;
+      const keyed = () => {
+        const k = desk.key(token);
+        if (!k) throw new DeskError(423, vaultExists(dir) ? "The register is locked for this sign-in. Sign in with the owner passcode." : "There is no vault yet: turn on the private register first.");
+        return k;
+      };
+      const logged = (action: string, item?: string, field?: string) => audit(dir, { who, tier, action, item, field });
+      if (path === "vault" && method === "GET")
+        return send(res, 200, { present: vaultExists(dir), unlocked: !!desk.key(token), tier, tiers: { family: desk.read().tiers?.family ? "set" : "unset", appraiser: desk.read().tiers?.appraiser ? "set" : "unset", operator: desk.read().tiers?.operator ? "set" : "unset" }, bind: bindNote });
+      if (path === "lock" && method === "POST") {
+        desk.signOut(token);
+        setCookie(res, "", 0);
+        return send(res, 200, { ok: true });
+      }
+      if (path === "register" && method === "GET") {
+        const id = q.get("id") ?? "";
+        const out = regGet(dir, keyed(), id, tier);
+        logged("read-register", id);
+        return send(res, 200, { ok: true, register: out, locations: tier === "owner" || tier === "family" ? locationsView(dir, keyed()).locations.map(({ id: i, name, detail }) => ({ id: i, name, detail })) : [] });
+      }
+      if (path === "locations" && method === "GET") {
+        logged("read-locations");
+        return send(res, 200, { ok: true, ...locationsView(dir, keyed()) });
+      }
+      if (path === "audit" && method === "GET") return send(res, 200, { ok: true, ...readAudit(dir) });
+      if (path === "backup" && method === "GET") {
+        const bytes = makeBackup(dir, keyed());
+        logged("backup");
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${readMuseum(dir).museum?.slug ?? "museum"}-private.mwbackup"`, "cache-control": "no-store" });
+        return void res.end(bytes);
+      }
+      if (method !== "POST") throw new DeskError(405, "Not a thing the desk does.");
+      const b = await readJson(req);
+      return exclusive(() => {
+        try {
+          if (path === "vault-init") {
+            if (vaultExists(dir)) throw new DeskError(409, "The private register is already on.");
+            const pass = str(b.passcode, "your passcode");
+            if (!desk.isOwnerPasscode(pass)) throw new DeskError(403, "That isn't the owner passcode.");
+            const made = createVault(dir, pass);
+            desk.setKey(token, made.key);
+            logged("vault-created");
+            return send(res, 200, { ok: true, recovery: made.recovery });
+          }
+          const key = keyed();
+          if (path === "tier-set") {
+            const t = str(b.tier, "the way in");
+            if (!["family", "appraiser", "operator"].includes(t)) throw new DeskError(400, "Family, appraiser or operator.");
+            desk.setTierPasscode(t as "family", str(b.passcode, "a passcode"));
+            if ((KEYED_TIERS as readonly string[]).includes(t)) setTier(dir, key, t as "family", str(b.passcode, "a passcode"));
+            logged("tier-set", undefined, t);
+            return send(res, 200, { ok: true });
+          }
+          const id = typeof b.id === "string" ? b.id : "";
+          if (path === "register-set") {
+            regSet(dir, key, id, str(b.name, "the field"), b.value);
+            logged("register-set", id, String(b.name));
+            return send(res, 200, { ok: true });
+          }
+          if (path === "register-add") {
+            regAdd(dir, key, id, str(b.list, "the list"), (b.entry ?? {}) as Record<string, unknown>);
+            logged("register-add", id, String(b.list));
+            return send(res, 200, { ok: true });
+          }
+          if (path === "register-release") {
+            regRelease(dir, key, id);
+            logged("estate-released", id);
+            return send(res, 200, { ok: true });
+          }
+          if (path === "location-save") {
+            locationSave(dir, key, typeof b.locationId === "string" ? b.locationId : undefined, str(b.name, "a name"), typeof b.detail === "string" ? b.detail : undefined);
+            logged("location-save");
+            return send(res, 200, { ok: true });
+          }
+          throw new DeskError(404, "No such desk action.");
+        } catch (e) {
+          if (e instanceof VaultError) throw new DeskError(422, e.message);
+          throw e;
+        }
+      });
+    })();
+  }
+
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const method = req.method ?? "GET";
     if (method !== "GET") {
@@ -205,13 +306,22 @@ export function createMuseumServer(opts: ServeOptions) {
     if (path === "session" && method === "GET") return send(res, 200, { configured: desk.configured, who: desk.who(token) ?? null });
     if (path === "setup" && method === "POST") {
       const b = await readJson(req);
-      const t = desk.setUp(str(b.code, "the setup code"), str(b.passcode, "a passcode"), str(b.name, "your name"));
+      const t = desk.setUp(str(b.code, "the setup code"), str(b.passcode, "a passcode"), str(b.name, "your name"), dir);
       setCookie(res, t, 12 * 3600);
       return send(res, 200, { ok: true });
     }
     if (path === "login" && method === "POST") {
       const b = await readJson(req);
-      const t = await desk.signIn(str(b.passcode, "the passcode"), str(b.name, "your name"));
+      const t = await desk.signIn(str(b.passcode, "the passcode"), str(b.name, "your name"), dir);
+      if (vaultExists(dir)) audit(dir, { who: String(b.name).slice(0, 80), tier: desk.tier(t) ?? "?", action: "sign-in" });
+      setCookie(res, t, 12 * 3600);
+      return send(res, 200, { ok: true });
+    }
+    if (path === "recover" && method === "POST") {
+      const b = await readJson(req);
+      if (!vaultExists(dir)) throw new DeskError(404, "There is no vault here to recover.");
+      const t = desk.recover(dir, str(b.code, "the recovery code"), str(b.passcode, "a new passcode"), str(b.name, "your name"), typeof b.setupCode === "string" ? b.setupCode : "");
+      audit(dir, { who: String(b.name).slice(0, 80), tier: "owner", action: "recovered-with-code" });
       setCookie(res, t, 12 * 3600);
       return send(res, 200, { ok: true });
     }
@@ -223,8 +333,12 @@ export function createMuseumServer(opts: ServeOptions) {
 
     const who = desk.who(token);
     if (!who) throw new DeskError(401, "Sign in at the desk first.");
+    const tier = desk.tier(token)!;
+    if (!allowed(tier, method, path)) throw new DeskError(403, tier === "appraiser" ? "This way in opens the insurance report and nothing else." : tier === "family" ? "This way in reads; it doesn't change anything." : "This way in doesn't reach the private register.");
+    const reg = registerRoutes(req, res, path, method, token!, who, tier);
+    if (reg) return reg;
 
-    if (path === "state" && method === "GET") return send(res, 200, state(who));
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who), tier, vault: { present: vaultExists(dir), unlocked: !!desk.key(token) } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: served to the signed-in desk only, from private/media and nowhere else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";

@@ -1,0 +1,178 @@
+/**
+ * The private register at the desk, against the acceptance checks: wrong
+ * passcode fails closed; the recovery code restores access on a copy; the
+ * audit log never holds a value; each tier gets what it should and nothing
+ * more; the desk locks when left; nothing private reaches the repository,
+ * public/, or the slice in any visibility state, show-then-hide included.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { box, client, type Box } from "./admin/box.ts";
+import { freshMuseum, run, tmp } from "./helpers.ts";
+
+process.env.MW_VAULT_FAST = "1";
+const SECRETS = ["48000", "52000", "Fireproof safe", "Leave it to Anna", "Bought from Hal", "PSA-CERT-998877", "7321"];
+const fx = (n: string) => new Uint8Array(readFileSync(new URL(`./fixtures/angie/${n}`, import.meta.url)));
+const walk = (d: string): string[] => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)])) : []);
+
+describe("the private register", () => {
+  let dir: string;
+  let b: Box;
+  let c: ReturnType<typeof client>;
+  let recovery = "";
+  const as = async (passcode: string, name = "T") => {
+    const x = client(b.url);
+    const r = await x.req("login", { passcode, name });
+    return { x, r };
+  };
+
+  before(async () => {
+    dir = freshMuseum("register");
+    mkdirSync(join(dir, "packs"), { recursive: true });
+    copyFileSync(new URL("../structure/packs/collector.json", import.meta.url), join(dir, "packs/collector.json"));
+    const f = join(dir, "src/model/museum.json");
+    writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), pack: "collector", media_policy: "strip" }, null, 2) + "\n");
+    const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "pipe" });
+    g("init", "-q");
+    g("add", "-A");
+    g("commit", "-qm", "a collector museum");
+    b = await box(dir, tmp("register-state"));
+    c = client(b.url);
+    await c.req("setup", { code: b.setupCode, passcode: "owner passcode ok", name: "Owner" });
+    const up = await c.upload("aaaaaaaaaaaa", "front.jpg", fx("plate-01.jpg"));
+    assert.equal(up.status, 200);
+    assert.equal((await c.req("ingest", { intake: "aaaaaaaaaaaa" })).body.ok, true);
+  });
+  after(() => b.server.close());
+
+  it("before the vault exists the register is locked, and turning it on needs the owner passcode", async () => {
+    assert.equal((await c.req("register?id=r-0001")).status, 423);
+    assert.equal((await c.req("vault-init", { passcode: "not the passcode" })).status, 403);
+    const r = await c.req("vault-init", { passcode: "owner passcode ok" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    recovery = r.body.recovery;
+    assert.match(recovery, /^([A-Z2-9]{4}-){5}[A-Z2-9]{4}$/);
+    assert.equal((await c.req("vault-init", { passcode: "owner passcode ok" })).status, 409);
+  });
+
+  it("the owner keeps private fields, provenance, condition and values, and only the pack's private fields", async () => {
+    assert.equal((await c.req("register-set", { id: "r-0001", name: "purchase_price", value: "48000" })).status, 200);
+    assert.equal((await c.req("register-set", { id: "r-0001", name: "player", value: "x" })).status, 422, "a public field isn't the register's");
+    assert.equal((await c.req("register-set", { id: "r-0001", name: "purchase_price", value: "lots" })).status >= 400, true);
+    assert.equal((await c.req("register-set", { id: "r-0001", name: "location", value: "L-0099" })).status, 422);
+    assert.equal((await c.req("location-save", { name: "Fireproof safe", detail: "Study, left wall" })).status, 200);
+    assert.equal((await c.req("register-set", { id: "r-0001", name: "location", value: "L-0001" })).status, 200);
+    assert.equal((await c.req("register-set", { id: "r-0001", name: "estate_note", value: "Leave it to Anna" })).status, 200);
+    assert.equal((await c.req("register-set", { id: "r-0001", name: "never_sell", value: "true" })).status, 200);
+    assert.equal((await c.req("register-add", { id: "r-0001", list: "provenance", entry: { date: "1999-05-01", counterparty: "Bought from Hal", price: 7321 } })).status, 200);
+    assert.equal((await c.req("register-add", { id: "r-0001", list: "condition", entry: { date: "2026-01-02", note: "Corners sharp" } })).status, 200);
+    assert.equal((await c.req("register-add", { id: "r-0001", list: "values", entry: { date: "2026-02-01", amount: 52000, basis: "auction comps" } })).status, 200);
+    assert.equal((await c.req("register-add", { id: "r-0001", list: "values", entry: { date: "nope", amount: 1 } })).status, 400);
+    const got = (await c.req("register?id=r-0001")).body;
+    assert.equal(got.register.fields.current_value, 52000, "the newest value is the current one");
+    assert.equal(got.register.fields.purchase_price, 48000);
+    assert.equal(got.register.provenance[0].id, "t-0001");
+    const places = (await c.req("locations")).body;
+    assert.deepEqual(places.locations[0].items, ["r-0001"]);
+  });
+
+  it("nothing private is in the repository, on disk in the clear, or in the slice, in any visibility state, show-then-hide included", async () => {
+    const leaks = () => {
+      const files = [...walk(join(dir, "src")), ...walk(join(dir, "public")), ...walk(join(dir, "meta")), ...walk(join(dir, "private/register")), join(dir, "private/vault.json"), join(dir, "private/audit.log")];
+      const tracked = execFileSync("git", ["ls-files"], { cwd: dir, encoding: "utf8" }).split("\n").filter(Boolean).map((f) => join(dir, f));
+      const found: string[] = [];
+      for (const f of new Set([...files, ...tracked])) {
+        if (!existsSync(f) || /\.(jpe?g|png|webp)$/.test(f)) continue;
+        const text = readFileSync(f, "utf8");
+        for (const s of SECRETS) if (text.includes(s)) found.push(`${f.replace(dir, "")} has ${s}`);
+      }
+      return found;
+    };
+    assert.deepEqual(leaks(), [], "while private");
+    for (const v of ["public", "public-no-value", "private"]) {
+      assert.equal((await c.req("visibility", { id: "r-0001", visibility: v })).status, 200);
+      assert.deepEqual(leaks(), [], `after setting ${v}`);
+    }
+    assert.equal(run(dir, "scripts/check-model.ts").code, 0);
+  });
+
+  it("the audit log says who, when and what kind, and never a value; the chain is intact", async () => {
+    const a = (await c.req("audit")).body;
+    assert.equal(a.intact, true);
+    const kinds = new Set(a.entries.map((e: { action: string }) => e.action));
+    for (const k of ["vault-created", "register-set", "register-add", "read-register"]) assert.ok(kinds.has(k), k);
+    assert.ok(a.entries.every((e: { who: string; t: string; tier: string }) => e.who && e.t && e.tier));
+    const raw = readFileSync(join(dir, "private/audit.log"), "utf8");
+    for (const s of SECRETS) assert.ok(!raw.includes(s), `the audit log has ${s}`);
+  });
+
+  it("tiers: the operator never reaches values; the family reads and never writes, and sees the estate note only once released; the appraiser reaches nothing else", async () => {
+    for (const [tier, pass] of [["family", "family passcode ok"], ["appraiser", "appraiser passcode ok"], ["operator", "operator passcode ok"]]) assert.equal((await c.req("tier-set", { tier, passcode: pass })).status, 200, tier);
+    assert.equal((await c.req("tier-set", { tier: "operator", passcode: "family passcode ok" })).status, 409, "one passcode, one door");
+
+    const op = await as("operator passcode ok", "Op");
+    assert.equal(op.r.status, 200);
+    assert.equal((await op.x.req("state")).status, 200);
+    for (const p of ["register?id=r-0001", "locations", "audit", "backup", "vault"]) assert.equal((await op.x.req(p)).status, 403, `operator ${p}`);
+    assert.equal((await op.x.req("register-set", { id: "r-0001", name: "purchase_price", value: "1" })).status, 403);
+    assert.equal((await op.x.req("keep-confirmed", {})).status !== 403, true, "the operator still does the archive's work");
+
+    const fam = await as("family passcode ok", "Anna");
+    assert.equal(fam.r.status, 200);
+    const seen = (await fam.x.req("register?id=r-0001")).body.register;
+    assert.equal(seen.fields.purchase_price, 48000);
+    assert.equal(seen.fields.estate_note, undefined, "the estate note is the owner's until released");
+    assert.equal((await fam.x.req("register-set", { id: "r-0001", name: "purchase_price", value: "1" })).status, 403);
+    assert.equal((await fam.x.req("visibility", { id: "r-0001", visibility: "public" })).status, 403);
+    assert.equal((await fam.x.req("audit")).status, 403);
+    assert.equal((await c.req("register-release", { id: "r-0001" })).status, 200);
+    assert.equal((await fam.x.req("register?id=r-0001")).body.register.fields.estate_note, "Leave it to Anna");
+
+    const ap = await as("appraiser passcode ok", "Appraiser");
+    assert.equal(ap.r.status, 200);
+    const st = (await ap.x.req("state")).body;
+    assert.equal(st.records, undefined, "the appraiser's state names no records");
+    for (const p of ["register?id=r-0001", "locations", "media?path=private/media/r-0001.jpg", "audit"]) assert.equal((await ap.x.req(p)).status, 403, `appraiser ${p}`);
+    assert.equal((await ap.x.req("keep-confirmed", {})).status, 403);
+  });
+
+  it("a wrong passcode fails closed: no session, no key", async () => {
+    const bad = await as("owner passcode wrong");
+    assert.equal(bad.r.status, 403);
+    assert.equal((await bad.x.req("register?id=r-0001")).status, 401);
+  });
+
+  it("on a copy with a fresh desk, the recovery code restores access, and the old passcode is gone", async () => {
+    const b2 = await box(dir, tmp("register-copy-state"));
+    try {
+      const c2 = client(b2.url);
+      await c2.req("setup", { code: b2.setupCode, passcode: "a different passcode", name: "New" });
+      assert.equal((await c2.req("register?id=r-0001")).status, 423, "a new desk passcode opens no vault");
+      const x = client(b2.url);
+      assert.equal((await x.req("recover", { code: "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA", passcode: "recovered passcode", name: "R" })).status, 403);
+      assert.equal((await x.req("recover", { code: recovery.toLowerCase(), passcode: "recovered passcode", name: "R" })).status, 200);
+      assert.equal((await x.req("register?id=r-0001")).body.register.fields.purchase_price, 48000);
+      const again = client(b2.url);
+      assert.equal((await again.req("login", { passcode: "recovered passcode", name: "R" })).status, 200);
+      assert.equal((await again.req("register?id=r-0001")).status, 200, "the new passcode opens the vault");
+    } finally {
+      b2.server.close();
+    }
+  });
+
+  it("the desk locks when left alone, and a lock forgets the key", async () => {
+    const b3 = await box(dir, tmp("register-idle"), { idleMs: 150 });
+    try {
+      const x = client(b3.url);
+      await x.req("setup", { code: b3.setupCode, passcode: "idle passcode ok", name: "I" });
+      assert.equal((await x.req("state")).status, 200);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal((await x.req("state")).status, 401);
+    } finally {
+      b3.server.close();
+    }
+  });
+});
