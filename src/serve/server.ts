@@ -619,8 +619,10 @@ export function createMuseumServer(opts: ServeOptions) {
             if (!/^[\w-]{6,40}$/.test(intake) || !existsSync(folder)) throw new DeskError(404, "No such intake.");
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has uncommitted changes. Commit or discard them on the Sync desk first.");
             const log = new RunLog(true);
+            let made: string[] = [];
             try {
               const out = await batch(dir, folder, { propose: b.propose === true, attach: typeof b.attach === "string" ? b.attach : undefined, key: desk.key(token), modelUrl: opts.modelUrl || process.env.MW_MODEL_URL || DEFAULT_MODEL_URL }, log);
+              made = out.new;
               log.say(`claimed ${out.new.length} new IDs; ${out.unchanged.length} unchanged`);
               // A curator's word on a file ("what this is") is a dated note on its record, never its caption.
               const notes = (b.notes ?? {}) as Record<string, string>;
@@ -634,7 +636,7 @@ export function createMuseumServer(opts: ServeOptions) {
             }
             const kept = settle(dir, `Take in ${readdirSync(folder).length} files`, who);
             if (kept.ok) rmSync(folder, { recursive: true, force: true });
-            return { ...kept, log: log.lines };
+            return { ...kept, log: log.lines, made };
           }
           case "keep": {
             needMuseum();

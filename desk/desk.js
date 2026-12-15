@@ -411,7 +411,7 @@ const isItem = (r) => r.kind === "object" && Array.isArray(r.source?.bytes_hashe
 const intakeId = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** Photographs go up one at a time, and each becomes (or joins) an item the moment it is saved: no form comes first. */
-async function takeIn(list, { attach, button } = {}) {
+async function takeIn(list, { attach, button, then } = {}) {
   if (!list.length) return;
   const intake = intakeId();
   const done = button ? busy(button, "Saving…") : () => {};
@@ -427,6 +427,7 @@ async function takeIn(list, { attach, button } = {}) {
   const r = await call("ingest", { intake, propose: true, attach });
   done();
   say(r.ok === false ? r : { ok: true, summary: attach ? `Added to ${attach}` : `${list.length} photograph${list.length === 1 ? "" : "s"} saved as drafts; nothing is public` });
+  if (r.ok !== false && then) then(r);
   await refresh(false);
 }
 
@@ -497,6 +498,9 @@ const needsEye = (r) => {
   return open.some((q) => places(q) < 2) || (!Object.keys(r.fields ?? {}).length && !open.length);
 };
 
+/** The item just photographed on this device, until its back is added or it is dismissed. */
+let just = null;
+
 function collection() {
   const items = S.records.filter(isItem);
   const sure = S.queue.filter((q) => q.kind === "field" && q.status === "proposed" && places(q) >= 2);
@@ -506,10 +510,18 @@ function collection() {
   const drop = h("label", { class: "drop", tabindex: "0" }, h("strong", {}, "Add to your collection"), h("span", { class: "meta" }, "Drop photographs here, or choose them. Each is saved as a private draft at once; nothing is public until you show it."));
   const pick = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
   const folder = h("input", { type: "file", webkitdirectory: true, hidden: true });
-  const camera = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true });
+  const camera = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, id: "camera" });
+  const back = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, id: "camera-back" });
+  const shoot = h("button", { type: "button", class: "primary big", id: "take-photo", onclick: () => camera.click() }, "Take a photo");
+  // A photograph just taken: its back is the natural next one, so the next tap is obvious.
+  camera.addEventListener("change", () => takeIn([...camera.files], { button: shoot, then: (r) => { just = { id: (r.made ?? []).find((id) => S.records.some((x) => x.id === id && isItem(x))) ?? (r.made ?? [])[0] }; } }));
+  back.addEventListener("change", () => takeIn([...back.files], { attach: just?.id, button: backBtn, then: () => { just = null; } }));
+  const backBtn = h("button", { type: "button", class: "primary big", id: "take-back", onclick: () => back.click() }, "Photograph the back");
+  const justCard = just?.id ? h("div", { class: "card just" }, h("h2", {}, "Saved as a private draft"), h("p", { class: "meta" }, "Is there a back, or another side? Add it to this same item."),
+    h("div", { class: "actions" }, backBtn, h("button", { type: "button", class: "big", onclick: () => { just = null; render(); } }, "No, next item"))) : null;
   const go = (el) => el.addEventListener("change", () => takeIn([...el.files].filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp)$/i.test(f.name)), { button: bulk }));
   const bulk = h("button", { type: "button", class: "primary", onclick: () => pick.click() }, "Choose photographs");
-  [pick, folder, camera].forEach(go);
+  [pick, folder].forEach(go);
   drop.addEventListener("click", (e) => { e.preventDefault(); pick.click(); });
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
@@ -528,7 +540,8 @@ function collection() {
   return [
     h("h1", {}, "My collection"),
     backupBanner(),
-    writable ? h("div", { class: "card dropzone" }, drop, h("div", { class: "actions" }, bulk, h("button", { type: "button", onclick: () => folder.click() }, "Choose a folder"), h("button", { type: "button", onclick: () => camera.click() }, "Take a photo"), keepAll), pick, folder, camera) : null,
+    justCard,
+    writable ? h("div", { class: "card dropzone" }, shoot, drop, h("div", { class: "actions" }, bulk, h("button", { type: "button", onclick: () => folder.click() }, "Choose a folder"), keepAll), pick, folder, camera, back) : null,
     eye.length ? [h("h2", {}, `Needs your eye (${eye.length})`), h("p", { class: "meta" }, "Read in one place, or not read at all. Check each before you keep it."), h("div", { class: "grid2" }, eye.map((r) => itemCard(r, items)))] : null,
     rest.length ? [eye.length ? h("h2", {}, `Settled (${rest.length})`) : null, h("div", { class: "grid2" }, rest.map((r) => itemCard(r, items)))] : null,
     items.length ? null : h("p", { class: "quiet" }, "No items yet. Add a photograph of a card or an object, front first."),
