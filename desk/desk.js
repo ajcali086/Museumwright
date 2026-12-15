@@ -507,7 +507,7 @@ function collection() {
   const writable = can();
   const eye = items.filter(needsEye);
   const rest = items.filter((r) => !needsEye(r));
-  const drop = h("label", { class: "drop", tabindex: "0" }, h("strong", {}, "Add to your collection"), h("span", { class: "meta" }, "Drop photographs here, or choose them. Each is saved as a private draft at once; nothing is public until you show it."));
+  const drop = h("label", { class: "drop", tabindex: "0" }, h("strong", {}, "Add to your collection"), h("span", { class: "meta" }, "Drop photographs here, or choose them. Each is saved as a private draft at once; nothing is public until you show it. Any words read off a photograph are sealed with it, even while the desk is locked, and only the owner and family can read them."));
   const pick = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
   const folder = h("input", { type: "file", webkitdirectory: true, hidden: true });
   const camera = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, id: "camera" });
@@ -874,7 +874,8 @@ function registerDesk() {
     return out;
   }
   out.push(backupBanner(),
-    h("div", { class: "card" }, h("h2", {}, "Encrypted backup"), h("p", { class: "meta" }, "One file holding every photograph and private detail, sealed. It opens with your passcode or recovery code and shows nothing without them."),
+    S.vault?.ocrHistory ? h("div", { class: "card" }, h("h2", {}, "Words read from photographs"), h("p", { class: "meta" }, "An older version kept the words read off photographs inside each item's record. They are sealed now, but the museum's git history still holds that older text: it is not rewritten. Anything already pushed to GitHub keeps it too.")) : null,
+    h("div", { class: "card" }, h("h2", {}, "Encrypted backup"), h("p", { class: "meta" }, "One file holding every photograph, the words read off them, and every private detail, sealed. It opens with your passcode or recovery code and shows nothing without them."),
       h("button", { type: "button", class: "primary", onclick: async (e) => {
         const done = busy(e.currentTarget, "Sealing…");
         const res = await fetch("/desk/api/backup", { credentials: "same-origin" });

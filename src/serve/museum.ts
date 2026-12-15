@@ -2,8 +2,10 @@
  * The museum, as the desk reads it: the same folders the check, Sveltia and
  * mw use. Plain JSON off disk, every time: there is no other copy.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readOcr } from "../ocrstore.ts";
 
 export type Passage = { id: string; text: string };
 export type Record_ = {
@@ -60,6 +62,16 @@ export const PATHS = {
   tombstones: "meta/tombstones.json",
 } as const;
 
+/**
+ * Who is asking, for the words sealed off an item's photographs. Inside `withOcr`, a
+ * museum read opens those words with the key given (owner or family only) and
+ * attaches them as `sealedPassages`: a hidden property, so a record copied and
+ * written back can never carry them into git. Outside it, they are simply not there.
+ */
+export type OcrAccess = { key: Buffer; opened?: () => void };
+export const ocrAccess = new AsyncLocalStorage<OcrAccess | undefined>();
+export const withOcr = <T>(access: OcrAccess | undefined, fn: () => T): T => ocrAccess.run(access, fn);
+
 const folder = <T>(dir: string): { file: string; data: T }[] =>
   existsSync(dir)
     ? readdirSync(dir)
@@ -71,13 +83,25 @@ const json = <T>(path: string, fallback: T): T => (existsSync(path) ? (JSON.pars
 
 export const isMuseum = (dir: string) => existsSync(join(dir, PATHS.sequences)) && existsSync(join(dir, PATHS.records));
 
+function withSealed(dir: string, r: Record_): Record_ {
+  const a = ocrAccess.getStore();
+  const hash = (r.source as { input_hash?: string } | undefined)?.input_hash;
+  if (!a || r.kind !== "object" || !Array.isArray((r.source as { bytes_hashes?: unknown } | undefined)?.bytes_hashes) || !hash) return r;
+  const words = readOcr(dir, a.key, hash).map((x) => ({ id: x.span, text: x.text }));
+  if (words.length) {
+    Object.defineProperty(r, "sealedPassages", { value: words, enumerable: false });
+    a.opened?.();
+  }
+  return r;
+}
+
 export function readMuseum(dir: string) {
   const records = folder<Record_>(join(dir, PATHS.records));
   const entities = folder<Entity>(join(dir, PATHS.entities));
   const corrections = folder<Correction>(join(dir, PATHS.corrections));
   return {
     museum: json<{ slug: string; title: string } | null>(join(dir, PATHS.museum), null),
-    records: records.map((f) => f.data),
+    records: records.map((f) => f.data).map((r) => withSealed(dir, r)),
     entities: entities.map((f) => f.data),
     entityFiles: entities,
     corrections: corrections.map((f) => f.data),
@@ -93,7 +117,7 @@ export type Museum = ReturnType<typeof readMuseum>;
 export function spans(records: Record_[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const r of records) {
-    for (const p of r.passages ?? []) out.set(`${r.id}#${p.id}`, p.text);
+    for (const p of [...(r.passages ?? []), ...((r as { sealedPassages?: Passage[] }).sealedPassages ?? [])]) out.set(`${r.id}#${p.id}`, p.text);
     if (r.kind === "image" || r.caption) out.set(`plate:${r.id}`, r.caption ?? "");
   }
   return out;

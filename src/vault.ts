@@ -19,6 +19,7 @@
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, scryptSync, type KeyObject } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { randomCode } from "./codes.ts";
 
 export class VaultError extends Error {}
 
@@ -131,7 +132,7 @@ export const readVault = (dir: string): VaultFile => {
     throw new VaultError("The vault file can't be read.");
   }
 };
-const writeAtomic = (path: string, data: string | Uint8Array) => {
+export const writeAtomic = (path: string, data: string | Uint8Array) => {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, data, { mode: 0o600 });
@@ -140,12 +141,10 @@ const writeAtomic = (path: string, data: string | Uint8Array) => {
 const writeVault = (dir: string, v: VaultFile) => writeAtomic(vaultFile(dir), JSON.stringify(v, null, 2) + "\n");
 
 /** Twenty-four characters, no look-alikes, in six groups: printed once, kept on paper. */
-const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const normalizeRecovery = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 function newRecoveryCode() {
-  const bytes = randomBytes(24);
-  const chars = Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]);
-  return [0, 1, 2, 3, 4, 5].map((g) => chars.slice(g * 4, g * 4 + 4).join("")).join("-");
+  const chars = randomCode(24);
+  return [0, 1, 2, 3, 4, 5].map((g) => chars.slice(g * 4, g * 4 + 4)).join("-");
 }
 
 /** Make the vault: the owner's passcode and a fresh recovery code. The code is returned once and never stored. */
@@ -278,7 +277,7 @@ export function readAudit(dir: string): { entries: AuditEntry[]; intact: boolean
 /* ── the encrypted backup ────────────────────────────────────────── */
 
 const MAGIC = "MWBACKUP1\n";
-const PARTS = ["private/media", "private/register", "private/audit.log"];
+const PARTS = ["private/media", "private/ocr", "private/register", "private/audit.log"];
 
 function filesUnder(dir: string, rel: string): string[] {
   const p = join(dir, rel);
@@ -451,7 +450,7 @@ export function migrateMedia(dir: string, vaultKey: Buffer, opts: { stopAfter?: 
  * the old state whole and the strays are deleted.
  */
 const MARKER = "private/rotation.pending";
-const NEXT_DIRS = ["private/register", "private/media"];
+const NEXT_DIRS = ["private/register", "private/media", "private/ocr"];
 const nextFiles = (dir: string) => [...NEXT_DIRS.flatMap((d) => (existsSync(join(dir, d)) ? readdirSync(join(dir, d)).filter((f) => f.endsWith(".next")).map((f) => `${d}/${f}`) : [])), ...(existsSync(`${vaultFile(dir)}.next`) ? ["private/vault.json.next"] : [])];
 
 export function recoverRotation(dir: string) {
@@ -474,11 +473,14 @@ export function rotateVault(dir: string, oldKey: Buffer, opts: { stopAfter?: "st
     const raw = JSON.parse(readFileSync(regFile(dir, id), "utf8")) as Sealed;
     put(`private/register/${id}.enc`, JSON.stringify(seal(key, regAad(id), open(oldKey, regAad(id), raw))));
   }
-  const mdir = join(dir, "private/media");
-  for (const f of existsSync(mdir) ? readdirSync(mdir) : []) {
-    if (f.endsWith(".next") || f.endsWith(".tmp")) continue;
-    const bytes = readFileSync(join(mdir, f));
-    put(`private/media/${f}`, sealTo(unb64(media.pub), isSealed(bytes) ? openMediaV(v, oldKey, bytes) : bytes));
+  // Photographs and the words read from them are sealed boxes: each is opened with the old key and sealed to the new media key.
+  for (const d of ["private/media", "private/ocr"]) {
+    const mdir = join(dir, d);
+    for (const f of existsSync(mdir) ? readdirSync(mdir) : []) {
+      if (f.endsWith(".next") || f.endsWith(".tmp")) continue;
+      const bytes = readFileSync(join(mdir, f));
+      put(`${d}/${f}`, sealTo(unb64(media.pub), isSealed(bytes) ? openMediaV(v, oldKey, bytes) : bytes));
+    }
   }
   const nv: VaultFile = {
     ...v,

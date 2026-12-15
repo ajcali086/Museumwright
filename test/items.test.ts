@@ -12,6 +12,7 @@ import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 process.env.MW_VAULT_FAST = "1";
 import { freshMuseum, jsonIn, run, stubModel, tmp } from "./helpers.ts";
+import { ocrSpansOf } from "../src/ocrstore.ts";
 
 const FRONT = "1952 TOPPS MICKEY MANTLE No. 311 PSA 7 Cert 12345678";
 const BACK = "TOPPS 1952 Yankees Centerfield";
@@ -108,7 +109,8 @@ describe("the collector desk: items, chips, nothing public until shown", () => {
     const item = items().find((x) => x.id === "r-0001");
     assert.equal(items().length, 1);
     assert.equal(item.media.length, 2);
-    assert.deepEqual(item.passages.map((p: { id: string }) => p.id), ["ocr", "ocr-2"]);
+    assert.equal(item.passages, undefined, "OCR is not in the record");
+    assert.deepEqual(ocrSpansOf(dir, item.source.input_hash).sort(), ["ocr", "ocr-2"]);
     const places = Object.fromEntries(proposals("r-0001").map((q) => [q.field.name, new Set(q.cites.map((x: { span: string }) => x.span)).size]));
     assert.deepEqual(places, { grader: 1, player: 1, set: 2, year: 2 });
     const kept = await c.req("keep-confirmed", {});

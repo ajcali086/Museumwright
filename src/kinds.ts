@@ -21,7 +21,7 @@ import { inputHash } from "./util.ts";
 export const NEW_KINDS: Kind[] = ["contradiction", "question", "gap", "duplicate", "link"];
 
 /** A span this run brings in: its record's input hash, its label within the record ("p3", "caption"), its words. */
-export type RunSpan = { record: string; span: string; text: string; prov: Provenance };
+export type RunSpan = { record: string; span: string; text: string; prov: Provenance; /** Words read off a photograph of an item: sealed, so only a field proposal may use them. */ sealed?: boolean };
 
 const STRING = String.raw`string ::= "\"" char{1,200} "\""
 char   ::= [^"\\\x7F\x00-\x1F] | "\\" ( ["\\/bfnrt] | "u" [0-9a-fA-F]{4} )
@@ -65,9 +65,11 @@ function museumRecords(dir: string | undefined, runHashes: Set<string>): { id: s
 export async function proposeKinds(o: { spans: RunSpan[]; ask: Ask; model: string; dir?: string; kinds: Kind[]; titles?: Map<string, string>; pack?: Pack; subtype?: string }): Promise<{ items: Item[]; dropped: number }> {
   const items: Item[] = [];
   let dropped = 0;
-  const spans = o.spans.filter((s) => s.text.trim());
-  if (!spans.length) return { items, dropped };
-  const prov = spans[0].prov;
+  const everySpan = o.spans.filter((s) => s.text.trim());
+  // Sealed words are for field proposals alone: nothing else the machine proposes may carry them into the repository.
+  const spans = everySpan.filter((s) => !s.sealed);
+  if (!everySpan.length) return { items, dropped };
+  const prov = everySpan[0].prov;
   const label = new Map(spans.map((s, i) => [`S${i + 1}`, s]));
   const holds = (s: RunSpan | undefined, quote: string | undefined): s is RunSpan => !!s && !!quote && quote.length > 1 && s.text.includes(quote);
   const cite = (s: RunSpan, quote: string): CiteRef => ({ ref: { hash: s.record }, span: s.span, quote });
@@ -101,11 +103,13 @@ export async function proposeKinds(o: { spans: RunSpan[]; ask: Ask; model: strin
 
   // Questions and gaps: per record.
   const byRecord = new Map<string, RunSpan[]>();
-  for (const s of spans) byRecord.set(s.record, [...(byRecord.get(s.record) ?? []), s]);
-  for (const [record, own] of byRecord) {
+  for (const s of everySpan) byRecord.set(s.record, [...(byRecord.get(s.record) ?? []), s]);
+  for (const [record, ownAll] of byRecord) {
+    const own = ownAll.filter((s) => !s.sealed);
     const local = new Map(own.map((s) => [s.span === "caption" ? "caption" : s.span, s]));
     const body = own.map((s) => `[${s.span}] ${clip(s.text, 500)}`).join("\n");
-    if (o.kinds.includes("question")) {
+    const bodyAll = ownAll.map((s) => `[${s.span}] ${clip(s.text, 500)}`).join("\n");
+    if (o.kinds.includes("question") && own.length) {
       const out = await o.ask(
         prompt("questions", "You read one record and list what it leaves unanswered that a curator could look for: who, when, where, what became of it. Give the passage label that raises each question and copy the words that raise it exactly. If nothing is left open, return an empty list.", body),
         listGrammar("questions", [["passage", "string"], ["quote", "string"], ["question", "string"]], 4),
@@ -134,14 +138,14 @@ export async function proposeKinds(o: { spans: RunSpan[]; ask: Ask; model: strin
     const fields = o.pack && subtype ? publicFields(o.pack, subtype) : [];
     if (o.kinds.includes("field") && fields.length) {
       const out = await o.ask(
-        prompt("fields", `You read the words on a photograph of a ${o.pack!.types[subtype!].label ?? subtype}: ${fields.map(([n, d]) => `${n} (${d.type})`).join(", ")}. For each field the words state outright, give the field and the value exactly as the words spell it, character for character. Leave out any field the words do not state.`, body),
+        prompt("fields", `You read the words on a photograph of a ${o.pack!.types[subtype!].label ?? subtype}: ${fields.map(([n, d]) => `${n} (${d.type})`).join(", ")}. For each field the words state outright, give the field and the value exactly as the words spell it, character for character. Leave out any field the words do not state.`, bodyAll),
         listGrammar("fields", [["field", fields.map(([n]) => n)], ["value", "string"]], 12),
       );
       const seenValue = new Set<string>();
       for (const f of asList(out, "fields")) {
         const def = fields.find(([n]) => n === f.field)?.[1];
         const value = f.value?.trim();
-        const holding = value ? own.filter((s) => s.text.includes(value)) : [];
+        const holding = value ? ownAll.filter((s) => s.text.includes(value)) : [];
         const numeric = def?.type === "number" && value ? /^-?\d+(\.\d+)?$/.test(value) : true;
         if (!def || !value || value.length < 1 || !holding.length || !numeric || (def.type === "boolean" && value !== "true" && value !== "false")) {
           dropped++;
@@ -163,7 +167,7 @@ export async function proposeKinds(o: { spans: RunSpan[]; ask: Ask; model: strin
         );
       }
     }
-    if (o.kinds.includes("gap")) {
+    if (o.kinds.includes("gap") && own.length) {
       const out = await o.ask(
         prompt("gaps", "You read one record's account and find gaps in its chain: two dated statements with nothing known between them. Give each end's passage label, copy its words exactly, and say in a few words what is missing between them. If there is no gap, return an empty list.", body),
         listGrammar("gaps", [["from", "string"], ["quote_from", "string"], ["to", "string"], ["quote_to", "string"], ["missing", "string"]], 4),

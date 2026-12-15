@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { stripMetadata, isStrippable } from "./media.ts";
+import { dropOcr, moveOcr, sealOcr } from "./ocrstore.ts";
 import { PRIVATE_MEDIA, UPLOADS } from "./repo.ts";
 import { runInstant } from "./util.ts";
 import { openMedia, VaultError, writeMedia } from "./vault.ts";
@@ -64,11 +65,13 @@ export function itemsIn(dir: string): Rec[] {
 export const itemHolding = (dir: string, bytesHash: string) => itemsIn(dir).find((r) => hashesOf(r).includes(bytesHash));
 
 /** Attach photographs to an item: the next ones are its back or details. Returns the new spans' IDs. */
-export function attach(dir: string, id: string, parts: { bytes: Uint8Array; ext: string; hash: string; words?: string }[], key?: Buffer): { added: number; skipped: number } {
+export function attach(dir: string, id: string, parts: { bytes: Uint8Array; ext: string; hash: string; words?: string }[], key?: Buffer): { added: number; skipped: number; spans: { span: string; text: string }[] } {
   const r = read(dir, id);
   if (!isItem(r)) throw new Error(`${id} isn't an item.`);
   let added = 0;
   let skipped = 0;
+  const spans: { span: string; text: string }[] = [];
+  const ihash = String(r.source?.input_hash);
   for (const p of parts) {
     if (hashesOf(r).includes(p.hash)) {
       skipped++;
@@ -78,13 +81,17 @@ export function attach(dir: string, id: string, parts: { bytes: Uint8Array; ext:
     const name = `${id}-${n}.${p.ext}`;
     writeMedia(dir, `${PRIVATE_MEDIA}/${name}`, p.bytes);
     r.media = [...(r.media ?? []), `${PRIVATE_MEDIA}/${name}`];
-    if (p.words) r.passages = [...(r.passages ?? []), { id: `ocr-${n}`, text: p.words, machine_read: true }];
+    // Its words are sealed beside its photograph, never written into the record.
+    if (p.words) {
+      sealOcr(dir, ihash, `ocr-${n}`, p.words);
+      spans.push({ span: `ocr-${n}`, text: p.words });
+    }
     r.source = { ...r.source, bytes_hashes: [...hashesOf(r), p.hash] };
     added++;
   }
   sync(dir, r, key);
   write(dir, r);
-  return { added, skipped };
+  return { added, skipped, spans };
 }
 
 /** Show an item (all of it but what the pack keeps private) or take it down. */
@@ -112,8 +119,8 @@ export function pair(dir: string, from: string, into: string, key?: Buffer) {
     rmSync(join(dir, PRIVATE_MEDIA, old), { force: true });
     rmSync(join(dir, UPLOADS, old), { force: true });
     b.media = [...(b.media ?? []), `${PRIVATE_MEDIA}/${name}`];
-    const words = a.passages?.find((x) => x.id === (i === 0 ? "ocr" : `ocr-${i + 1}`));
-    if (words) b.passages = [...(b.passages ?? []), { id: `ocr-${n}`, text: words.text, machine_read: true }];
+    // Sealed words follow their photograph to the other item, renamed and never opened.
+    moveOcr(dir, String(a.source?.input_hash), i === 0 ? "ocr" : `ocr-${i + 1}`, String(b.source?.input_hash), `ocr-${n}`);
   });
   b.source = { ...b.source, bytes_hashes: [...hashesOf(b), ...hashesOf(a)] };
   sync(dir, b, key);
@@ -124,6 +131,7 @@ export function pair(dir: string, from: string, into: string, key?: Buffer) {
     const c = JSON.parse(readFileSync(join(corr, f), "utf8")) as { status?: string; field?: { record?: string }; target?: string };
     if (c.status === "proposed" && (c.field?.record === from || c.target?.startsWith(`${from}#`))) rmSync(join(corr, f));
   }
+  dropOcr(dir, String(a.source?.input_hash));
   rmSync(recordFile(dir, from));
   const tomb = join(dir, "meta/tombstones.json");
   const t = JSON.parse(readFileSync(tomb, "utf8")) as unknown[];

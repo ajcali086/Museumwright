@@ -267,6 +267,7 @@ const COMMANDS: Record<string, Command> = {
       const lanIps = Object.values(networkInterfaces()).flat().filter((i) => i && i.family === "IPv4" && !i.internal).map((i) => i!.address);
       const stateDir = (await import("./serve/auth.ts")).stateDirFor(museum, str(flags, "state"));
       const tls = https ? (await import("./serve/tls.ts")).localTls(stateDir, [name], lanIps) : undefined;
+      if (tls?.renewed) console.log("Note: this box's certificate authority was made afresh (it now covers only this box's own names). Each phone that used the old one must install and trust the new one before it can open the desk by name.\n");
       const { server, desk, dir } = createMuseumServer({ museum, state: str(flags, "state"), modelUrl: str(flags, "model-url"), tls, publicUrl: https ? `https://${name}:${port}` : undefined });
       await new Promise<void>((ok, fail) => {
         server.once("error", (e: NodeJS.ErrnoException) =>

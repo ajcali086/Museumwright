@@ -6,10 +6,10 @@
  * nothing the phone held opens anything.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomCode } from "../codes.ts";
 
 export type Device = { id: string; name: string; created: string; last?: string; cred?: { id: string; pub: string; counter: number } };
 
-const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const WINDOW_MS = 5 * 60_000;
 
 export class Pairing {
@@ -21,8 +21,7 @@ export class Pairing {
 
   /** One window at a time: opening another closes the first. The code is shown to the owner and never stored. */
   start(opener: string, token: string, ms = WINDOW_MS) {
-    const bytes = randomBytes(8);
-    const code = Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join("");
+    const code = randomCode(8);
     this.open = { code, until: this.now() + ms, opener, token, tries: 0 };
     return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expires: new Date(this.open.until).toISOString() };
   }

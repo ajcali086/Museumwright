@@ -46,6 +46,8 @@ function seqNumber(seq: Sequence, id: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
+const isItemRecord = (r: { kind: string; source?: Record<string, unknown> }) => r.kind === "object" && Array.isArray(r.source?.bytes_hashes);
+
 export const checks: Check[] = [
   {
     name: "the structure is in place: the museum record, sequences and tombstones",
@@ -85,6 +87,32 @@ export const checks: Check[] = [
       ...dupes(m.corrections.map((c) => c.id)).map((id) => `correction ${id}: duplicate`),
       ...dupes(m.evidence.map((l) => l.id)).map((id) => `evidence ${id}: duplicate`),
     ],
+  },
+  {
+    // What OCR reads off an item's photographs can hold anything the label does (a slab's certificate number among it).
+    // It is sealed in the private register, never in a record, which is in git and may be shown.
+    name: "an item's record holds none of the words read off its photographs (they are sealed in private/ocr)",
+    run: (m) =>
+      m.records.filter(isItemRecord).flatMap((r) => {
+        const rec = r as unknown as Record<string, unknown>;
+        const allowed = ["id", "kind", "title", "credit", "caption", "alt", "visibility", "rights_holder", "held", "status", "media", "source", "notes", "subtype", "fields"];
+        const sourceKeys = ["url", "file", "file_url", "page", "bytes_hashes", "extracted_at", "input_hash", "tool"];
+        const problems: string[] = [];
+        for (const k of Object.keys(rec)) if (!allowed.includes(k)) problems.push(`${r.id}: has a field "${k}" an item doesn't have (the words read off a photograph are sealed, not kept here)`);
+        for (const k of Object.keys((rec.source as Record<string, unknown>) ?? {})) if (!sourceKeys.includes(k)) problems.push(`${r.id}: source names "${k}", which an item's source doesn't have`);
+        if ((r.passages ?? []).length) problems.push(`${r.id}: an item has no passages: words read off a photograph are sealed in private/ocr, not kept in the record`);
+        const walk = (v: unknown, path: string) => {
+          if (typeof v === "string" && v.length > 300) problems.push(`${r.id}: ${path} is ${v.length} characters; long text here may be words read off a photograph`);
+          else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`));
+          else if (v && typeof v === "object")
+            for (const [k, x] of Object.entries(v)) {
+              if (/ocr|machine_read|read_?text|scan_?(text|words)|label_?(text|words)|transcri/i.test(k)) problems.push(`${r.id}: ${path}.${k} looks like words read off a photograph`);
+              walk(x, `${path}.${k}`);
+            }
+        };
+        walk(rec, "record");
+        return problems;
+      }),
   },
   {
     name: "each record has a kind, a title and a status; held and status agree; a held copy is a file or the text; every file named exists",
@@ -271,6 +299,8 @@ export const checks: Check[] = [
           // The span rule, generalized: no citation, no acceptance; a quote its span doesn't hold is refused at any status.
           const citing = cites.flatMap((x, i) => {
             if (retiredSpan(m)(c, x?.span)) return [];
+            // Words sealed off an item's photograph can't be read here: the citation must name that item, and holds no more than a value.
+            if (/#ocr(-\d+)?$/.test(x?.span ?? "")) return fail(c.kind === "field" && m.records.some((r) => r.id === spanRecord(x.span) && isItemRecord(r)) && !!x.quote, `${c.id}: citation ${i + 1} cites sealed words of ${spanRecord(x.span)}, which only an item's field proposal may do`);
             const words = text.get(x?.span);
             if (words === undefined) return [`${c.id}: citation ${i + 1} cites ${x?.span}, no such span`];
             return fail(!!x.quote && words.includes(x.quote), `${c.id}: ${x.span} doesn't contain "${x.quote}"`);

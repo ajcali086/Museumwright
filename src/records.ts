@@ -215,7 +215,7 @@ export function itemItem(o: {
   prov: Provenance;
   media: { bytes: Uint8Array; ext: string };
   bytesHash: string;
-  ocr?: string;
+  // The words OCR reads from an item's photographs are never part of the record: they are sealed (see ocrstore.ts).
 }): Item {
   return {
     hash: o.hash,
@@ -229,7 +229,6 @@ export function itemItem(o: {
       title: o.title,
       credit: "",
       visibility: "private",
-      ...(o.ocr ? { passages: [{ id: "ocr", text: o.ocr, machine_read: true }] } : {}),
       ...base,
       media: [`${PRIVATE_MEDIA}/${id}.${o.media.ext}`],
       source: source(o.prov, o.hash, { bytes_hashes: [o.bytesHash] }),
