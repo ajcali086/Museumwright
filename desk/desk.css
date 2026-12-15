@@ -178,3 +178,4 @@ form.inline .field { flex: 1 1 12rem; }
 .pairing .big-code { font-size: 2rem; }
 .device button.danger { min-width: 6rem; border-color: var(--bad); }
 [hidden] { display: none !important; }
+button.big { min-height: 3.2rem; font-size: 1.1rem; padding: 0.6rem 1.4rem; }
