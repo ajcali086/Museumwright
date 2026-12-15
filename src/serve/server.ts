@@ -18,7 +18,7 @@ import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
 import { pair, setVisibility } from "../items.ts";
-import { Pairing, newDeviceId } from "./devices.ts";
+import { Pairing, Ration, newDeviceId } from "./devices.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
 import { createServer as createHttps } from "node:https";
@@ -30,13 +30,14 @@ import { init } from "../init.ts";
 import { DEFAULT_MODEL_URL } from "../propose.ts";
 import { pull } from "../pull.ts";
 import { RunLog } from "../util.ts";
+import { migrateOcr } from "../ocrstore.ts";
 import { apply, check, diffOf, museumScript, planDecide, planKeep, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
 import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
-import { isMuseum, readMuseum, spanRecord, spans } from "./museum.ts";
+import { isMuseum, readMuseum, spanRecord, spans, withOcr, type OcrAccess } from "./museum.ts";
 
 /** On every response the box sends: no sniffing, no framing, no referrer leak, no sensors. */
 export const SECURITY_HEADERS: Record<string, string> = {
@@ -69,7 +70,7 @@ const TYPES: Record<string, string> = {
   ".log": "text/plain; charset=utf-8",
 };
 
-export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number };
+export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string };
 
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
@@ -80,7 +81,9 @@ export function createMuseumServer(opts: ServeOptions) {
   /** A claimed pairing window, until the phone's passkey is registered: two minutes, once. */
   const tickets = new Map<string, { name: string; opener: string; token: string; until: number }>();
   /** Sign-in challenges are free to ask for, so asking is rationed. */
-  const begun: number[] = [];
+  const begun = new Ration(20, 100);
+  /** Who is asking, for rationing: the connection's address (a test may say otherwise). */
+  const clientOf = (req: IncomingMessage) => opts.clientOf?.(req) ?? req.socket.remoteAddress ?? "unknown";
   /** Passkeys are tied to the box's name, so the name in the address is the site they belong to. */
   const where = (req: IncomingMessage) => {
     // When the box was told its public address, that is the site name and origin, whatever Host a request claims.
@@ -155,9 +158,12 @@ export function createMuseumServer(opts: ServeOptions) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
     const m = readMuseum(dir);
     const text = spans(m.records);
-    // Without the vault key (the operator), words read off a photograph and the photographs themselves stay closed.
-    const machine = new Set(keyed ? [] : m.records.flatMap((r) => (r.passages ?? []).filter((p) => (p as { machine_read?: boolean }).machine_read).map((p) => `${r.id}#${p.id}`)));
-    const seen = (key: string, t: string | undefined | null) => (machine.has(key) ? null : t ?? null);
+    // Words read off a photograph are sealed: only an owner or family session holding the vault key has them (see withOcr);
+    // anyone else sees a citation's span id and nothing of what the span says, not even the quote.
+    const sealedSpan = (k: string) => /#ocr(-\d+)?$/.test(k);
+    const seen = (_key: string, t: string | undefined | null) => t ?? null;
+    const unsealed = (k: string) => !sealedSpan(k) || text.has(k);
+    const hide = <C extends { span: string; quote?: string }>(c: C) => (unsealed(c.span) ? c : ({ span: c.span, sealed: true } as unknown as C));
     const byId = new Map(m.records.map((r) => [r.id, r]));
     const anchored = new Set(m.entities.flatMap((e) => e.anchors ?? []));
     const s = desk.read();
@@ -173,13 +179,14 @@ export function createMuseumServer(opts: ServeOptions) {
           return {
             ...x,
             span: { key: x.target, text: seen(x.target, span), record: rid, recordTitle: byId.get(rid)?.title ?? null, kind: x.target.startsWith("plate:") ? "caption" : "passage" },
-            holds: x.kind === "name" ? span !== undefined && span.includes(x.proposed_text) : ((x as { cites?: { span: string; quote: string }[] }).cites ?? []).every((ct) => !!text.get(ct.span)?.includes(ct.quote)),
-            citations: ((x as { cites?: { span: string; quote: string }[] }).cites ?? []).map((ct) => ({ ...ct, text: seen(ct.span, text.get(ct.span)), record: spanRecord(ct.span), recordTitle: byId.get(spanRecord(ct.span))?.title ?? null })),
+            ...(((x as { cites?: unknown[] }).cites ?? []).length ? { cites: ((x as unknown as { cites: { span: string; quote: string }[] }).cites).map(hide) } : {}),
+            holds: x.kind === "name" ? span !== undefined && span.includes(x.proposed_text) : ((x as { cites?: { span: string; quote: string }[] }).cites ?? []).every((ct) => (unsealed(ct.span) ? !!text.get(ct.span)?.includes(ct.quote) : null)),
+            citations: ((x as { cites?: { span: string; quote: string }[] }).cites ?? []).map((ct) => ({ ...hide(ct), text: seen(ct.span, text.get(ct.span)), record: spanRecord(ct.span), recordTitle: byId.get(spanRecord(ct.span))?.title ?? null })),
           };
         })
         .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || a.id.localeCompare(b.id, "en", { numeric: true })),
       collector: museumIntake(dir) === "item",
-      records: m.records.map((r) => ({ ...r, ...(keyed ? {} : { passages: (r.passages ?? []).filter((p) => !(p as { machine_read?: boolean }).machine_read) }), passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
+      records: m.records.map((r) => ({ ...r, passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
@@ -216,9 +223,26 @@ export function createMuseumServer(opts: ServeOptions) {
     return apply(dir, plan, who);
   }
 
+  /** OCR an older version left in item records in the clear is sealed out of them (no key needed), committed, and noted in the audit log: no values. */
+  function sealOldOcr() {
+    if (!isMuseum(dir) || !vaultExists(dir)) return;
+    try {
+      const tidy = !G.dirty(dir).length; // never sweep someone's uncommitted work into this commit
+      const changed = migrateOcr(dir);
+      if (!changed.length) return;
+      audit(dir, { who: "box", tier: "owner", action: "ocr-migrated", field: `${changed.length} record${changed.length === 1 ? "" : "s"}` });
+      if (!tidy) return;
+      const r = settle(dir, `Seal OCR text out of ${changed.length} item record${changed.length === 1 ? "" : "s"}`, "box");
+      if (!r.ok && !opts.quiet) console.error(`Sealing OCR: ${r.refusal}`);
+    } catch (e) {
+      if (!opts.quiet) console.error(`Sealing OCR: ${(e as Error).message}`);
+    }
+  }
+
   /** Whenever the vault key is in hand: give an older vault its media keys, and seal any photograph an older version left in the clear. */
   function afterUnlock(key: Buffer | undefined) {
     if (!key || !isMuseum(dir)) return;
+    sealOldOcr();
     try {
       ensureMediaKeys(dir, key);
       migrateMedia(dir, key);
@@ -402,6 +426,29 @@ export function createMuseumServer(opts: ServeOptions) {
     })();
   }
 
+  /** The key that opens sealed words, for owner and family sessions only; every opening is on the audit log by kind, never by content. */
+  const ocrSeen = new Map<string, number>();
+  function ocrAccessFor(req: IncomingMessage, path: string): OcrAccess | undefined {
+    const token = cookie(req);
+    const tier = desk.tier(token);
+    const key = desk.key(token);
+    if (!token || !key || (tier !== "owner" && tier !== "family") || !vaultExists(dir)) return undefined;
+    let logged = false;
+    return {
+      key,
+      opened: () => {
+        if (logged) return;
+        logged = true;
+        // A desk that polls its state is logged once in a while, not on every poll.
+        if (path === "state") {
+          if (Date.now() - (ocrSeen.get(token) ?? 0) < 5 * 60_000) return;
+          ocrSeen.set(token, Date.now());
+        }
+        audit(dir, { who: desk.who(token) ?? "?", tier, action: "ocr-read", field: path.slice(0, 40) });
+      },
+    };
+  }
+
   const museumTitle = () => {
     try {
       return readMuseum(dir).museum?.title ?? "Museumwright";
@@ -465,11 +512,8 @@ export function createMuseumServer(opts: ServeOptions) {
     }
     if (path === "passkey-begin" && method === "POST") {
       const w = where(req);
-      // Ask for challenges as often as you like, up to twenty a minute for the whole box. The phone already knows its own passkey, so none is listed here.
-      const now = Date.now();
-      while (begun.length && begun[0] < now - 60_000) begun.shift();
-      if (begun.length >= 20) throw new DeskError(429, "Too many sign-in attempts. Wait a minute.");
-      begun.push(now);
+      // Twenty a minute for each client, and a hundred a minute for the whole box as a backstop. The phone already knows its own passkey, so none is listed here.
+      if (!begun.take(clientOf(req))) throw new DeskError(429, "Too many sign-in attempts. Wait a minute.");
       return send(res, 200, { ok: true, challenge: challenges.make(), rpId: w.rpId });
     }
     if (path === "passkey-finish" && method === "POST") {
@@ -531,7 +575,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const reg = registerRoutes(req, res, path, method, token!, who, tier);
     if (reg) return reg;
 
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir)), tier, pack: packFor(dir), vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir)), tier, pack: packFor(dir), vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
@@ -813,7 +857,7 @@ export function createMuseumServer(opts: ServeOptions) {
     try {
       if (path === "/desk") return res.writeHead(301, { location: "/desk/" }).end();
       if (path === "/desk/ca.crt" && opts.tls) return void res.writeHead(200, { "content-type": "application/x-x509-ca-cert", "content-disposition": 'attachment; filename="museumwright-local-ca.crt"' }).end(opts.tls.ca);
-      if (path.startsWith("/desk/api/")) return await api(req, res, path.slice("/desk/api/".length));
+      if (path.startsWith("/desk/api/")) return await withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length)));
       if (path.startsWith("/desk/"))
         return serveFile(res, DESK_DIR, path.slice("/desk/".length) || "index.html", {
           "content-security-policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'",
@@ -831,5 +875,6 @@ export function createMuseumServer(opts: ServeOptions) {
   };
   const server = opts.tls ? createHttps({ cert: opts.tls.cert, key: opts.tls.key }, handler) : createHttp(handler);
 
+  sealOldOcr();
   return { server, desk, dir, pairing };
 }

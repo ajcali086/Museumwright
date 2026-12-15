@@ -6,10 +6,10 @@
  * nothing the phone held opens anything.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomCode } from "../codes.ts";
 
 export type Device = { id: string; name: string; created: string; last?: string; cred?: { id: string; pub: string; counter: number } };
 
-const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const WINDOW_MS = 5 * 60_000;
 
 export class Pairing {
@@ -21,8 +21,7 @@ export class Pairing {
 
   /** One window at a time: opening another closes the first. The code is shown to the owner and never stored. */
   start(opener: string, token: string, ms = WINDOW_MS) {
-    const bytes = randomBytes(8);
-    const code = Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join("");
+    const code = randomCode(8);
     this.open = { code, until: this.now() + ms, opener, token, tries: 0 };
     return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expires: new Date(this.open.until).toISOString() };
   }
@@ -52,3 +51,38 @@ export class Pairing {
 }
 
 export const newDeviceId = () => `d-${randomBytes(4).toString("hex")}`;
+
+/**
+ * A sliding-window ration: each client gets `perClient` in the window, and the
+ * whole box `ceiling`, so one chatty client can't use up everyone's share and
+ * many clients together still can't flood the box. A refused request counts
+ * against neither.
+ */
+export class Ration {
+  private each = new Map<string, number[]>();
+  private all: number[] = [];
+  private perClient: number;
+  private ceiling: number;
+  private windowMs: number;
+  private now: () => number;
+  constructor(perClient: number, ceiling: number, windowMs = 60_000, now: () => number = Date.now) {
+    this.perClient = perClient;
+    this.ceiling = ceiling;
+    this.windowMs = windowMs;
+    this.now = now;
+  }
+  take(client: string): boolean {
+    const t = this.now();
+    while (this.all.length && this.all[0] <= t - this.windowMs) this.all.shift();
+    for (const [k, v] of this.each) {
+      while (v.length && v[0] <= t - this.windowMs) v.shift();
+      if (!v.length) this.each.delete(k); // bounded: only clients active in the window are kept
+    }
+    const mine = this.each.get(client) ?? [];
+    if (mine.length >= this.perClient || this.all.length >= this.ceiling) return false;
+    mine.push(t);
+    this.each.set(client, mine);
+    this.all.push(t);
+    return true;
+  }
+}

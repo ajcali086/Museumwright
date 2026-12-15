@@ -39,7 +39,7 @@ const SYSTEM =
 const prompt = (text: string) =>
   `<|im_start|>system\n${SYSTEM}<|im_end|>\n<|im_start|>user\nPassage:\n${text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n`;
 
-export type Span = { record: string; span: string; text: string; prov: Provenance };
+export type Span = { record: string; span: string; text: string; prov: Provenance; /** Sealed: only a field proposal may use these words. */ sealed?: boolean };
 export type Name = { name: string; kind: (typeof KINDS)[number] };
 
 async function getJson(url: string, ms: number): Promise<unknown> {
@@ -107,7 +107,7 @@ export async function propose(spans: Span[], base: string, log: RunLog, opts: Pr
   let dropped = 0;
   try {
     for (const s of spans) {
-      if (!s.text.trim()) continue;
+      if (!s.text.trim() || s.sealed) continue;
       const seen = new Set<string>();
       for (const n of await namesIn(base, s.text)) {
         const name = n.name.trim();

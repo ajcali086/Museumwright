@@ -39,8 +39,8 @@ export function citeRefusal(m: Museum, c: Proposal): string | undefined {
   if (!(c.cites ?? []).length) return `Can't keep ${c.id}: it cites no span.`;
   for (const x of c.cites ?? []) {
     const words = text.get(x.span);
-    if (words === undefined) return `Can't keep ${c.id}: it cites ${x.span}, which isn't in the museum.`;
-    if (!words.includes(x.quote)) return `Can't keep ${c.id}: the span ${x.span} doesn't contain “${x.quote}”. The span reads: “${words}”`;
+    if (words === undefined) return /#ocr(-\d+)?$/.test(x.span) ? `Can't keep ${c.id}: the words it rests on are sealed. The owner or family signs in to keep it.` : `Can't keep ${c.id}: it cites ${x.span}, which isn't in the museum.`;
+    if (!words.includes(x.quote)) return /#ocr(-\d+)?$/.test(x.span) ? `Can't keep ${c.id}: the sealed words no longer hold what it cites.` : `Can't keep ${c.id}: the span ${x.span} doesn't contain “${x.quote}”. The span reads: “${words}”`;
   }
   return undefined;
 }

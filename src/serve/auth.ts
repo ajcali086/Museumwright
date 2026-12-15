@@ -8,6 +8,7 @@
  * restart signs everyone out.
  */
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomCode } from "../codes.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -46,9 +47,8 @@ export class Desk {
     this.idleMs = opts.idleMs ?? 15 * 60_000;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     // Four groups of four, no look-alikes: read off a console, typed on a phone.
-    const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-    const bytes = randomBytes(16);
-    this.setupCode = [0, 1, 2, 3].map((g) => [0, 1, 2, 3].map((i) => alphabet[bytes[g * 4 + i] % alphabet.length]).join("")).join("-");
+    const chars = randomCode(16);
+    this.setupCode = [0, 1, 2, 3].map((g) => chars.slice(g * 4, g * 4 + 4)).join("-");
   }
 
   private get file() {

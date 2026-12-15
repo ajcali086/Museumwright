@@ -12,7 +12,8 @@ import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
-import { createVault } from "../src/vault.ts";
+import { createVault, unlockOwner } from "../src/vault.ts";
+import { ocrSpansOf, readOcr } from "../src/ocrstore.ts";
 import { freshMuseum, jsonIn, mw, run, stubModel, tmp } from "./helpers.ts";
 
 const CARD = "1952 TOPPS MICKEY MANTLE No. 311 PSA 7 NM Cert 12345678";
@@ -64,10 +65,12 @@ describe("OCR spans and field proposals", () => {
   });
   after(() => model.server.close());
 
-  it("holds the words read as a machine-read span, and the check passes", () => {
+  it("seals the words read as a machine-read span, outside the record, and the check passes", () => {
     assert.equal(out.code, 0, out.out);
     const r = jsonIn(join(dir, "src/model/records")).find((x) => x.kind === "object");
-    assert.deepEqual(r.passages, [{ id: "ocr", text: CARD, machine_read: true }]);
+    assert.equal(r.passages, undefined, "the record in git holds no OCR");
+    assert.deepEqual(ocrSpansOf(dir, r.source.input_hash), ["ocr"]);
+    assert.deepEqual(readOcr(dir, unlockOwner(dir, "a passcode for the vault"), r.source.input_hash), [{ span: "ocr", text: CARD }]);
     assert.equal(run(dir, "scripts/check-model.ts").code, 0, run(dir, "scripts/check-model.ts").out);
   });
 
@@ -95,7 +98,7 @@ describe("OCR spans and field proposals", () => {
       commit("the museum, with the card added");
       b = await box(dir, tmp("fields-state"));
       c = client(b.url);
-      await c.req("setup", { code: b.setupCode, passcode: "correct horse battery", name: "T" });
+      await c.req("setup", { code: b.setupCode, passcode: "a passcode for the vault", name: "T" });
     });
     after(() => b.server.close());
 

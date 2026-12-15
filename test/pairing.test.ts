@@ -31,9 +31,14 @@ describe("the local certificate authority", () => {
     assert.throws(() => execFileSync("openssl", ["verify", "-CAfile", join(files, "ca.pem"), "-verify_hostname", "evil.example", join(files, "s.pem")], { stdio: "pipe" }));
     // the CA is kept, the leaf reissued only when the names change
     assert.equal(localTls(state, ["box.local"], ["192.168.1.5"]).cert, t.cert);
-    const other = localTls(state, ["box.local", "mill.local"], ["192.168.1.5"]);
+    const moved = localTls(state, ["box.local"], ["192.168.1.5", "10.0.0.9"]); // a new private address: same CA, new leaf
+    assert.notEqual(moved.cert, t.cert);
+    assert.equal(moved.ca, t.ca);
+    assert.equal(moved.renewed, false);
+    const other = localTls(state, ["box.local", "mill.local"], ["192.168.1.5"]); // a name the CA was never allowed: a new CA, said plainly
     assert.notEqual(other.cert, t.cert);
-    assert.equal(other.ca, t.ca);
+    assert.notEqual(other.ca, t.ca);
+    assert.equal(other.renewed, true);
     assert.equal((await import("node:fs")).statSync(join(state, "tls/ca.key")).mode & 0o077, 0, "the CA key is private to its owner");
 
     const { server } = createMuseumServer({ museum: freshMuseum("tls-box"), state, quiet: true, tls: t });

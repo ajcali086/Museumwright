@@ -92,7 +92,9 @@ describe("the owner's desk, in Chromium", { skip: noBrowser }, () => {
     await page.getByLabel("Purchase price").fill("48000");
     await page.getByLabel("Purchase price").blur();
     await page.getByText("Saved to the register").waitFor();
-    await page.getByLabel("Where it is kept").selectOption({ label: "Fireproof safe" });
+    // The save re-draws the page; a date typed before it lands would be wiped, so wait for the save and the redraw.
+    await Promise.all([page.waitForResponse((r) => r.url().includes("register-set")), page.getByLabel("Where it is kept").selectOption({ label: "Fireproof safe" })]);
+    await page.waitForTimeout(500);
     await page.getByLabel("Date").first().fill("1999-05-01");
     await page.getByRole("button", { name: "Add" }).first().click();
     await page.getByText("Added to provenance").waitFor();

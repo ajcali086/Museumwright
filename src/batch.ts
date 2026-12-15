@@ -14,6 +14,7 @@ import { museumIntake, museumWantsOcr, packFor } from "./pack.ts";
 import { attach, clearOpenFieldProposals, itemHolding, itemsIn } from "./items.ts";
 import { canSealMedia } from "./vault.ts";
 import { readPdf } from "./pdf.ts";
+import { readOcr, sealOcr } from "./ocrstore.ts";
 import { documentItem, imageItem, itemItem, logItem, type Provenance } from "./records.ts";
 import { commit, type Item, type Outcome } from "./repo.ts";
 import { propose, type Span } from "./propose.ts";
@@ -72,8 +73,12 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
         skipped.push(`[already the photograph of ${held.id}] ${file}`);
       } else {
         const ihash = inputHash("file-item", bh);
-        plan.push(itemItem({ hash: ihash, label: file, title: basename(path), prov, media: { bytes, ext: kind.ext }, bytesHash: bh, ocr: words }));
-        if (words) spans.push({ record: ihash, span: "ocr", text: words, prov });
+        plan.push(itemItem({ hash: ihash, label: file, title: basename(path), prov, media: { bytes, ext: kind.ext }, bytesHash: bh }));
+        // The words are sealed at once, before anything is committed: no key needed, and no clear copy anywhere.
+        if (words) {
+          sealOcr(dir, ihash, "ocr", words);
+          spans.push({ record: ihash, span: "ocr", text: words, prov, sealed: true });
+        }
       }
     } else if (kind?.type === "image") {
       const ihash = inputHash("file-image", bh);
@@ -128,11 +133,14 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   if (opts.attach) {
     clearOpenFieldProposals(dir, opts.attach);
     const done = attach(dir, opts.attach, attaching, opts.key);
+    const added = done.spans;
     log.say(`  ${done.added} photographs attached to ${opts.attach}${done.skipped ? `, ${done.skipped} already there` : ""}`);
     // The item's spans now include every photograph's words, so what the machine proposes is checked against all of them.
     const item = itemsIn(dir).find((r) => r.id === opts.attach)!;
     const key = String(item.source?.input_hash);
-    for (const p of (item.passages as { id: string; text: string }[] | undefined) ?? []) spans.push({ record: key, span: p.id, text: p.text, prov: { file: ".", extracted_at: at } });
+    // With the vault key the machine reads every photograph's words; without it, only the ones just added (the others stay sealed).
+    const words = opts.key ? readOcr(dir, opts.key, key) : added.map((a) => ({ span: a.span, text: a.text }));
+    for (const p of words) spans.push({ record: key, span: p.span, text: p.text, prov: { file: ".", extracted_at: at }, sealed: true });
   }
   if (skipped.length && !opts.skipLog && !asItems)
     plan.push(logItem({ hash: inputHash("batch-log", JSON.stringify(skipped)), title: `What the batch skipped: ${basename(root)}`, lines: skipped, prov: { file: ".", extracted_at: at } }));

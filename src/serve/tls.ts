@@ -11,7 +11,7 @@
  * structures are written here, signed with ECDSA P-256.
  */
 import { createHash, createPrivateKey, createSign, generateKeyPairSync, randomBytes, X509Certificate, type KeyObject } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /* ── a very small DER writer ─────────────────────────────────────── */
@@ -44,10 +44,14 @@ const ECDSA_SHA256 = seq(oid("1.2.840.10045.4.3.2"));
 const name = (cn: string) => seq(set(seq(oid("2.5.4.3"), utf8(cn))));
 const ext = (id: string, critical: boolean, value: Buffer) => seq(oid(id), ...(critical ? [bool(true)] : []), octet(value));
 
-function certificate(o: { cn: string; issuer: string; pub: KeyObject; signer: KeyObject; days: number; ca: boolean; san?: { dns: string[]; ip: string[] }; serial?: Buffer }): Buffer {
+function certificate(o: { cn: string; issuer: string; pub: KeyObject; signer: KeyObject; days: number; ca: boolean; san?: { dns: string[]; ip: string[] }; permit?: { dns: string[]; nets: [string, number][] }; serial?: Buffer }): Buffer {
   const now = Date.now();
   const exts = [
     ext("2.5.29.19", true, seq(...(o.ca ? [bool(true)] : []))),
+    // The CA may vouch only for the box's own names and private addresses: a copy of its key can't impersonate any other site.
+    ...(o.ca && o.permit
+      ? [ext("2.5.29.30", true, seq(ctx(0, ...o.permit.dns.map((d) => seq(tlv(0x82, Buffer.from(d)))), ...o.permit.nets.map(([a, bitsN]) => seq(tlv(0x87, Buffer.concat([ipBytes(a), mask(bitsN)])))))))]
+      : []),
     ext("2.5.29.15", true, tlv(0x03, Buffer.from(o.ca ? [1, 0x06] : [7, 0x80]))), // keyCertSign+cRLSign | digitalSignature
     ...(o.ca
       ? []
@@ -69,31 +73,64 @@ function certificate(o: { cn: string; issuer: string; pub: KeyObject; signer: Ke
   const sig = createSign("SHA256").update(tbs).sign(o.signer);
   return seq(tbs, ECDSA_SHA256, bits(sig));
 }
+const mask = (n: number) => Buffer.from([0, 1, 2, 3].map((i) => 256 - 2 ** (8 - Math.min(8, Math.max(0, n - i * 8))) & 255));
+/** The addresses a local CA may name: loopback and the private ranges. */
+export const PRIVATE_NETS: [string, number][] = [["127.0.0.0", 8], ["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16]];
+const inNet = (ip: string, [base, bitsN]: [string, number]) => {
+  const a = ipBytes(ip).readUInt32BE(0);
+  const b = ipBytes(base).readUInt32BE(0);
+  const m = bitsN === 0 ? 0 : (0xffffffff << (32 - bitsN)) >>> 0;
+  return ((a & m) >>> 0) === ((b & m) >>> 0);
+};
+export const isPrivateIp = (ip: string) => !ip.includes(":") && PRIVATE_NETS.some((n) => inNet(ip, n));
+const covers = (permitted: string[], d: string) => permitted.some((p) => d === p || d.endsWith("." + p));
 function ipBytes(ip: string): Buffer {
   if (ip.includes(":")) throw new Error("IPv6 names are not supported");
   return Buffer.from(ip.split(".").map(Number));
 }
-const pem = (der: Buffer, label: string) => `-----BEGIN ${label}-----\n${der.toString("base64").replace(/(.{64})/g, "$1\n")}\n-----END ${label}-----\n`;
+export const pem = (der: Buffer, label: string) => `-----BEGIN ${label}-----\n${(der.toString("base64").match(/.{1,64}/g) ?? []).join("\n")}\n-----END ${label}-----\n`;
 
-export type Tls = { cert: string; key: string; ca: string; names: string[] };
+export type Tls = { cert: string; key: string; ca: string; names: string[]; /** true when the CA was made afresh, so phones must trust it again */ renewed: boolean };
 
-/** The CA (made once, kept) and a server certificate for exactly these names. */
+const readNames = (path: string): string[] | undefined => {
+  try {
+    const v = JSON.parse(readFileSync(path, "utf8"));
+    return Array.isArray(v) && v.every((x) => typeof x === "string") ? v : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The CA (made once, kept) and a server certificate for exactly these names.
+ * The CA is name-constrained to the box's names and the private address
+ * ranges. A CA made before that, or one that doesn't cover a name asked for
+ * now, is replaced, and `renewed` says so: phones trust the new one afresh.
+ */
 export function localTls(stateDir: string, hostnames: string[], ips: string[] = []): Tls {
   const dir = join(stateDir, "tls");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const f = (n: string) => join(dir, n);
-  if (!existsSync(f("ca.key")) || !existsSync(f("ca.crt"))) {
+  const dns = [...new Set(["localhost", ...hostnames.filter(Boolean)])].sort();
+  const addrs = [...new Set(["127.0.0.1", ...ips.filter(isPrivateIp)])].sort();
+  const names = [...dns, ...addrs];
+  const permitted = readNames(f("ca.names"));
+  let renewed = false;
+  if (!existsSync(f("ca.key")) || !existsSync(f("ca.crt")) || !permitted || !dns.every((d) => covers(permitted, d))) {
+    renewed = existsSync(f("ca.crt"));
+    // Keep what an earlier CA was allowed to name, so a box that moves between names doesn't churn its CA each time.
+    const allow = [...new Set([...(permitted ?? []), ...dns])].sort();
     const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
     const cn = `Museumwright local CA ${randomBytes(3).toString("hex")}`;
     writeFileSync(f("ca.key"), privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
-    writeFileSync(f("ca.crt"), pem(certificate({ cn, issuer: cn, pub: publicKey, signer: privateKey, days: 3650, ca: true }), "CERTIFICATE"));
+    writeFileSync(f("ca.crt"), pem(certificate({ cn, issuer: cn, pub: publicKey, signer: privateKey, days: 3650, ca: true, permit: { dns: allow, nets: PRIVATE_NETS } }), "CERTIFICATE"));
+    writeFileSync(f("ca.names"), JSON.stringify(allow));
+    rmSync(f("server.names"), { force: true }); // the old server certificate is no longer this CA's
   }
   const ca = readFileSync(f("ca.crt"), "utf8");
-  const dns = [...new Set(["localhost", ...hostnames.filter(Boolean)])].sort();
-  const addrs = [...new Set(["127.0.0.1", ...ips])].sort();
-  const names = [...dns, ...addrs];
   const stamp = createHash("sha256").update(JSON.stringify(names)).digest("hex").slice(0, 12);
-  if (!existsSync(f("server.crt")) || readFileSync(f("server.names"), "utf8") !== stamp) {
+  const stamped = existsSync(f("server.names")) ? readFileSync(f("server.names"), "utf8") : undefined;
+  if (!existsSync(f("server.crt")) || !existsSync(f("server.key")) || stamped !== stamp) {
     const caKey = createPrivateKey(readFileSync(f("ca.key")));
     const issuer = new X509Certificate(ca).subject.replace(/^CN=/, "");
     const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -101,5 +138,14 @@ export function localTls(stateDir: string, hostnames: string[], ips: string[] = 
     writeFileSync(f("server.crt"), pem(certificate({ cn: dns.find((d) => d !== "localhost") ?? "localhost", issuer, pub: publicKey, signer: caKey, days: 365, ca: false, san: { dns, ip: addrs } }), "CERTIFICATE"));
     writeFileSync(f("server.names"), stamp);
   }
-  return { cert: readFileSync(f("server.crt"), "utf8"), key: readFileSync(f("server.key"), "utf8"), ca, names };
+  return { cert: readFileSync(f("server.crt"), "utf8"), key: readFileSync(f("server.key"), "utf8"), ca, names, renewed };
+}
+
+/** A certificate for any names, signed by this state's CA. For tests: it shows what the CA's constraints refuse. */
+export function issueLeafForTest(stateDir: string, dns: string[], ips: string[] = []): { cert: string } {
+  const f = (n: string) => join(stateDir, "tls", n);
+  const caKey = createPrivateKey(readFileSync(f("ca.key")));
+  const issuer = new X509Certificate(readFileSync(f("ca.crt"), "utf8")).subject.replace(/^CN=/, "");
+  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  return { cert: pem(certificate({ cn: dns[0] ?? "x", issuer, pub: publicKey, signer: caKey, days: 30, ca: false, san: { dns, ip: ips } }), "CERTIFICATE") };
 }
