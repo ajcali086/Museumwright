@@ -13,7 +13,7 @@ describe("/admin on a fresh museum", () => {
     const dir = freshMuseum("admin-redirect");
     b = await box(dir, tmp("admin-state"));
     for (const p of ["/admin", "/admin/", "/admin/config.yml", "/admin/index.html"]) {
-      const r = await fetch(b.url + p, { redirect: "manual" });
+      const r: Response = await fetch((b as Box).url + p, { redirect: "manual" });
       assert.equal(r.status, 302, p);
       assert.equal(r.headers.get("location"), "/desk/", p);
       const body = await r.text();

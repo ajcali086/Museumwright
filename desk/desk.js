@@ -1720,10 +1720,11 @@ function moveCard(a) {
     return r.ok !== false;
   };
   const go = h("button", { type: "button", class: "primary", id: "move-go", onclick: async (e) => {
+    const btn = e.currentTarget; // gone after the first await
     if (!(await check())) return;
     if (!pass.value) return say({ ok: false, refusal: "Type your owner passcode to confirm the move." });
     if (!confirm(`Move your whole collection to ${dest.value}?\n\nMuseumwright will copy it, check every file, and restart from the new place. This takes a minute or two, and you will sign in again. Your current folder is left exactly as it is until you choose to delete it.`)) return;
-    const done = busy(e.currentTarget, "Moving…");
+    const done = busy(btn, "Moving…");
     const r = await call("app-move", { dest: dest.value, passcode: pass.value });
     if (r.ok === false) {
       done();

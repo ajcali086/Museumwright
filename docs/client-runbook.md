@@ -139,6 +139,17 @@ folder is inside OneDrive, consider moving the collection out of it.
   the computer, and says so if there is none (changes then aren't kept in
   history).
 
+### 1g. Moving your collection out of OneDrive (or Dropbox, Google Drive, iCloud)
+
+If Status says your collection folder is inside a synced folder, it shows a **Move my collection out of OneDrive** button. Syncing can copy half-written files and put your private register in the cloud, so move it once:
+
+1. Press the button. A folder such as `C:\Museumwright Collection` is suggested; you can type another, as long as it is not synced.
+2. Press **Check this folder**. It says in plain words if the place won't do (not empty, not writable, synced, inside the current folder).
+3. Type your owner passcode and press **Move it now**. Leave the page open. Museumwright copies everything, checks every file, runs the museum's own check, opens the private register in the copy, then restarts from the new place. Sign in again afterwards.
+4. Your old folder is left exactly as it was. When you have looked through your collection, Status offers **Delete the old folder**. It appears only once Museumwright has started from the new place.
+
+If any step fails, nothing changes: the old folder and the app's setting stay as they were, and the message says why. The button is not offered when the folder was chosen with `--data` or `MW_DATA_DIR`. `/admin` on the box simply opens the Desk; the Desk is the admin.
+
 ### 1f. Everyday use
 
 - **Sleep or closing the lid** pauses the server. Phones lose the page until
