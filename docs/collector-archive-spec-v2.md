@@ -150,8 +150,14 @@ Changed or added:
    chips with keep, edit and dismiss, pairing, per-item visibility); a check
    that a private record's photographs are never in `public/`. Not yet:
    tracking views, the private register, phones over HTTPS.
-4. Private register, encryption, tiers, pairing.
-5. Insurance PDF and `archive.html`.
+4. Private register, encryption, tiers, pairing. **Done** except phone
+   pairing over local HTTPS: sealed register (owner passcode, printed recovery
+   code, no operator key), four tiers enforced server-side, audit hash chain,
+   idle lock, 127.0.0.1 bind, locations and provenance through the register,
+   owner-only item page, encrypted backup and `mw restore`.
+5. Insurance PDF and `archive.html`. **Done**: the report is built on request
+   for the owner or an appraiser and never stored; `archive.html` is built from
+   the public slice and removed when nothing is shown.
 
 ## Pricing shape
 Unchanged: service by item count; free template; annual support retainer.

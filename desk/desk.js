@@ -162,8 +162,8 @@ function gate(configured) {
     h("p", { class: "meta" }, "The recovery code printed when the private register was turned on opens it again and sets a new passcode."),
     h("form", { class: "recover" },
       h("label", { class: "field" }, h("span", {}, "Recovery code"), h("input", { type: "text", name: "code", autocomplete: "off", required: true })),
-      h("label", { class: "field" }, h("span", {}, "New passcode (eight characters or more)"), h("input", { type: "password", name: "passcode", autocomplete: "new-password", required: true })),
-      h("label", { class: "field" }, h("span", {}, "Your name"), h("input", { type: "text", name: "name", required: true })),
+      h("label", { class: "field" }, h("span", {}, "A new one to sign in with (eight characters or more)"), h("input", { type: "password", name: "passcode", autocomplete: "new-password", required: true })),
+      h("label", { class: "field" }, h("span", {}, "Name to record in the log"), h("input", { type: "text", name: "name", required: true })),
       h("button", { type: "submit" }, "Recover"))) : null;
   recover?.querySelector("form").addEventListener("submit", async (e) => {
     e.preventDefault();
