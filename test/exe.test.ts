@@ -177,10 +177,10 @@ suite("the packaged executable", () => {
     (globalThis as any).__owner = a;
   });
 
-  it("upload a photograph: a private draft item, sealed words, chips from the stub model, keep one", async () => {
+  it("upload a photograph with NO model asked: sealed words, and year/grader chips from the built-in library, keep one", async () => {
     const a: ReturnType<typeof agent> = (globalThis as any).__owner;
     assert.equal((await a.upload("aaaaaaaaaaaa", "front.png", fx("slab-card.png"))).status, 200);
-    const r = await a.req("ingest", { intake: "aaaaaaaaaaaa", propose: true });
+    const r = await a.req("ingest", { intake: "aaaaaaaaaaaa", propose: false }); // no model is consulted: the chips below are the built-in vocabulary and patterns
     assert.equal(r.body.ok, true, JSON.stringify(r.body));
     const st = (await a.req("state")).body;
     const item = st.records.find((x: any) => x.kind === "object");
@@ -191,7 +191,9 @@ suite("the packaged executable", () => {
     assert.ok(sealed.every((f) => !readFileSync(f).includes(Buffer.from("MANTLE"))), "sealed, not readable in the file");
     assert.equal(typeof item.id, "string");
     const chips = (st.queue ?? st.corrections ?? []).filter((c: any) => c.kind === "field" && c.status === "proposed");
-    assert.ok(chips.length >= 3, `chips: ${chips.length}`);
+    const names = chips.map((c: any) => c.field?.name);
+    assert.ok(names.includes("year") && names.includes("grader"), `with no model, the slab photograph still gets year and grader chips: ${names}`);
+    assert.ok(chips.every((c: any) => c.cites?.length >= 1), "each cites its words");
     assert.ok(!chips.some((c: any) => c.field?.name === "cert_number"), "a private field is never proposed");
     const year = chips.find((c: any) => c.field.name === "year");
     const kept = await a.req("keep", { id: year.id });

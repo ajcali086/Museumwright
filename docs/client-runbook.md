@@ -124,12 +124,17 @@ folder is inside OneDrive, consider moving the collection out of it.
   The words are sealed with the photograph the moment they are read. It reads
   English; each photograph takes about a second. (If a computer somehow can't run
   it, Status and the wizard say so in plain words.)
-- **No suggestion model connected (your choice, optional).** What works
-  without it: every photograph is saved as a private draft, its words are read
-  and sealed, you can see and keep the photographs, back up, pair phones and
-  print. What doesn't: no *suggested* fields (the chips: player, year, set,
-  grader). You type those yourself. Connecting a model is a separate decision;
-  the wizard and Status say which state you are in.
+- **Suggested fields work without any model.** The program matches the words
+  on a photograph against its built-in vocabulary (graders, grades, years, card
+  numbers, common sets) and your collection's own library, and suggests fields
+  (the chips) that quote the exact words. Nothing is kept until you tap ✓, and
+  private fields (cert number, location, price) are never suggested. Words it
+  has never seen come up as "New word?". Each ✓ and ✕ teaches it, so the next
+  similar photograph is suggested faster and ranked higher.
+- **A suggestion model is optional (a separate choice).** Without one,
+  everything above still works. A model adds what the library doesn't know yet
+  (for example a player's name it hasn't met). The wizard and Status say which
+  state you are in.
 - **git.** Windows: included in the program. Mac/Linux: uses the git already on
   the computer, and says so if there is none (changes then aren't kept in
   history).
