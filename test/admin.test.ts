@@ -1,6 +1,6 @@
 /**
- * /admin, opened: the generated museum's Sveltia (the pinned release, served
- * from the npm package in place of unpkg) loads the generated config, signs
+ * /admin, opened: the generated museum's Sveltia (the vendored release, which
+ * must be the npm package's file byte for byte) loads the generated config, signs
  * in with a token, and lists what is committed: an empty museum, then one
  * after mw pull --propose. GitHub is a stand-in answered from the museum's
  * own git repository (admin/github.ts). Needs Chromium: MW_CHROMIUM, or
@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ import { angiePage } from "./fixtures/angie/page.ts";
 import { freshMuseum, mw, serve, stubModel } from "./helpers.ts";
 
 const SVELTIA = fileURLToPath(new URL("../node_modules/@sveltia/cms/dist/", import.meta.url));
-const pinned = (dir: string) => /@sveltia\/cms@([\d.]+)\//.exec(readFileSync(join(dir, "public/admin/index.html"), "utf8"))![1];
+const pinned = (dir: string) => /vendor\/sveltia-cms-([\d.]+)\.js/.exec(readFileSync(join(dir, "public/admin/index.html"), "utf8"))![1];
 type Opened = { page: Page; unknown: string[]; errors: string[]; text: () => Promise<string> };
 
 async function openAdmin(browser: Browser, dir: string, url: string, owner: string, repo: string): Promise<Opened> {
@@ -29,10 +29,9 @@ async function openAdmin(browser: Browser, dir: string, url: string, owner: stri
   const page = await browser.newPage();
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.route(`https://unpkg.com/@sveltia/cms@${version}/dist/**`, (route) => {
-    const file = join(SVELTIA, new URL(route.request().url()).pathname.split("/dist/")[1]);
-    return existsSync(file) ? route.fulfill({ body: readFileSync(file), contentType: "text/javascript" }) : route.fulfill({ status: 404 });
-  });
+  assert.ok(readFileSync(join(dir, `public/admin/vendor/sveltia-cms-${version}.js`)).equals(readFileSync(join(SVELTIA, "sveltia-cms.js"))), "the vendored script is the package's file, unmodified");
+  assert.ok(readFileSync(join(dir, "public/admin/vendor/chunks/react-dom.js")).equals(readFileSync(join(SVELTIA, "chunks/react-dom.js"))), "the chunk Sveltia loads beside its script is vendored too");
+  assert.doesNotMatch(readFileSync(join(dir, "public/admin/index.html"), "utf8"), /unpkg|cdn\./, "no third-party script host");
   const stub = githubStub(dir, owner, repo);
   await page.route("https://api.github.com/**", (r) => stub.handle(r));
   // Fonts, icons and status pings: not needed to read the config or the repository.
