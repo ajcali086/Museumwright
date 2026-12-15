@@ -17,7 +17,9 @@ import { createServer as createHttp, type IncomingMessage, type ServerResponse }
 import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
-import { pair, setVisibility } from "../items.ts";
+import { itemsIn, pair, setVisibility } from "../items.ts";
+import { conflictMessage, scorePair, signalsOf, suggestPairs } from "../pairing.ts";
+import { readOcr } from "../ocrstore.ts";
 import { Pairing, Ration, newDeviceId } from "./devices.ts";
 import { COLLECTOR_SETTINGS, type AppHooks } from "./appinfo.ts";
 import { ocrAvailable } from "../ocr.ts";
@@ -167,6 +169,15 @@ export function createMuseumServer(opts: ServeOptions) {
     return newWords(lib, base, r.sealedPassages.map((p) => p.text), { allow: allowNormalized(allowlist(lib, base)) }).map((w) => w.word);
   }
 
+  /** Front/back suggestions: items whose words and kept fields agree. Computed for a keyed session, never written; the owner confirms every pair. */
+  function pairHintsOf(records: { id: string; kind?: string; fields?: Record<string, unknown>; sealedPassages?: { text: string }[] }[]) {
+    const items = records.filter((r) => r.kind === "object" && r.sealedPassages?.length);
+    if (items.length < 2) return [];
+    const lib = loadLibrary(dir);
+    const base = baseFor(packFor(dir)?.name);
+    return suggestPairs(items.map((r) => ({ id: r.id, signals: signalsOf(r.sealedPassages!.map((p) => p.text), lib, base, r.fields ?? {}) })));
+  }
+
   /** The whole desk, as one read: what the curator sees on every screen. */
   function state(who: string, keyed = true) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
@@ -186,6 +197,7 @@ export function createMuseumServer(opts: ServeOptions) {
       who,
       path: dir,
       museum: m.museum,
+      ...(keyed ? { pairHints: pairHintsOf(m.records as never) } : {}),
       queue: m.corrections
         .map((x) => {
           const rid = spanRecord(x.target);
@@ -864,6 +876,19 @@ export function createMuseumServer(opts: ServeOptions) {
           case "pair": {
             needMuseum();
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has changes no commit holds. Commit or discard them on the Sync desk first.");
+            if (path === "pair" && b.confirmConflict !== true) {
+              const k = desk.key(token);
+              const [x, y] = [str(b.id, "the item"), str(b.into, "the item it joins")].map((id) => itemsIn(dir).find((r) => r.id === id));
+              if (k && x && y) {
+                const lib = loadLibrary(dir);
+                const base = baseFor(packFor(dir)?.name);
+                const sig = (r: typeof x) => signalsOf(readOcr(dir, k, String(r.source?.input_hash)).map((o) => o.text), lib, base, (r.fields as Record<string, unknown>) ?? {});
+                const v = scorePair(sig(x), sig(y));
+                if (v.verdict === "conflicted") {
+                  throw new DeskError(409, conflictMessage(v));
+                }
+              }
+            }
             try {
               if (path === "pair") pair(dir, str(b.id, "the item"), str(b.into, "the item it joins"), desk.key(token));
               else setVisibility(dir, str(b.id, "the item"), str(b.visibility, "private, public or public-no-value"), desk.key(token));
