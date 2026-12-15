@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 process.env.MW_VAULT_FAST = "1";
+process.env.MW_LIBRARY = "off"; // these tests are about what the model proposes; the keyword library has its own (lexicon.test.ts)
 import { freshMuseum, jsonIn, run, stubModel, tmp } from "./helpers.ts";
 import { ocrSpansOf } from "../src/ocrstore.ts";
 

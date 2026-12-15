@@ -9,6 +9,8 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
+import { allowFor, libraryProposals } from "./lexpropose.ts";
+import { allowNormalized, readLibrary } from "./lexicon.ts";
 import { ocrAvailable, readWords, type OcrReport } from "./ocr.ts";
 import { museumIntake, museumWantsOcr, packFor } from "./pack.ts";
 import { attach, clearOpenFieldProposals, itemHolding, itemsIn } from "./items.ts";
@@ -43,7 +45,9 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   const spans: Span[] = [];
   const wantsOcr = museumWantsOcr(dir) && ocrAvailable();
   const ocrReport: OcrReport = { byReason: {} };
-  const readAll = (p: string) => readWords(p, {}, ocrReport);
+  const pack = packFor(dir);
+  const allow = allowNormalized(allowFor(dir, pack?.name));
+  const readAll = (p: string) => readWords(p, { allow }, ocrReport);
   if (museumWantsOcr(dir) && !wantsOcr) log.say("ocr: the museum reads words in photographs, but no OCR engine is installed (tesseract, or MW_OCR_CMD); photographs go in unread");
   const skipped: string[] = [];
   const seen = new Set<string>();
@@ -79,7 +83,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
         // The words are sealed at once, before anything is committed: no key needed, and no clear copy anywhere.
         if (words) {
           sealOcr(dir, ihash, "ocr", words);
-          spans.push({ record: ihash, span: "ocr", text: words, prov, sealed: true });
+          spans.push({ record: ihash, span: "ocr", text: words, prov, sealed: true, clarity: ocrReport.clarity });
         }
       }
     } else if (kind?.type === "image") {
@@ -149,6 +153,15 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   if (skipped.length && !opts.skipLog && !asItems)
     plan.push(logItem({ hash: inputHash("batch-log", JSON.stringify(skipped)), title: `What the batch skipped: ${basename(root)}`, lines: skipped, prov: { file: ".", extracted_at: at } }));
   log.say(`  ${plan.length} records planned, ${skipped.length} files skipped`);
-  if (opts.propose) plan.push(...(await propose(spans, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles, pack: packFor(dir) ?? undefined })));
+  // The keyword library first: no AI, the collection's own vocabulary. A model, if there is one, adds what the library didn't know.
+  if (asItems && pack && process.env.MW_LIBRARY !== "off") {
+    const lib = libraryProposals(spans.filter((s) => s.text.trim()), pack, readLibrary(dir));
+    if (lib.items.length) log.say(`  library: ${lib.items.length} proposals from the keyword library, no model (${Object.entries(lib.byField).map(([f, n]) => `${f} ${n}`).join(", ")}) in ${lib.milliseconds.toFixed(1)} ms`);
+    plan.push(...lib.items);
+  }
+  if (opts.propose) {
+    const have = new Set(plan.map((i) => i.hash));
+    plan.push(...(await propose(spans, opts.modelUrl!, log, { dir, kinds: opts.kinds, titles, pack: pack ?? undefined })).filter((i) => !have.has(i.hash)));
+  }
   return commit(dir, plan, log);
 }

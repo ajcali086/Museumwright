@@ -21,6 +21,8 @@ import { pair, setVisibility } from "../items.ts";
 import { Pairing, Ration, newDeviceId } from "./devices.ts";
 import { COLLECTOR_SETTINGS, type AppHooks } from "./appinfo.ts";
 import { ocrAvailable } from "../ocr.ts";
+import { allowNormalized, allowlist, baseFor, newWords } from "../lexicon.ts";
+import { loadLibrary, teach } from "./lexhooks.ts";
 import { DEFAULT_MODEL_URL as DEFAULT_MODEL, reach } from "../propose.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
@@ -156,6 +158,15 @@ export function createMuseumServer(opts: ServeOptions) {
     if (!isMuseum(dir)) throw new DeskError(409, "There is no museum here yet. Create one first.");
   }
 
+  /** "New word?": words on an item's photographs the library has never seen. Computed here, for a session holding the key, and never written anywhere: the owner's answer is what is. */
+  function newWordsOf(r: { kind?: string; passages?: { text: string }[]; sealedPassages?: { text: string }[] }) {
+    if (r.kind !== "object" || !r.sealedPassages?.length) return [];
+    const lib = loadLibrary(dir);
+    const pack = packFor(dir);
+    const base = baseFor(pack?.name);
+    return newWords(lib, base, r.sealedPassages.map((p) => p.text), { allow: allowNormalized(allowlist(lib, base)) }).map((w) => w.word);
+  }
+
   /** The whole desk, as one read: what the curator sees on every screen. */
   function state(who: string, keyed = true) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
@@ -187,9 +198,9 @@ export function createMuseumServer(opts: ServeOptions) {
             citations: ((x as { cites?: { span: string; quote: string }[] }).cites ?? []).map((ct) => ({ ...hide(ct), text: seen(ct.span, text.get(ct.span)), record: spanRecord(ct.span), recordTitle: byId.get(spanRecord(ct.span))?.title ?? null })),
           };
         })
-        .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || a.id.localeCompare(b.id, "en", { numeric: true })),
+        .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || ((b as { rank?: number }).rank ?? 0) - ((a as { rank?: number }).rank ?? 0) || a.id.localeCompare(b.id, "en", { numeric: true })),
       collector: museumIntake(dir) === "item",
-      records: m.records.map((r) => ({ ...r, passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
+      records: m.records.map((r) => ({ ...r, ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
@@ -833,6 +844,17 @@ export function createMuseumServer(opts: ServeOptions) {
               : kind === "link" ? planKeepLink(dir, id, who)
               : kind === "duplicate" ? planKeepDuplicate(dir, id, who)
               : planKeep(dir, id, b.as as KeepAs, who);
+            return planned(plan, preview, who);
+          }
+          case "term-keep":
+          case "term-dismiss": {
+            needMuseum();
+            const word = str(b.word, "the word").trim();
+            if (!/^[A-Za-z][A-Za-z'-]{2,39}$/.test(word)) throw new DeskError(400, "That isn't a word the library can remember.");
+            const keep = path === "term-keep";
+            const field = typeof b.field === "string" && b.field ? b.field : undefined;
+            const plan = teach(dir, { summary: keep ? `Remember “${word}”${field ? ` as a ${field}` : ""}` : `Don't remember “${word}”`, writes: [] }, [keep ? { type: "word-kept", word, field } : { type: "word-dismissed", word }], packFor(dir));
+            if (!plan.writes.length) throw new DeskError(422, "That field isn't one the library may learn.");
             return planned(plan, preview, who);
           }
           case "edit-field":

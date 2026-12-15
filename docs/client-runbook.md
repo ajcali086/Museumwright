@@ -281,6 +281,38 @@ login sees the proposed values but never the words.
 
 ---
 
+## 5b. The collection's own vocabulary (the keyword library)
+
+Photographs are read in three steps, and the first two use no AI:
+
+1. **Noise out.** Glare, scan specks and runs like `XXXX` or `BCDFGH` are dropped
+   before anything is matched. Graders (PSA, BGS, SGC, CGC, CSG, BVG), grade
+   words like `NM-MT`, years and card numbers always pass.
+2. **Your library.** Each collection keeps its own list of terms in
+   `src/data/lexicon.json`, on top of a small built-in list for the kind of
+   collection (card sets, graders and grade words for collectors). Anything on
+   a photograph that matches is proposed as a chip that cites its words, ranked
+   by how often you've kept it and how clear the reading was.
+3. **A model, if you connect one** (optional), adds what the library didn't know.
+
+**It learns only from what you decide.** Keep a chip and that term gains weight.
+Dismiss one and it stops being proposed. Retype a value (say a slip like `TOPS`
+into `Topps`) and the slip becomes a spelling of your term, so next time it is
+recognised and kept your way. Words it has never seen show on the item as
+**New word?**: ✓ remembers it, ✕ never asks again (a refused word is stored
+only as a scrambled hash).
+
+**What it never does.** It never learns a private field (a certificate number,
+a price, where something is kept): the desk refuses to edit those into the
+library. The library file is not part of the public slice and nothing in it is
+sent anywhere. Sharing is an explicit export of public-field terms only, with no
+counts of your decisions. The library is capped (20,000 terms), unused terms fade,
+and each lesson is its own commit, so it is versioned and undoable.
+
+Turn it off with `MW_LIBRARY=off` (the model-only behaviour of earlier builds).
+
+---
+
 ## 6. Known limits, and what to do if each bites
 
 | Limit | What you'll see | What to do |

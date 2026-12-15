@@ -466,6 +466,18 @@ function chip(q, item) {
     h("button", { type: "button", title: "Dismiss", "aria-label": `Dismiss ${q.proposed_text}`, onclick: () => act("decide", { ids: [q.id], status: "rejected" }) }, "✕"));
 }
 
+/** "New word?": words on this item's photographs the library hasn't seen. The machine proposes; remembering one is the owner's decision, and it goes in the same history as everything else. */
+function newWordsRow(r, act) {
+  const words = r.newWords ?? [];
+  if (!words.length || !can()) return null;
+  return h("div", { class: "new-words", "data-new-words": r.id },
+    h("span", { class: "meta" }, "New word? Tap ✓ to teach your library this one, ✕ to never ask again:"),
+    words.map((w) => h("span", { class: "chip", "data-new-word": w },
+      w,
+      h("button", { type: "button", title: "Remember it", "aria-label": `Remember ${w}`, onclick: () => act("term-keep", { word: w }) }, "✓"),
+      h("button", { type: "button", title: "Not a word to remember", "aria-label": `Never ask about ${w}`, onclick: () => act("term-dismiss", { word: w }) }, "✕"))));
+}
+
 function itemCard(r, items) {
   const open = S.queue.filter((q) => q.kind === "field" && q.status === "proposed" && q.field?.record === r.id);
   const kept = Object.entries(r.fields ?? {});
@@ -484,6 +496,7 @@ function itemCard(r, items) {
     h("h3", {}, h("a", { href: `#/item/${r.id}` }, r.subtype ? `${r.id} · ${r.subtype}` : r.id), h("span", { class: `chip ${shown ? "good" : ""}` }, shown ? (r.visibility === "public-no-value" ? "shown, no values" : "shown") : "private draft")),
     kept.length ? h("p", { class: "kept" }, kept.map(([k, v]) => h("span", { class: "chip good", "data-kept": k }, `${k}: ${v}`))) : h("p", { class: "meta" }, open.length ? "Proposed from the label. Nothing is kept until you tap ✓." : "Nothing read from the photograph yet."),
     open.length ? h("p", { class: "chips" }, open.map((q) => chip(q, r))) : null,
+    newWordsRow(r, act),
     h("div", { class: "actions" },
       addBtn, more,
       others.length ? h("select", { "aria-label": "Pair as the back of", onchange: (e) => e.target.value && act("pair", { id: r.id, into: e.target.value }) }, h("option", { value: "" }, "Pair as back of…"), others.map((o) => h("option", { value: o.id }, o.id))) : null,

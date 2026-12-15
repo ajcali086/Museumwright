@@ -10,6 +10,8 @@ import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { packFor } from "../pack.ts";
+import { teach } from "./lexhooks.ts";
 import { slugify } from "../util.ts";
 import { DeskError } from "./auth.ts";
 import { commitAll, discard, dirty } from "./git.ts";
@@ -158,7 +160,11 @@ export function planDecide(dir: string, ids: string[], status: "held" | "rejecte
     return decided(c, status, who, note);
   });
   const verb = status === "held" ? "Hold back" : status === "accepted" ? "Accept" : "Reject";
-  return { summary: ids.length === 1 ? `${verb} “${findCorrection(m, ids[0]).proposed_text}” (${ids[0]})` : `${verb} ${ids.length} proposals`, writes };
+  const plan = { summary: ids.length === 1 ? `${verb} “${findCorrection(m, ids[0]).proposed_text}” (${ids[0]})` : `${verb} ${ids.length} proposals`, writes };
+  // A refused field value is a lesson: the library stops proposing it. Holding back teaches nothing.
+  if (status !== "rejected") return plan;
+  const refused = ids.map((id) => findCorrection(m, id) as { kind?: string; field?: { name: string }; proposed_text: string }).filter((c) => c.kind === "field" && c.field);
+  return teach(dir, plan, refused.map((c) => ({ type: "dismissed" as const, field: c.field!.name, value: c.proposed_text.replace(/^[^:]*: /, "") })), packFor(dir));
 }
 
 /** A record's status changes only with a dated note saying why. */

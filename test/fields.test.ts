@@ -30,6 +30,7 @@ function collector(name: string) {
 }
 
 process.env.MW_VAULT_FAST = "1";
+process.env.MW_LIBRARY = "off"; // this file is about what the model proposes; the keyword library has its own tests (lexicon.test.ts)
 
 describe("OCR spans and field proposals", () => {
   let dir: string;
