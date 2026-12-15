@@ -86,11 +86,11 @@ describe("uploading from a paired phone, in Chromium", { skip: noBrowser }, () =
     assert.equal(await phone.locator("#take-photo").isVisible(), true);
     await shot(phone, "phone-collection-empty");
     await phone.locator("#camera").setInputFiles(fixture("plate-01.jpg"));
-    await phone.getByText("Saved as a private draft").waitFor({ timeout: 20000 });
+    await phone.getByRole("heading", { name: "Saved as a private draft" }).waitFor({ timeout: 20000 });
     await shot(phone, "phone-saved");
     await phone.locator("#camera-back").setInputFiles(fixture("plate-02.jpg"));
     await phone.getByText(/Added to r-/).waitFor({ timeout: 20000 });
-    await phone.getByText("Saved as a private draft").waitFor({ state: "detached" });
+    assert.equal(await phone.getByRole("heading", { name: "Saved as a private draft" }).count(), 0, "the back is added, the prompt is gone");
     await shot(phone, "phone-collection");
 
     // one item, two photographs, both sealed on disk, nothing public
