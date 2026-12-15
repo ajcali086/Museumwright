@@ -6,7 +6,7 @@
  * public/, or the slice in any visibility state, show-then-hide included.
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -137,6 +137,27 @@ describe("the private register", () => {
     assert.equal(st.records, undefined, "the appraiser's state names no records");
     for (const p of ["register?id=r-0001", "locations", "media?path=private/media/r-0001.jpg", "audit"]) assert.equal((await ap.x.req(p)).status, 403, `appraiser ${p}`);
     assert.equal((await ap.x.req("keep-confirmed", {})).status, 403);
+  });
+
+  it("the insurance report: the owner and the appraiser get a real PDF with values, and no one else does; estate notes stay out; it is audited", async () => {
+    const pdf = async (x: ReturnType<typeof client>) => x.req("insurance.pdf");
+    const mine = await pdf(c);
+    assert.equal(mine.status, 200);
+    const bytes = Buffer.from(mine.body as ArrayBuffer);
+    assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
+    assert.match(bytes.subarray(-6).toString(), /%%EOF/);
+    const text = bytes.toString("latin1");
+    for (const w of ["Insured for", "$52,000.00", "Fireproof safe", "Bought from Hal"]) assert.ok(text.includes(w), `the report lacks ${w}`);
+    assert.ok(!text.includes("Leave it to Anna"), "the estate note is not the insurer's business");
+    assert.ok(!text.includes("never sell"), "nor is the never-sell flag");
+    const info = spawnSync("pdfinfo", ["-"], { input: bytes, encoding: "utf8" });
+    if (info.status === 0) assert.match(info.stdout, /Pages:\s+1/);
+    const ap = await as("appraiser passcode ok", "Appraiser");
+    assert.equal((await pdf(ap.x)).status, 200);
+    for (const who of ["family passcode ok", "operator passcode ok"]) assert.equal((await pdf((await as(who)).x)).status, 403, who);
+    assert.equal((await pdf(client(b.url))).status, 401);
+    const log = (await c.req("audit")).body.entries.filter((e: { action: string }) => e.action === "insurance-report");
+    assert.ok(log.length >= 2 && log.some((e: { tier: string }) => e.tier === "appraiser"));
   });
 
   it("a wrong passcode fails closed: no session, no key", async () => {

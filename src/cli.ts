@@ -276,6 +276,7 @@ const COMMANDS: Record<string, Command> = {
       console.log(`  Museum:   ${dir}${isMuseum(dir) ? "" : "  (not made yet: create it at the desk)"}`);
       console.log(`  Desk:     http://localhost:${actual}/desk/${lan.length ? `\n            ${lan.map((u) => `${u}/desk/`).join("\n            ")}   (from other devices)` : ""}`);
       console.log(`  Visitors: http://localhost:${actual}/${lan.length ? `   ${lan.map((u) => `${u}/`).join("   ")}` : ""}`);
+      if (open) console.log(`\n  Warning: listening on ${host}. Anyone on this network can reach the sign-in page. Use it only on a network you trust.`);
       if (!open) console.log(`\n  Listening on ${host} only: nothing else on the network can reach it. To let a phone in, restart with  mw desk --host 0.0.0.0`);
       if (!desk.configured) console.log(`\n  Setup code: ${desk.setupCode}\n  Type it at the desk once, with a passcode you choose.`);
       await new Promise(() => undefined);

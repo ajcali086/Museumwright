@@ -158,7 +158,21 @@ function gate(configured) {
     await refresh();
   });
   view.className = "narrow";
-  view.replaceChildren(form);
+  const recover = configured ? h("details", { class: "card" }, h("summary", {}, "Lost your passcode? Use your recovery code"),
+    h("p", { class: "meta" }, "The recovery code printed when the private register was turned on opens it again and sets a new passcode."),
+    h("form", { class: "recover" },
+      h("label", { class: "field" }, h("span", {}, "Recovery code"), h("input", { type: "text", name: "code", autocomplete: "off", required: true })),
+      h("label", { class: "field" }, h("span", {}, "New passcode (eight characters or more)"), h("input", { type: "password", name: "passcode", autocomplete: "new-password", required: true })),
+      h("label", { class: "field" }, h("span", {}, "Your name"), h("input", { type: "text", name: "name", required: true })),
+      h("button", { type: "submit" }, "Recover"))) : null;
+  recover?.querySelector("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await call("recover", Object.fromEntries(new FormData(e.target)));
+    if (r.ok === false) return say(r);
+    notice.hidden = true;
+    await refresh();
+  });
+  view.replaceChildren(form, recover);
 }
 
 function localStorageGet(k) {
@@ -383,6 +397,8 @@ function kindActions(q, slot, open) {
 
 /* ── The collector's desk: upload first, items, chips ───────────── */
 
+const HISTORY_WARNING = "Once an item is shown and pushed to GitHub, the repository's history keeps a copy of its photographs and public details. Hiding it removes it from the site, not from history. Show it?";
+const can = () => S.tier === "owner" || S.tier === "operator";
 const isItem = (r) => r.kind === "object" && Array.isArray(r.source?.bytes_hashes);
 const intakeId = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -444,19 +460,41 @@ function itemCard(r, items) {
   const others = items.filter((x) => x.id !== r.id);
   return h("article", { class: "card item", "data-item": r.id },
     h("div", { class: "photos" }, r.media.map((m) => h("img", { src: m, alt: "", loading: "lazy" }))),
-    h("h3", {}, r.subtype ? `${r.id} · ${r.subtype}` : r.id, h("span", { class: `chip ${shown ? "good" : ""}` }, shown ? (r.visibility === "public-no-value" ? "shown, no values" : "shown") : "private draft")),
+    h("h3", {}, h("a", { href: `#/item/${r.id}` }, r.subtype ? `${r.id} · ${r.subtype}` : r.id), h("span", { class: `chip ${shown ? "good" : ""}` }, shown ? (r.visibility === "public-no-value" ? "shown, no values" : "shown") : "private draft")),
     kept.length ? h("p", { class: "kept" }, kept.map(([k, v]) => h("span", { class: "chip good", "data-kept": k }, `${k}: ${v}`))) : h("p", { class: "meta" }, open.length ? "Proposed from the label. Nothing is kept until you tap ✓." : "Nothing read from the photograph yet."),
     open.length ? h("p", { class: "chips" }, open.map((q) => chip(q, r))) : null,
     h("div", { class: "actions" },
       addBtn, more,
       others.length ? h("select", { "aria-label": "Pair as the back of", onchange: (e) => e.target.value && act("pair", { id: r.id, into: e.target.value }) }, h("option", { value: "" }, "Pair as back of…"), others.map((o) => h("option", { value: o.id }, o.id))) : null,
-      h("select", { "aria-label": "Visibility", onchange: (e) => act("visibility", { id: r.id, visibility: e.target.value }) },
+      h("select", { "aria-label": "Visibility", onchange: (e) => {
+        if (e.target.value !== "private" && !localStorageGet("mw-warned-history") ) {
+          if (!confirm(HISTORY_WARNING)) { e.target.value = r.visibility ?? "private"; return; }
+          localStorageSet("mw-warned-history", "1");
+        }
+        act("visibility", { id: r.id, visibility: e.target.value });
+      } },
         [["private", "Private (not on the site)"], ["public", "Show on the site"], ["public-no-value", "Show, no values"]].map(([v, label]) => h("option", { value: v, selected: v === (r.visibility ?? "private") }, label)))));
 }
+
+function backupBanner() {
+  const v = S.vault ?? {};
+  if (S.tier !== "owner" && S.tier !== "operator") return null;
+  if (v.lastBackup) return h("p", { class: "banner ok" }, `Last encrypted backup: ${v.lastBackup.slice(0, 10)}.`);
+  return h("p", { class: "banner" }, "Photographs and private details are on this computer only until encrypted backup is set up. ",
+    S.tier === "owner" ? h("a", { href: "#/register" }, v.present ? "Make a backup" : "Turn on the private register") : "Ask the owner to set it up.");
+}
+
+const needsEye = (r) => {
+  const open = S.queue.filter((q) => q.kind === "field" && q.status === "proposed" && q.field?.record === r.id);
+  return open.some((q) => places(q) < 2) || (!Object.keys(r.fields ?? {}).length && !open.length);
+};
 
 function collection() {
   const items = S.records.filter(isItem);
   const sure = S.queue.filter((q) => q.kind === "field" && q.status === "proposed" && places(q) >= 2);
+  const writable = can();
+  const eye = items.filter(needsEye);
+  const rest = items.filter((r) => !needsEye(r));
   const drop = h("label", { class: "drop", tabindex: "0" }, h("strong", {}, "Add to your collection"), h("span", { class: "meta" }, "Drop photographs here, or choose them. Each is saved as a private draft at once; nothing is public until you show it."));
   const pick = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
   const folder = h("input", { type: "file", webkitdirectory: true, hidden: true });
@@ -481,9 +519,177 @@ function collection() {
   } }, `Keep the ${sure.length} that agree in 2 places`) : null;
   return [
     h("h1", {}, "My collection"),
-    h("div", { class: "card dropzone" }, drop, h("div", { class: "actions" }, bulk, h("button", { type: "button", onclick: () => folder.click() }, "Choose a folder"), h("button", { type: "button", onclick: () => camera.click() }, "Take a photo"), keepAll), pick, folder, camera),
-    items.length ? h("div", { class: "grid2" }, items.map((r) => itemCard(r, items))) : h("p", { class: "quiet" }, "No items yet. Add a photograph of a card or an object, front first."),
+    backupBanner(),
+    writable ? h("div", { class: "card dropzone" }, drop, h("div", { class: "actions" }, bulk, h("button", { type: "button", onclick: () => folder.click() }, "Choose a folder"), h("button", { type: "button", onclick: () => camera.click() }, "Take a photo"), keepAll), pick, folder, camera) : null,
+    eye.length ? [h("h2", {}, `Needs your eye (${eye.length})`), h("p", { class: "meta" }, "Read in one place, or not read at all. Check each before you keep it."), h("div", { class: "grid2" }, eye.map((r) => itemCard(r, items)))] : null,
+    rest.length ? [eye.length ? h("h2", {}, `Settled (${rest.length})`) : null, h("div", { class: "grid2" }, rest.map((r) => itemCard(r, items)))] : null,
+    items.length ? null : h("p", { class: "quiet" }, "No items yet. Add a photograph of a card or an object, front first."),
   ];
+}
+
+/* ── One item: its photographs, what is public, and the private register ── */
+
+const money = (n) => (typeof n === "number" ? n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }) : "—");
+
+function listAdd(title, id, list, fields, rows, writable) {
+  const form = h("form", { class: "inline" }, fields.map((f) => h("label", { class: "field" }, h("span", {}, f.label), h("input", { name: f.name, type: f.type ?? "text", required: !!f.required, placeholder: f.placeholder ?? "", step: f.type === "number" ? "any" : undefined }))), h("button", { type: "submit" }, "Add"));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await call("register-add", { id, list, entry: Object.fromEntries(new FormData(form)) });
+    say(r.ok === false ? r : { ok: true, summary: `Added to ${title.toLowerCase()}` });
+    await openItem(id);
+  });
+  return h("section", { class: "reg" }, h("h3", {}, title), rows.length ? h("ol", { class: "log" }, rows) : h("p", { class: "meta" }, "Nothing yet."), writable ? form : null);
+}
+
+async function openItem(id) {
+  const slot = document.getElementById("item-register");
+  if (!slot) return;
+  const r = await call(`register?id=${encodeURIComponent(id)}`);
+  slot.replaceChildren(...registerPanel(id, r));
+}
+
+function registerPanel(id, r) {
+  if (r.status === 423) return [h("p", { class: "meta" }, S.vault?.present ? "The private register is locked for this sign-in. Sign in with the owner passcode." : "Prices, values, locations and notes are kept in the private register, sealed on this computer. ", S.tier === "owner" && !S.vault?.present ? h("a", { href: "#/register" }, "Turn it on") : null)];
+  if (r.ok === false) return [h("p", { class: "bad" }, r.refusal ?? "The register didn't open.")];
+  const reg = r.register;
+  const writable = S.tier === "owner";
+  const item = S.records.find((x) => x.id === id);
+  const type = S.pack?.types?.[item.subtype ?? Object.keys(S.pack?.types ?? {})[0]];
+  const privates = Object.entries(type?.fields ?? {}).filter(([, d]) => d.private);
+  const place = (reg.fields.location && r.locations.find((l) => l.id === reg.fields.location)) || null;
+  const save = async (name, value) => {
+    const x = await call("register-set", { id, name, value });
+    say(x.ok === false ? x : { ok: true, summary: "Saved to the register" });
+    await openItem(id);
+  };
+  const fieldRow = ([name, def]) => {
+    if (name === "location")
+      return h("label", { class: "field" }, h("span", {}, "Where it is kept"), writable
+        ? h("select", { onchange: (e) => save("location", e.target.value) }, h("option", { value: "" }, "—"), r.locations.map((l) => h("option", { value: l.id, selected: l.id === reg.fields.location }, l.name)))
+        : h("div", { class: "readonly" }, place?.name ?? "—"));
+    if (name === "current_value") return h("div", { class: "field" }, h("span", {}, "Current value"), h("div", { class: "readonly" }, money(reg.fields.current_value)), h("span", { class: "meta" }, "The newest entry in the value history."));
+    if (name === "never_sell") return h("label", { class: "check" }, h("input", { type: "checkbox", checked: reg.fields.never_sell === true, disabled: !writable, onchange: (e) => save("never_sell", e.target.checked ? "true" : "false") }), "Never sell");
+    if (name === "estate_note")
+      return h("label", { class: "field" }, h("span", {}, "Estate note"), reg.fields.estate_note === undefined && S.tier !== "owner" ? h("div", { class: "readonly" }, "Kept by the owner until released.") :
+        [h("textarea", { disabled: !writable, onchange: (e) => save("estate_note", e.target.value) }, reg.fields.estate_note ?? ""),
+          writable ? h("span", { class: "meta" }, reg.estate_released ? "Released to the family." : h("button", { type: "button", onclick: async () => { if (confirm("Release this estate note to the family or executor? You can't take that back.")) { say(await call("register-release", { id })); await openItem(id); } } }, "Release to the family")) : null]);
+    const label = { purchase_price: "Purchase price", insured_value: "Insured value", cert_number: "Certificate number", serial_number: "Serial number" }[name] ?? name.replaceAll("_", " ");
+    return h("label", { class: "field" }, h("span", {}, label), h("input", { type: def.type === "number" ? "number" : "text", step: "any", value: reg.fields[name] ?? "", disabled: !writable, onchange: (e) => save(name, e.target.value) }));
+  };
+  return [
+    h("div", { class: "grid2" }, privates.filter(([n]) => n !== "location" || true).map(fieldRow)),
+    listAdd("Provenance", id, "provenance", [{ name: "date", label: "Date", type: "date", required: true }, { name: "counterparty", label: "From or to" }, { name: "price", label: "Price", type: "number" }, { name: "note", label: "Note" }],
+      reg.provenance.map((p) => h("li", {}, [p.date, [p.counterparty, p.price !== undefined ? money(p.price) : "", p.note].filter(Boolean).join(" · ")].filter(Boolean).join(": "))), writable),
+    listAdd("Condition log", id, "condition", [{ name: "date", label: "Date", type: "date", required: true }, { name: "note", label: "What you saw", required: true }], reg.condition.map((c) => h("li", {}, `${c.date}: ${c.note}`)), writable),
+    listAdd("Value history", id, "values", [{ name: "date", label: "Date", type: "date", required: true }, { name: "amount", label: "Value", type: "number", required: true }, { name: "basis", label: "Basis (appraisal, auction comps…)" }], reg.values.slice().sort((a, b) => b.date.localeCompare(a.date)).map((v) => h("li", {}, `${v.date}: ${money(v.amount)}${v.basis ? ` · ${v.basis}` : ""}`)), writable),
+  ];
+}
+
+function itemPage(id) {
+  const r = S.records.find((x) => x.id === id && isItem(x));
+  if (!r) return [h("p", { class: "quiet" }, "No such item. ", h("a", { href: "#/collection" }, "Back to the collection"))];
+  const shown = (r.visibility ?? "private") !== "private";
+  const keeps = Object.entries(r.fields ?? {});
+  const slot = h("div", { id: "item-register" }, h("p", { class: "meta" }, "Opening the register…"));
+  if (S.tier === "owner" || S.tier === "family") queueMicrotask(() => openItem(id));
+  else slot.replaceChildren(h("p", { class: "meta" }, "Private details are kept by the owner."));
+  return [
+    h("p", {}, h("a", { href: "#/collection" }, "← My collection")),
+    h("h1", {}, r.subtype ? `${r.subtype[0].toUpperCase()}${r.subtype.slice(1)} · ${r.id}` : `Item ${r.id}`),
+    h("div", { class: "card" }, h("div", { class: "photos big" }, r.media.map((m) => h("img", { src: m, alt: "" })))),
+    h("div", { class: "card" }, h("h2", {}, "On the site"), h("p", { class: "meta" }, shown ? (r.visibility === "public-no-value" ? "Shown, without values. Only these public details travel:" : "Shown. Only these public details travel:") : "Private. Nothing about this item is on the site."),
+      keeps.length ? h("p", { class: "kept" }, keeps.map(([k, v]) => h("span", { class: "chip good" }, `${k}: ${v}`))) : h("p", { class: "meta" }, "No details kept yet.")),
+    h("div", { class: "card" }, h("h2", {}, "Private register"), h("p", { class: "meta" }, "Sealed on this computer. Never on the site, never in GitHub."), slot),
+  ];
+}
+
+/* ── The register: switching it on, who may come in, backup, the log ── */
+
+function registerDesk() {
+  if (S.tier !== "owner") return [h("p", { class: "quiet" }, "The register is the owner's to manage.")];
+  const v = S.vault ?? {};
+  const out = [h("h1", {}, "Private register")];
+  const recoverBox = h("div");
+  if (!v.present) {
+    const f = h("form", { class: "card" },
+      h("h2", {}, "Turn on the private register"),
+      h("p", {}, "Prices, values, locations and notes are sealed with a key made from your passcode. You will be shown a recovery code once: print it and keep it somewhere safe."),
+      h("p", { class: "warn" }, "If you lose both your passcode and the recovery code, the private details are lost. Nobody, including whoever runs this computer, can recover them."),
+      h("label", { class: "field" }, h("span", {}, "Your owner passcode, to confirm"), h("input", { type: "password", name: "passcode", required: true, autocomplete: "current-password" })),
+      h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Turn on")));
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const r = await call("vault-init", Object.fromEntries(new FormData(f)));
+      if (r.ok === false) return say(r);
+      f.replaceWith(h("div", { class: "card recovery" },
+        h("h2", {}, "Your recovery code"),
+        h("p", { class: "mono big-code" }, r.recovery),
+        h("p", { class: "warn" }, "This is the only time it is shown. Print it now. Without it and without your passcode, the private details cannot be opened."),
+        h("div", { class: "actions" }, h("button", { type: "button", class: "primary", onclick: () => window.print() }, "Print"), h("a", { class: "button", href: "#/register", onclick: () => setTimeout(() => refresh(false), 0) }, "I have kept it safe"))));
+    });
+    out.push(f);
+    return out;
+  }
+  out.push(backupBanner(),
+    h("div", { class: "card" }, h("h2", {}, "Encrypted backup"), h("p", { class: "meta" }, "One file holding every photograph and private detail, sealed. It opens with your passcode or recovery code and shows nothing without them."),
+      h("button", { type: "button", class: "primary", onclick: async (e) => {
+        const done = busy(e.currentTarget, "Sealing…");
+        const res = await fetch("/desk/api/backup", { credentials: "same-origin" });
+        done();
+        if (!res.ok) return say({ ok: false, refusal: (await res.json().catch(() => ({}))).refusal ?? "The backup didn't make." });
+        const url = URL.createObjectURL(await res.blob());
+        const a = h("a", { href: url, download: "collection-private.mwbackup" });
+        document.body.append(a);
+        a.click();
+        a.remove();
+        say({ ok: true, summary: "Backup downloaded. Keep a copy off this computer." });
+        await refresh(false);
+      } }, "Download an encrypted backup")));
+  const tiers = h("div", { class: "card" }, h("h2", {}, "Who may come in"),
+    h("p", { class: "meta" }, "Each way in has its own passcode. Family or executor can read the register. An appraiser gets the insurance report and nothing else. An operator runs the archive and never sees values."));
+  for (const [tier, label] of [["family", "Family or executor"], ["appraiser", "Appraiser"], ["operator", "Operator"]]) {
+    const f = h("form", { class: "inline" }, h("span", { class: "tier" }, label, h("span", { class: "chip" }, S.vault?.tiers?.[tier] ?? "")), h("input", { type: "password", name: "passcode", placeholder: "New passcode (8 or more)", autocomplete: "new-password", required: true }), h("button", { type: "submit" }, "Set"));
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const r = await call("tier-set", { tier, passcode: new FormData(f).get("passcode") });
+      say(r.ok === false ? r : { ok: true, summary: `${label} can now sign in with that passcode.` });
+      f.reset();
+    });
+    tiers.append(f);
+  }
+  out.push(tiers, h("div", { class: "card" }, h("h2", {}, "This desk"), h("p", { class: "meta" }, "It listens on this computer only. To let a phone in, restart it with  mw desk --host 0.0.0.0  and only on a network you trust. It locks itself after 15 minutes idle."),
+    h("button", { type: "button", onclick: async () => { await call("lock", {}); S = null; await refresh(); } }, "Lock now")), recoverBox);
+  const log = h("div", { class: "card" }, h("h2", {}, "Access log"), h("p", { class: "meta" }, "Who did what, and when. It never records a value."));
+  out.push(log);
+  call("audit").then((a) => {
+    if (a.ok === false) return;
+    log.append(h("p", { class: a.intact ? "meta" : "warn" }, a.intact ? "The log is intact." : "The log has been altered."), h("table", { class: "plain" }, a.entries.slice(-40).reverse().map((e) => h("tr", {}, h("td", {}, e.t.slice(0, 16).replace("T", " ")), h("td", {}, e.who), h("td", {}, e.tier), h("td", {}, [e.action, e.item, e.field].filter(Boolean).join(" · "))))));
+  });
+  return out;
+}
+
+function locationsDesk() {
+  const out = [h("h1", {}, "Locations")];
+  const body = h("div", {}, h("p", { class: "meta" }, "Loading…"));
+  const writable = S.tier === "owner";
+  call("locations").then((r) => {
+    if (r.status === 423) return body.replaceChildren(h("p", { class: "meta" }, "Locations are kept in the private register. ", h("a", { href: "#/register" }, "Open the register")));
+    if (r.ok === false) return body.replaceChildren(h("p", { class: "bad" }, r.refusal));
+    const form = h("form", { class: "card inline" }, h("label", { class: "field" }, h("span", {}, "New location"), h("input", { name: "name", required: true, placeholder: "Fireproof safe, study" })), h("label", { class: "field" }, h("span", {}, "Where exactly"), h("input", { name: "detail" })), h("button", { type: "submit" }, "Add"));
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      say(await call("location-save", Object.fromEntries(new FormData(form))));
+      await refresh();
+    });
+    body.replaceChildren(writable ? form : null, ...r.locations.map((l) => h("div", { class: "card" }, h("h3", {}, l.name), l.detail ? h("p", { class: "meta" }, l.detail) : null, l.items.length ? h("p", {}, l.items.map((i) => h("a", { href: `#/item/${i}`, class: "chip" }, i))) : h("p", { class: "meta" }, "Nothing here yet."))),
+      r.unplaced.length ? h("div", { class: "card" }, h("h3", {}, "No location yet"), h("p", {}, r.unplaced.map((i) => h("a", { href: `#/item/${i}`, class: "chip" }, i)))) : null);
+  });
+  return [out, body];
+}
+
+function appraiserDesk() {
+  return [h("h1", {}, "Insurance report"), h("p", {}, "This way in opens the insurance report and nothing else."), h("a", { class: "button primary", href: "/desk/api/insurance.pdf", download: "insurance-report.pdf" }, "Download the insurance report (PDF)")];
 }
 
 /* ── Both Stand: disagreements standing ───────────────────────── */
@@ -1028,6 +1234,10 @@ function render() {
   }
   const [, tab = S.collector ? "collection" : "queue", arg] = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
   document.querySelector('#nav a[data-tab="collection"]').hidden = !S.collector;
+  const priv = S.collector && (S.tier === "owner" || S.tier === "family");
+  document.querySelector('#nav a[data-tab="register"]').hidden = !(S.collector && S.tier === "owner");
+  document.querySelector('#nav a[data-tab="locations"]').hidden = !priv;
+  if (S.tier === "appraiser") for (const a of document.querySelectorAll("#nav a")) a.hidden = true;
   document.getElementById("museum-title").textContent = S.museum.title;
   document.getElementById("who").textContent = S.who;
   document.getElementById("queue-count").textContent = String(S.queue.filter((q) => q.status === "proposed" || (q.status === "accepted" && ((q.kind ?? "text") === "text" || q.kind === "duplicate"))).length || "");
@@ -1035,8 +1245,8 @@ function render() {
   dot.className = `dot ${S.check.ok ? "ok" : "bad"}`;
   dot.title = S.check.ok ? "The check passes" : "The check finds problems";
   for (const a of document.querySelectorAll("#nav a")) a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  const screens = { collection, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
-  const nodes = (screens[tab] ?? (S.collector ? collection : queue))(arg);
+  const screens = { collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
+  const nodes = (S.tier === "appraiser" ? appraiserDesk : screens[tab] ?? (S.collector ? collection : queue))(arg);
   view.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
   document.title = `${tab[0].toUpperCase()}${tab.slice(1)} · ${S.museum.title} · Desk`;
 }
