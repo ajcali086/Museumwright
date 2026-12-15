@@ -357,6 +357,8 @@ export function createMuseumServer(opts: ServeOptions) {
       git: a.git(),
       model: "model" in model ? model.model : null,
       warnings: a.warnings(),
+      sync: a.move?.sync() ?? null,
+      move: a.move ? { ...a.move.status(), blocked: a.move.blocked(), ...(here ? { suggest: a.move.suggest() } : {}), ...(here ? {} : { from: undefined, to: undefined, oldFolder: undefined }) } : null,
       startAtLogin: here ? a.startAtLogin() : undefined,
       dataDir: here ? a.dataDir : undefined,
       logFile: here ? a.logFile : undefined,
@@ -399,6 +401,26 @@ export function createMuseumServer(opts: ServeOptions) {
       send(res, 200, { ok: true, phone: on, summary: on ? "Phone access is on. This page will reload on the secure address." : "Phone access is off. The archive is on this computer only." });
       setTimeout(() => void a.setPhone(on), 200);
       return;
+    }
+    if (path === "app-move-check" || path === "app-move" || path === "app-move-delete") {
+      const m = a.move;
+      if (!m) throw new DeskError(404, "Moving the collection isn't available here.");
+      if (m.blocked()) throw new DeskError(409, m.blocked()!);
+      if (path === "app-move-delete") {
+        const r = m.deleteOld();
+        if (!r.ok) throw new DeskError(409, r.why);
+        note("old-collection-deleted");
+        return send(res, 200, { ok: true, summary: "The old folder is deleted. Your collection runs from its new place." });
+      }
+      const dest = str(b.dest, "the folder to move to");
+      const verdict = m.check(dest);
+      if (!verdict.ok) throw new DeskError(422, verdict.why);
+      if (path === "app-move-check") return send(res, 200, { ok: true, summary: "That folder will do." });
+      if (!desk.isOwnerPasscode(str(b.passcode, "your passcode"))) throw new DeskError(403, "That isn't the owner passcode.");
+      const started = m.start(dest, desk.key(token));
+      if (!started.ok) throw new DeskError(422, started.why);
+      note("move-collection-started");
+      return send(res, 200, { ok: true, summary: "Moving your collection. This takes a minute. The desk will come back by itself; you will sign in again." });
     }
     if (path === "app-login-item") {
       a.setStartAtLogin(b.on === true);
@@ -1067,6 +1089,11 @@ export function createMuseumServer(opts: ServeOptions) {
         });
       if (path === "/api/cite" || path.startsWith("/api/cite/") || path === "/api/mcp") return await citeRoute(req, res, path);
       if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405).end();
+      // The Desk is the admin. No third-party editor is ever served from the box, so no one meets its error screen.
+      if (path === "/admin" || path.startsWith("/admin/")) {
+        const page = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0; url=/desk/"><title>Opening the Desk</title><p>Editing happens at the Desk. <a href="/desk/">Open the Desk</a>.</p>';
+        return void res.writeHead(302, { location: "/desk/", "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page);
+      }
       if (!isMuseum(dir) || !existsSync(join(dir, "public"))) return serveFile(res, DESK_DIR, "setting-up.html");
       return serveFile(res, join(dir, "public"), path);
     } catch (e) {

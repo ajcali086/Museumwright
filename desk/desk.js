@@ -732,6 +732,7 @@ function phonesDesk() {
   const out = [h("h1", {}, "Phones")];
   if (S.tier !== "owner") return [h("p", { class: "quiet" }, "Phones are the owner's to manage.")];
   const panel = h("div");
+  if (!S.vault?.present) out.push(h("div", { class: "card warn", id: "phones-need-register" }, h("strong", {}, "Pairing a phone needs the private register"), h("p", {}, "A phone is paired with the same key that seals your photographs and private details, so the register has to be switched on first. It takes a minute."), h("a", { class: "primary", href: "#/register", id: "phones-to-register" }, "Turn on the private register")));
   const list = h("div", { class: "card" }, h("h2", {}, "Paired phones"), h("p", { class: "meta" }, "Loading…"));
   let timer;
   const draw = async () => {
@@ -1540,9 +1541,10 @@ function render() {
   const [, tab = S.collector ? "collection" : "queue", arg] = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
   document.querySelector('#nav a[data-tab="collection"]').hidden = !S.collector;
   const priv = S.collector && (S.tier === "owner" || S.tier === "family");
-  document.querySelector('#nav a[data-tab="register"]').hidden = !(S.collector && S.tier === "owner");
+  // The register and Phones are the owner's, in every kind of museum: pairing a phone needs the register, so neither may be hidden from them.
+  document.querySelector('#nav a[data-tab="register"]').hidden = S.tier !== "owner";
   document.querySelector('#nav a[data-tab="locations"]').hidden = !priv;
-  document.querySelector('#nav a[data-tab="phones"]').hidden = !(S.collector && S.tier === "owner");
+  document.querySelector('#nav a[data-tab="phones"]').hidden = S.tier !== "owner";
   if (S.tier === "appraiser") for (const a of document.querySelectorAll("#nav a")) a.hidden = true;
   document.getElementById("museum-title").textContent = S.museum.title;
   document.getElementById("who").textContent = S.who;
@@ -1703,6 +1705,87 @@ function wizard(fr) {
   return root;
 }
 
+/** "Move my collection out of OneDrive": pick a place, see it pass its checks, and let Museumwright do the rest. */
+function moveCard(a) {
+  const box = h("div", { id: "move-card" });
+  const open = h("button", { type: "button", class: "primary", id: "move-open" }, `Move my collection out of ${a.sync}`);
+  if (a.move.blocked) return h("p", { class: "meta" }, a.move.blocked);
+  const dest = h("input", { id: "move-dest", value: a.move.suggest ?? "", autocomplete: "off" });
+  const pass = h("input", { type: "password", id: "move-pass", autocomplete: "current-password" });
+  const result = h("p", { class: "meta", id: "move-result", "aria-live": "polite" });
+  const check = async () => {
+    const r = await call("app-move-check", { dest: dest.value });
+    result.className = r.ok === false ? "bad" : "meta";
+    result.textContent = r.ok === false ? (r.refusal ?? "That folder won't work.") : "That folder will do: it is empty or new, you can write to it, and it is not synced.";
+    return r.ok !== false;
+  };
+  const go = h("button", { type: "button", class: "primary", id: "move-go", onclick: async (e) => {
+    const btn = e.currentTarget; // gone after the first await
+    if (!(await check())) return;
+    if (!pass.value) return say({ ok: false, refusal: "Type your owner passcode to confirm the move." });
+    if (!confirm(`Move your whole collection to ${dest.value}?\n\nMuseumwright will copy it, check every file, and restart from the new place. This takes a minute or two, and you will sign in again. Your current folder is left exactly as it is until you choose to delete it.`)) return;
+    const done = busy(btn, "Moving…");
+    const r = await call("app-move", { dest: dest.value, passcode: pass.value });
+    if (r.ok === false) {
+      done();
+      return say(r);
+    }
+    box.replaceChildren(h("div", { class: "card" }, h("h3", {}, "Moving your collection"), h("p", { id: "move-progress", "aria-live": "polite" }, "Starting…"), h("p", { class: "meta" }, "Leave this page open. It comes back by itself. Nothing in your current folder is changed.")));
+    followMove();
+  } }, "Move it now");
+  open.addEventListener("click", () => {
+    open.hidden = true;
+    box.replaceChildren(
+      h("label", { class: "field" }, h("span", {}, "Move it to this folder (a place that isn't synced; you can type another)"), dest),
+      h("div", { class: "actions" }, h("button", { type: "button", id: "move-check", onclick: check }, "Check this folder")),
+      result,
+      h("label", { class: "field" }, h("span", {}, "Owner passcode, to confirm"), pass),
+      h("div", { class: "actions" }, go));
+  });
+  return h("div", {}, open, box);
+}
+
+/** Wait out the restart: ask the box how the move is going until it answers "done" or "failed". */
+async function followMove() {
+  const line = () => document.getElementById("move-progress");
+  for (let i = 0; i < 600; i++) {
+    await new Promise((ok) => setTimeout(ok, 1500));
+    let a;
+    try {
+      const res = await fetch("/desk/api/app", { credentials: "same-origin" });
+      a = await res.json();
+    } catch {
+      if (line()) line().textContent = "Restarting…";
+      continue;
+    }
+    const m = a.move;
+    if (!m) continue;
+    if (m.state === "working" && line()) line().textContent = `${m.step ?? "Working"}…`;
+    if (m.state === "failed") {
+      view.replaceChildren(h("div", { class: "card warn" }, h("h2", {}, "The move didn't happen"), h("p", { id: "move-failed" }, m.message ?? "Something went wrong."), h("p", {}, "Your collection is exactly where it was, and nothing was changed."), h("div", { class: "actions" }, h("button", { onclick: () => location.reload() }, "Back to Status"))));
+      return;
+    }
+    if (m.state === "done") {
+      view.replaceChildren(h("div", { class: "card ok-card" }, h("h2", {}, "Your collection has moved"), h("p", { id: "move-done" }, `It now runs from ${a.dataDir ?? m.to}.`), h("p", {}, "Sign in again with your passcode. Your old folder is still where it was; Status will offer to delete it once you have checked everything is here."), h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => { location.hash = "#/status"; location.reload(); } }, "Sign in again"))));
+      return;
+    }
+  }
+}
+
+/** Only after it has started from the new place: the old copy can go, when the owner says so. */
+function oldFolderCard(m) {
+  const b = h("button", { type: "button", id: "move-delete", onclick: async (e) => {
+    if (!confirm(`Delete the old folder?\n\n${m.oldFolder}\n\nYour collection runs from ${m.to}. Check that your photographs and details are all there first. This can't be undone.`)) return;
+    const done = busy(e.currentTarget, "Deleting…");
+    const r = await call("app-move-delete", {});
+    done();
+    say(r);
+    if (r.ok !== false) refresh(false);
+  } }, "Delete the old folder");
+  return h("div", { class: "card", id: "old-folder" }, h("h2", {}, "Your old folder is still there"),
+    h("p", {}, `Museumwright is running from ${m.to}. The old copy at ${m.oldFolder} was left untouched. Look through your collection; when you're happy it is all here, delete the old one so it isn't kept (and synced) twice.`), h("div", { class: "actions" }, b));
+}
+
 function statusScreen() {
   if (!APP) return [h("h1", {}, "Status"), h("p", { class: "meta" }, "This desk isn't running inside the Museumwright app. Run `mw desk` from a terminal and watch its window.")];
   const a = APP;
@@ -1710,7 +1793,9 @@ function statusScreen() {
   out.push(h("div", { class: "card ok-card", id: "running" }, h("h2", {}, "The archive is running"), h("p", {}, `Museumwright ${a.version} (build ${a.build}). The console window that opened with the app is the server. Closing it stops the archive; your collection is saved. Minimise it, and use Stop server below to stop cleanly.`), h("p", { class: "meta" }, a.sleep)));
   if (a.update) out.push(h("div", { class: "card" }, h("h2", {}, `Version ${a.update.latest} is available`), h("p", { class: "meta" }, "Nothing was downloaded or installed. Get it here when you choose, and your collection is untouched by an update."), h("a", { href: a.update.url, target: "_blank", rel: "noopener" }, "See what's new ↗")));
   out.push(gaps());
-  for (const w of a.warnings ?? []) out.push(h("div", { class: "card warn" }, h("strong", {}, "Your collection folder is synced"), h("p", {}, w)));
+  for (const w of a.warnings ?? []) out.push(h("div", { class: "card warn" }, h("strong", {}, "Your collection folder is synced"), h("p", {}, w), a.sync && a.move && S.tier === "owner" ? moveCard(a) : null));
+  const oldCopy = a.move?.state === "done" && a.move.startedOnNew && a.move.oldFolder ? a.move : null;
+  if (oldCopy) out.push(oldFolderCard(oldCopy));
 
   const pass = h("input", { type: "password", id: "phone-pass", autocomplete: "current-password" });
   out.push(h("div", { class: "card", id: "phone-card" }, h("h2", {}, "Phone access"),
