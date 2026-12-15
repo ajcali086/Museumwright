@@ -5,6 +5,13 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # Actions tab -> CI -> Run workflow, on main: builds, tests and publishes the release (tag named v<version>) with no git command.
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a release for this commit (tag v<version> from package.json)"
+        type: boolean
+        default: true
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -96,7 +103,7 @@ jobs:
   # every platform's program, one SHA-256 list, and the first-run warning in plain words.
   release:
     name: Publish the release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main')
     needs: [test, exe-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -112,14 +119,16 @@ jobs:
       - name: Check the tag against the program's version
         run: |
           v=$(node -p "require('./package.json').version")
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME but the program is $v"; exit 1; }
+          case "$GITHUB_REF" in refs/tags/*) tag="$GITHUB_REF_NAME";; *) tag="v$v";; esac
+          [ "v$v" = "$tag" ] || { echo "tag $tag but the program is $v"; exit 1; }
+          echo "TAG=$tag" >> "$GITHUB_ENV"
       - name: Checksums and notes
         run: |
           cd dist
           rm -f ./*.sha256
           sha256sum Museumwright-* | sort -k2 > SHA256SUMS.txt
           cd ..
-          v="${GITHUB_REF_NAME#v}"
+          v="${TAG#v}"
           {
             echo "## Museumwright $v"
             echo
@@ -153,4 +162,4 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Museumwright ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
+        run: gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Museumwright ${TAG#v}" --notes-file notes.md
