@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 concurrency:
@@ -90,3 +91,66 @@ jobs:
           chmod +x "$f" || true
           MW_EXE="$PWD/$f" MW_EXE_REPORT="$PWD/exe-report.json" node --experimental-strip-types --no-warnings=ExperimentalWarning --test --test-force-exit --test-concurrency=1 test/exe.test.ts
           cat exe-report.json
+
+  # A tag (v0.1.0) publishes what was just built and smoke-tested from that very commit:
+  # every platform's program, one SHA-256 list, and the first-run warning in plain words.
+  release:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, exe-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: museumwright-*
+          merge-multiple: true
+          path: dist
+      - name: Check the tag against the program's version
+        run: |
+          v=$(node -p "require('./package.json').version")
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME but the program is $v"; exit 1; }
+      - name: Checksums and notes
+        run: |
+          cd dist
+          rm -f ./*.sha256
+          sha256sum Museumwright-* | sort -k2 > SHA256SUMS.txt
+          cd ..
+          v="${GITHUB_REF_NAME#v}"
+          {
+            echo "## Museumwright $v"
+            echo
+            echo "Built from commit \`${GITHUB_SHA::12}\` and started on Windows, macOS and Linux before this release was made. Double-click the file for your computer; nothing to install."
+            echo
+            echo "| File | For | SHA-256 |"
+            echo "|---|---|---|"
+            while read -r h f; do
+              case "$f" in
+                *win-x64*) w="Windows, 64-bit (most PCs)";; *win-arm64*) w="Windows on ARM";;
+                *mac-arm64*) w="Mac, Apple chip";; *mac-x64*) w="Mac, Intel chip";;
+                *linux-x64*) w="Linux, 64-bit";; *linux-arm64*) w="Linux, ARM";; *) w="";;
+              esac
+              echo "| \`$f\` | $w | \`$h\` |"
+            done < dist/SHA256SUMS.txt
+            echo
+            echo "Check a download (Windows PowerShell): \`Get-FileHash .\\Museumwright-$v-win-x64.exe -Algorithm SHA256\`. It must match the table."
+            echo
+            echo "### Windows will warn you the first time (this build is not code-signed yet)"
+            echo "1. A blue box says **\"Windows protected your PC\"** and **\"Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.\"**"
+            echo "2. Click **More info**."
+            echo "3. Click **Run anyway**."
+            echo
+            echo "Windows may also ask about the firewall. Phone access is off by default; \"Private networks\" is enough if you turn it on later."
+            echo
+            echo "A black window opens and stays open while Museumwright runs. Closing it stops the archive (your collection, under Documents, is saved). Use Status → Stop server to stop cleanly."
+            echo
+            echo "Suggested fields (year, grader, grade, card number, set) work with no AI model connected; see docs/client-runbook.md."
+          } > notes.md
+          cat notes.md
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Museumwright ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
