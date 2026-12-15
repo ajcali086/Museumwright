@@ -171,3 +171,10 @@ a.button { display: inline-block; padding: 0.4rem 0.9rem; border: 1px solid var(
 @media print { header.bar, #notice, nav, .actions { display: none !important; } .recovery { border: 2px solid #000; } }
 form.inline input, form.inline select { width: auto; flex: 1 1 12rem; }
 form.inline .field { flex: 1 1 12rem; }
+
+.mono { font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+.device { border-top: 1px solid var(--rule); padding: 0.6rem 0; }
+.device .row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.pairing .big-code { font-size: 2rem; }
+.device button.danger { min-width: 6rem; border-color: var(--bad); }
+[hidden] { display: none !important; }

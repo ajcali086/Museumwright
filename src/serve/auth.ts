@@ -14,6 +14,8 @@ import { join, resolve } from "node:path";
 import { promoteOwner, resetOwner, stageOwner, unlockOwner, unlockRecovery, unlockTier, vaultExists, VaultError, type Tier } from "../vault.ts";
 
 export type DeskState = {
+  /** Paired phones: see devices.ts. */
+  devices?: import("./devices.ts").Device[];
   passcode?: { salt: string; hash: string };
   /** The other ways in, one passcode each: family or executor, appraiser, operator. The owner's is `passcode`. */
   tiers?: Partial<Record<"family" | "appraiser" | "operator", { salt: string; hash: string }>>;

@@ -251,6 +251,8 @@ const COMMANDS: Record<string, Command> = {
       ["--port <n>", "the port (default 8080, or PORT)"],
       ["--host <address>", "where to listen (default 127.0.0.1: this computer only; 0.0.0.0 opens it to the whole network)"],
       ["--state <folder>", "where the passcode is kept (default ~/.local/state/museumwright/…)"],
+      ["--https", "serve over HTTPS with a certificate from a local authority this box makes (needed for phones: passkeys and the camera only work on a secure address)"],
+      ["--name <hostname>", "with --https: the name phones will use for this box (default: this computer's name)"],
       ["--model-url <url>", `the local model (default ${DEFAULT_MODEL_URL})`],
     ],
     run: async (_pos, flags) => {
@@ -259,7 +261,13 @@ const COMMANDS: Record<string, Command> = {
       const museum = str(flags, "museum") ?? (isMuseum(process.cwd()) ? "." : "museum");
       const port = Number(str(flags, "port") ?? process.env.PORT ?? 8080);
       const host = str(flags, "host") ?? "127.0.0.1";
-      const { server, desk, dir } = createMuseumServer({ museum, state: str(flags, "state"), modelUrl: str(flags, "model-url") });
+      const https = flags.https === true || str(flags, "https") !== undefined;
+      const { hostname } = await import("node:os");
+      const name = str(flags, "name") ?? hostname();
+      const lanIps = Object.values(networkInterfaces()).flat().filter((i) => i && i.family === "IPv4" && !i.internal).map((i) => i!.address);
+      const stateDir = (await import("./serve/auth.ts")).stateDirFor(museum, str(flags, "state"));
+      const tls = https ? (await import("./serve/tls.ts")).localTls(stateDir, [name], lanIps) : undefined;
+      const { server, desk, dir } = createMuseumServer({ museum, state: str(flags, "state"), modelUrl: str(flags, "model-url"), tls, publicUrl: https ? `https://${name}:${port}` : undefined });
       await new Promise<void>((ok, fail) => {
         server.once("error", (e: NodeJS.ErrnoException) =>
           fail(new Plain(e.code === "EADDRINUSE" ? `Port ${port} is already in use. Try another:  mw desk --port ${port + 1}` : e.code === "EACCES" ? `This user may not open port ${port}. Try a port above 1024:  mw desk --port 8080` : e.message)),
@@ -268,16 +276,15 @@ const COMMANDS: Record<string, Command> = {
       });
       const actual = (server.address() as { port: number }).port;
       const open = host === "0.0.0.0" || host === "::";
-      const lan = !open ? [] : Object.values(networkInterfaces())
-        .flat()
-        .filter((i) => i && i.family === "IPv4" && !i.internal)
-        .map((i) => `http://${i!.address}:${actual}`);
+      const scheme = https ? "https" : "http";
+      const lan = !open ? [] : lanIps.map((a) => `${scheme}://${a}:${actual}`);
       console.log(`The desk is open. Leave this window running; Ctrl+C stops it.\n`);
       console.log(`  Museum:   ${dir}${isMuseum(dir) ? "" : "  (not made yet: create it at the desk)"}`);
-      console.log(`  Desk:     http://localhost:${actual}/desk/${lan.length ? `\n            ${lan.map((u) => `${u}/desk/`).join("\n            ")}   (from other devices)` : ""}`);
-      console.log(`  Visitors: http://localhost:${actual}/${lan.length ? `   ${lan.map((u) => `${u}/`).join("   ")}` : ""}`);
+      console.log(`  Desk:     ${scheme}://localhost:${actual}/desk/${lan.length ? `\n            ${lan.map((u) => `${u}/desk/`).join("\n            ")}   (from other devices)` : ""}`);
+      console.log(`  Visitors: ${scheme}://localhost:${actual}/${lan.length ? `   ${lan.map((u) => `${u}/`).join("   ")}` : ""}`);
       if (open) console.log(`\n  Warning: listening on ${host}. Anyone on this network can reach the sign-in page. Use it only on a network you trust.`);
       if (!open) console.log(`\n  Listening on ${host} only: nothing else on the network can reach it. To let a phone in, restart with  mw desk --host 0.0.0.0`);
+      if (https) console.log(`\n  Phones: open  https://${name}:${actual}/desk/  on the same network. The phone must trust this box's certificate first: it is at  https://${name}:${actual}/desk/ca.crt  (the desk's Phones screen explains it). Passkeys are tied to the name "${name}", so keep using that name.`);
       if (!desk.configured) console.log(`\n  Setup code: ${desk.setupCode}\n  Type it at the desk once, with a passcode you choose.`);
       await new Promise(() => undefined);
       return 0;

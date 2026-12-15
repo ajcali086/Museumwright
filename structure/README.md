@@ -117,6 +117,12 @@ beside the old and switched in only once all are complete, so an interruption
 rolls back or forward and loses nothing. Backups made before a rotation keep
 the passcodes and key they were made with.
 
+### Phones: local HTTPS and pairing
+
+A phone only allows passkeys and the camera on a secure address. `mw desk --https --host 0.0.0.0 [--name mill.local]` makes a small certificate authority on the box (kept in the state folder, key mode 0600, never in the museum) and serves the desk over a certificate it issues for the box's names and addresses. The authority's public certificate is at `/desk/ca.crt`: install it on the phone once (it vouches only for this box's address, and can be removed in the phone's settings). Use one name for the box from then on, because a passkey is tied to it.
+
+Desk → Phones → **Add a phone** opens a pairing window: one code, five minutes, one use, three wrong tries close it, nothing kept. The phone types it at the address shown. Paired phones are listed with **Revoke**: it removes the phone and changes the vault key (see rotation above), so nothing the phone held opens anything. The audit records pair and revoke without values.
+
 `GET /desk/api/backup` (or Register → Download an encrypted backup) seals every
 photograph and private detail in one file; `mw restore <file> --into <folder>`
 opens it with the passcode or recovery code. `public/archive.html` is the
