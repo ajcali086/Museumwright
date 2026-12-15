@@ -210,6 +210,12 @@ export class Desk {
   key(token: string | undefined): Buffer | undefined {
     return this.live(token)?.key;
   }
+  /** Is this session still signed in and unlocked? Asked about someone else's session, so it does not count as that session being used. */
+  peekKey(token: string | undefined): Buffer | undefined {
+    const s = token ? this.sessions.get(token) : undefined;
+    if (!s || s.until < Date.now() || Date.now() - s.last > this.idleMs) return undefined;
+    return s.key;
+  }
   /** After the vault key changes: every other sign-in held the old key, so each ends and signs in again. */
   dropOthers(token: string | undefined) {
     for (const t of [...this.sessions.keys()]) if (t !== token) this.sessions.delete(t);

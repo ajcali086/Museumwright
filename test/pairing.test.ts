@@ -65,14 +65,14 @@ describe("the pairing window", () => {
   it("(2) works once, in time, and three wrong codes close it", () => {
     let now = 1_000_000;
     const p = new Pairing(() => now);
-    const w = p.start("Owner");
+    const w = p.start("Owner", "tok");
     assert.equal(p.claim("AAAA-AAAA"), undefined);
     assert.equal(p.claim(w.code.toLowerCase())?.opener, "Owner");
     assert.equal(p.claim(w.code), undefined, "single use");
-    const w2 = p.start("Owner");
+    const w2 = p.start("Owner", "tok");
     now += 5 * 60_000 + 1;
     assert.equal(p.claim(w2.code), undefined, "five minutes, then closed");
-    const w3 = p.start("Owner");
+    const w3 = p.start("Owner", "tok");
     p.claim("WRONG-1");
     p.claim("WRONG-2");
     p.claim("WRONG-3");

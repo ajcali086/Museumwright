@@ -62,8 +62,14 @@ export class Challenges {
     this.ttl = ttl;
     this.now = now;
   }
+  /** Never more than this many unspent: the oldest go first, so asking for challenges can't grow memory. */
+  static CAP = 200;
+  get size() {
+    return this.open.size;
+  }
   make(): string {
     for (const [k, t] of this.open) if (t < this.now()) this.open.delete(k);
+    while (this.open.size >= Challenges.CAP) this.open.delete(this.open.keys().next().value!);
     const c = b64u(randomBytes(32));
     this.open.set(c, this.now() + this.ttl);
     return c;
