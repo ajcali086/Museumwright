@@ -86,6 +86,21 @@ retired item's ID is never reissued. Words a machine read off a photograph
 `check:model` refuses a private record with a path into `public/`, or a copy
 of its file there.
 
+### The private register
+
+What the pack declares private (prices, values, locations, certificates,
+estate notes, provenance, condition, value history) is kept by the box in
+`private/register/<id>.enc`, never in the repository. Each file is sealed
+(AES-256-GCM) with a vault key that is itself wrapped by the owner's
+passcode, by a printed recovery code, and by one passcode for each other
+tier that may read. There is no operator-held key: lose the passcode and the
+recovery code and the values are gone. Tiers: **owner** (everything),
+**family or executor** (reads; sees the estate note only once the owner
+releases it), **appraiser** (the insurance report only), **operator** (runs
+the archive, never reaches values). `private/audit.log` is a hash chain of
+who, when and what kind of act, never a value. The desk locks after 15
+minutes idle, and listens on 127.0.0.1 unless started with `--host 0.0.0.0`.
+
 `"media_policy": "strip"` in `museum.json` makes `mw add` keep each image as
 received in `private/originals/` and publish a copy with no EXIF (GPS,
 camera, time), XMP, IPTC or text chunks; a JPEG keeps only its orientation.

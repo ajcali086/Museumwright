@@ -4,8 +4,8 @@ import { createMuseumServer } from "../../src/serve/server.ts";
 
 export type Box = { url: string; server: Server; dir: string; setupCode: string; state: string };
 
-export async function box(dir: string, state: string): Promise<Box> {
-  const { server, desk } = createMuseumServer({ museum: dir, state, quiet: true });
+export async function box(dir: string, state: string, more: { idleMs?: number } = {}): Promise<Box> {
+  const { server, desk } = createMuseumServer({ museum: dir, state, quiet: true, ...more });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, server, dir, setupCode: desk.setupCode, state };
 }

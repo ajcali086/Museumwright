@@ -1,0 +1,260 @@
+/**
+ * The private register's vault. What the pack keeps private (prices, values,
+ * locations, certificates, estate notes) is held here, encrypted at rest:
+ *
+ *   private/vault.json            the vault key, wrapped once per way in
+ *   private/register/<id>.enc     one sealed file per item (and _locations)
+ *   private/audit.log             who, when, what kind: never a value
+ *
+ * One random 256-bit vault key seals everything (AES-256-GCM, the file's own
+ * name bound in as associated data, so a file moved or swapped is refused).
+ * The key is never stored bare: it is wrapped by a key derived (scrypt) from
+ * the owner's passcode, again from a printed recovery code, and once for each
+ * other tier that may read values. There is no operator-held key: lose the
+ * passcode and the recovery code and the values are gone, by design.
+ *
+ * Every read fails closed: a wrong passcode, a tampered file, or a file for
+ * another item throws, and no partial data comes back.
+ */
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export class VaultError extends Error {}
+
+/** Tiers that hold a wrapped key. The operator never does. */
+export const KEYED_TIERS = ["family", "appraiser"] as const;
+export const TIERS = ["owner", "family", "appraiser", "operator"] as const;
+export type Tier = (typeof TIERS)[number];
+
+type Sealed = { v: 1; iv: string; tag: string; ct: string };
+type Wrap = { salt: string; sealed: Sealed };
+export type VaultFile = { v: 1; kdf: { N: number; r: number; p: number }; owner: Wrap; recovery: Wrap; tiers: Partial<Record<(typeof KEYED_TIERS)[number], Wrap>> };
+
+const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+const unb64 = (s: string) => Buffer.from(s, "base64");
+
+/** Test machines set MW_VAULT_FAST=1; a real vault stores the cost it was made with. */
+const defaultKdf = () => ({ N: process.env.MW_VAULT_FAST ? 2 ** 10 : 2 ** 15, r: 8, p: 1 });
+const derive = (secret: string, salt: string, k: VaultFile["kdf"]) =>
+  scryptSync(secret, unb64(salt), 32, { N: k.N, r: k.r, p: k.p, maxmem: 256 * 1024 * 1024 });
+
+export function seal(key: Buffer, aad: string, data: Uint8Array): Sealed {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", key, iv);
+  c.setAAD(Buffer.from(aad));
+  const ct = Buffer.concat([c.update(data), c.final()]);
+  return { v: 1, iv: b64(iv), tag: b64(c.getAuthTag()), ct: b64(ct) };
+}
+
+export function open(key: Buffer, aad: string, s: Sealed): Buffer {
+  try {
+    if (!s || s.v !== 1) throw new Error("format");
+    const d = createDecipheriv("aes-256-gcm", key, unb64(s.iv));
+    d.setAAD(Buffer.from(aad));
+    d.setAuthTag(unb64(s.tag));
+    return Buffer.concat([d.update(unb64(s.ct)), d.final()]);
+  } catch {
+    throw new VaultError("That didn't open: the passcode is wrong, or the file has been changed.");
+  }
+}
+
+const aadOf = (name: string, k: VaultFile["kdf"]) => `mw-vault-wrap:${name}:${k.N}.${k.r}.${k.p}`;
+const wrap = (name: string, secret: string, k: VaultFile["kdf"], vaultKey: Buffer): Wrap => {
+  const salt = b64(randomBytes(16));
+  return { salt, sealed: seal(derive(secret, salt, k), aadOf(name, k), vaultKey) };
+};
+const unwrap = (name: string, secret: string, k: VaultFile["kdf"], w: Wrap | undefined): Buffer => {
+  if (!w) throw new VaultError("That way in isn't set up.");
+  return open(derive(secret, w.salt, k), aadOf(name, k), w.sealed);
+};
+
+const vaultFile = (dir: string) => join(dir, "private/vault.json");
+export const vaultExists = (dir: string) => existsSync(vaultFile(dir));
+export const readVault = (dir: string): VaultFile => {
+  try {
+    return JSON.parse(readFileSync(vaultFile(dir), "utf8")) as VaultFile;
+  } catch {
+    throw new VaultError("The vault file can't be read.");
+  }
+};
+const writeAtomic = (path: string, data: string | Uint8Array) => {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, data, { mode: 0o600 });
+  renameSync(tmp, path);
+};
+const writeVault = (dir: string, v: VaultFile) => writeAtomic(vaultFile(dir), JSON.stringify(v, null, 2) + "\n");
+
+/** Twenty-four characters, no look-alikes, in six groups: printed once, kept on paper. */
+const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const normalizeRecovery = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+function newRecoveryCode() {
+  const bytes = randomBytes(24);
+  const chars = Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]);
+  return [0, 1, 2, 3, 4, 5].map((g) => chars.slice(g * 4, g * 4 + 4).join("")).join("-");
+}
+
+/** Make the vault: the owner's passcode and a fresh recovery code. The code is returned once and never stored. */
+export function createVault(dir: string, passcode: string): { key: Buffer; recovery: string } {
+  if (vaultExists(dir)) throw new VaultError("There is already a vault here.");
+  const key = randomBytes(32);
+  const kdf = defaultKdf();
+  const recovery = newRecoveryCode();
+  writeVault(dir, { v: 1, kdf, owner: wrap("owner", passcode, kdf, key), recovery: wrap("recovery", normalizeRecovery(recovery), kdf, key), tiers: {} });
+  return { key, recovery };
+}
+
+export const unlockOwner = (dir: string, passcode: string) => {
+  const v = readVault(dir);
+  return unwrap("owner", passcode, v.kdf, v.owner);
+};
+export const unlockRecovery = (dir: string, code: string) => {
+  const v = readVault(dir);
+  return unwrap("recovery", normalizeRecovery(code), v.kdf, v.recovery);
+};
+export const unlockTier = (dir: string, tier: (typeof KEYED_TIERS)[number], passcode: string) => {
+  const v = readVault(dir);
+  return unwrap(`tier:${tier}`, passcode, v.kdf, v.tiers[tier]);
+};
+export const tierHasKey = (dir: string, tier: string) => vaultExists(dir) && !!readVault(dir).tiers[tier as (typeof KEYED_TIERS)[number]];
+
+/** The owner, holding the key, lets another tier in with a passcode of its own. */
+export function setTier(dir: string, key: Buffer, tier: (typeof KEYED_TIERS)[number], passcode: string) {
+  const v = readVault(dir);
+  v.tiers[tier] = wrap(`tier:${tier}`, passcode, v.kdf, key);
+  writeVault(dir, v);
+}
+
+/** A new owner passcode, from the recovery code: the old passcode stops working, the data is untouched. */
+export function resetOwner(dir: string, key: Buffer, passcode: string) {
+  const v = readVault(dir);
+  v.owner = wrap("owner", passcode, v.kdf, key);
+  writeVault(dir, v);
+}
+
+/* ── the register ────────────────────────────────────────────────── */
+
+export type Register = {
+  fields: Record<string, string | number | boolean>;
+  provenance: { id: string; date: string; counterparty?: string; price?: number; note?: string }[];
+  condition: { date: string; note: string }[];
+  values: { date: string; amount: number; basis?: string }[];
+  estate_released?: boolean;
+};
+export const emptyRegister = (): Register => ({ fields: {}, provenance: [], condition: [], values: [] });
+
+const regFile = (dir: string, id: string) => {
+  if (!/^[\w-]+$/.test(id)) throw new VaultError("No such register.");
+  return join(dir, "private/register", `${id}.enc`);
+};
+const regAad = (id: string) => `mw-register:${id}`;
+
+export function readRegister(dir: string, key: Buffer, id: string): Register {
+  const f = regFile(dir, id);
+  if (!existsSync(f)) return emptyRegister();
+  return JSON.parse(open(key, regAad(id), JSON.parse(readFileSync(f, "utf8")) as Sealed).toString("utf8")) as Register;
+}
+export function writeRegister(dir: string, key: Buffer, id: string, r: Register) {
+  writeAtomic(regFile(dir, id), JSON.stringify(seal(key, regAad(id), Buffer.from(JSON.stringify(r)))));
+}
+export const registerIds = (dir: string) => {
+  const d = join(dir, "private/register");
+  return existsSync(d) ? readdirSync(d).filter((f) => f.endsWith(".enc")).map((f) => f.slice(0, -4)) : [];
+};
+
+/** Places an item can be kept: records of the private store, created here, never in the repository. */
+export type Location = { id: string; name: string; detail?: string };
+export const readLocations = (dir: string, key: Buffer): Location[] => {
+  const f = regFile(dir, "_locations");
+  return existsSync(f) ? (JSON.parse(open(key, regAad("_locations"), JSON.parse(readFileSync(f, "utf8")) as Sealed).toString("utf8")) as Location[]) : [];
+};
+export const writeLocations = (dir: string, key: Buffer, l: Location[]) =>
+  writeAtomic(regFile(dir, "_locations"), JSON.stringify(seal(key, regAad("_locations"), Buffer.from(JSON.stringify(l)))));
+
+/* ── the audit log ───────────────────────────────────────────────── */
+
+export type AuditEntry = { t: string; who: string; tier: string; action: string; item?: string; field?: string; prev: string; hash: string };
+const auditFile = (dir: string) => join(dir, "private/audit.log");
+const lastHash = (dir: string) => {
+  if (!existsSync(auditFile(dir))) return "0".repeat(64);
+  const lines = readFileSync(auditFile(dir), "utf8").trim().split("\n");
+  return (JSON.parse(lines[lines.length - 1]) as AuditEntry).hash;
+};
+
+/** Who, when, what kind of act, on which item and which field: never a value. Each line commits to the one before it. */
+export function audit(dir: string, e: { who: string; tier: string; action: string; item?: string; field?: string }) {
+  const base = { t: new Date().toISOString(), who: e.who.slice(0, 80), tier: e.tier, action: e.action, ...(e.item ? { item: e.item } : {}), ...(e.field ? { field: e.field } : {}), prev: lastHash(dir) };
+  const hash = createHash("sha256").update(JSON.stringify(base)).digest("hex");
+  mkdirSync(join(dir, "private"), { recursive: true });
+  appendFileSync(auditFile(dir), JSON.stringify({ ...base, hash }) + "\n", { mode: 0o600 });
+}
+export function readAudit(dir: string): { entries: AuditEntry[]; intact: boolean } {
+  if (!existsSync(auditFile(dir))) return { entries: [], intact: true };
+  const entries = readFileSync(auditFile(dir), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as AuditEntry);
+  let prev = "0".repeat(64);
+  let intact = true;
+  for (const { hash, ...rest } of entries) {
+    if (rest.prev !== prev || createHash("sha256").update(JSON.stringify(rest)).digest("hex") !== hash) intact = false;
+    prev = hash;
+  }
+  return { entries, intact };
+}
+
+/* ── the encrypted backup ────────────────────────────────────────── */
+
+const MAGIC = "MWBACKUP1\n";
+const PARTS = ["private/media", "private/register", "private/audit.log"];
+
+function filesUnder(dir: string, rel: string): string[] {
+  const p = join(dir, rel);
+  if (!existsSync(p)) return [];
+  if (!statSync(p).isDirectory()) return [rel];
+  return readdirSync(p).sort().flatMap((f) => filesUnder(dir, `${rel}/${f}`));
+}
+
+/**
+ * Everything private, in one sealed file: the photographs, the register, the
+ * audit log. The vault's wrapped keys travel in the clear header (they are
+ * useless without the passcode or the recovery code), so the file opens on a
+ * fresh machine with nothing else. Without either, it reveals nothing but its size.
+ */
+export function makeBackup(dir: string, key: Buffer): Buffer {
+  const parts: Buffer[] = [];
+  for (const rel of PARTS.flatMap((r) => filesUnder(dir, r))) {
+    const bytes = readFileSync(join(dir, rel));
+    const head = Buffer.alloc(12 + Buffer.byteLength(rel));
+    head.writeUInt32BE(Buffer.byteLength(rel), 0);
+    head.write(rel, 4);
+    head.writeBigUInt64BE(BigInt(bytes.length), 4 + Buffer.byteLength(rel));
+    parts.push(head, bytes);
+  }
+  const vault = readFileSync(vaultFile(dir));
+  const sealed = seal(key, "mw-backup", Buffer.concat(parts));
+  const v = Buffer.alloc(4);
+  v.writeUInt32BE(vault.length, 0);
+  return Buffer.concat([Buffer.from(MAGIC), v, vault, Buffer.from(JSON.stringify(sealed))]);
+}
+
+/** Restore into `dir`, with the owner's passcode or the recovery code. Nothing is written unless the whole file opens. */
+export function restoreBackup(file: Buffer, dir: string, secret: { passcode?: string; recovery?: string }) {
+  if (file.subarray(0, MAGIC.length).toString() !== MAGIC) throw new VaultError("That isn't a Museumwright backup.");
+  const n = file.readUInt32BE(MAGIC.length);
+  const vaultBytes = file.subarray(MAGIC.length + 4, MAGIC.length + 4 + n);
+  const v = JSON.parse(vaultBytes.toString("utf8")) as VaultFile;
+  const key = secret.recovery ? unwrap("recovery", normalizeRecovery(secret.recovery), v.kdf, v.recovery) : unwrap("owner", secret.passcode ?? "", v.kdf, v.owner);
+  const plain = open(key, "mw-backup", JSON.parse(file.subarray(MAGIC.length + 4 + n).toString("utf8")) as Sealed);
+  const out: { rel: string; bytes: Buffer }[] = [];
+  for (let at = 0; at < plain.length; ) {
+    const len = plain.readUInt32BE(at);
+    const rel = plain.subarray(at + 4, at + 4 + len).toString();
+    const size = Number(plain.readBigUInt64BE(at + 4 + len));
+    if (!PARTS.some((p) => rel === p || rel.startsWith(`${p}/`)) || rel.includes("..")) throw new VaultError("The backup names a file it should not.");
+    out.push({ rel, bytes: plain.subarray(at + 12 + len, at + 12 + len + size) });
+    at += 12 + len + size;
+  }
+  if (vaultExists(dir)) throw new VaultError("There is already a vault here; restore into an empty folder.");
+  writeAtomic(vaultFile(dir), vaultBytes);
+  for (const f of out) writeAtomic(join(dir, f.rel), f.bytes);
+  return { files: out.length, key };
+}

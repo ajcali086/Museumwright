@@ -11,9 +11,12 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypt
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { resetOwner, unlockOwner, unlockRecovery, unlockTier, vaultExists, VaultError, type Tier } from "../vault.ts";
 
 export type DeskState = {
   passcode?: { salt: string; hash: string };
+  /** The other ways in, one passcode each: family or executor, appraiser, operator. The owner's is `passcode`. */
+  tiers?: Partial<Record<"family" | "appraiser" | "operator", { salt: string; hash: string }>>;
   /** The GitHub side, when the web is there: owner/name (or any git URL) and a token. */
   remote?: { repo: string; token?: string };
 };
@@ -31,11 +34,14 @@ const hashOf = (passcode: string, salt: string) => scryptSync(passcode, salt, 32
 export class Desk {
   readonly dir: string;
   readonly setupCode: string;
-  private sessions = new Map<string, { name: string; until: number }>();
+  private sessions = new Map<string, { name: string; tier: Tier; key?: Buffer; until: number; last: number }>();
   private failures = 0;
+  /** A desk left alone this long locks: the session, and the vault key it held, are forgotten. */
+  readonly idleMs: number;
 
-  constructor(dir: string) {
+  constructor(dir: string, opts: { idleMs?: number } = {}) {
     this.dir = dir;
+    this.idleMs = opts.idleMs ?? 15 * 60_000;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     // Four groups of four, no look-alikes: read off a console, typed on a phone.
     const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -60,46 +66,110 @@ export class Desk {
   }
 
   /** First run: the setup code from the console, and the passcode to keep. */
-  setUp(code: string, passcode: string, name: string): string {
+  setUp(code: string, passcode: string, name: string, museum?: string): string {
     if (this.configured) throw new DeskError(409, "The desk already has a passcode. Sign in.");
     const typed = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (typed !== this.setupCode.replace(/-/g, "")) throw new DeskError(403, "That isn't the setup code this server printed when it started.");
     if (passcode.length < 8) throw new DeskError(400, "A passcode needs at least eight characters.");
     const salt = randomBytes(16).toString("hex");
     this.write({ ...this.read(), passcode: { salt, hash: hashOf(passcode, salt) } });
-    return this.open(name);
+    return this.open(name, "owner", museum && vaultExists(museum) ? this.keyFor(museum, "owner", passcode) : undefined);
   }
 
-  async signIn(passcode: string, name: string): Promise<string> {
+  private keyFor(museum: string, tier: Tier, passcode: string): Buffer | undefined {
+    try {
+      return tier === "owner" ? unlockOwner(museum, passcode) : tier === "family" || tier === "appraiser" ? unlockTier(museum, tier, passcode) : undefined;
+    } catch (e) {
+      if (e instanceof VaultError) return undefined;
+      throw e;
+    }
+  }
+
+  isOwnerPasscode(passcode: string): boolean {
     const p = this.read().passcode;
-    if (!p) throw new DeskError(409, "The desk has no passcode yet. Use the setup code.");
+    return !!p && timingSafeEqual(Buffer.from(hashOf(passcode, p.salt), "hex"), Buffer.from(p.hash, "hex"));
+  }
+
+  /** The tier a passcode opens: the owner's, or one of the other ways in. */
+  private tierOf(passcode: string): Tier | undefined {
+    const st = this.read();
+    const match = (h?: { salt: string; hash: string }) => !!h && timingSafeEqual(Buffer.from(hashOf(passcode, h.salt), "hex"), Buffer.from(h.hash, "hex"));
+    if (match(st.passcode)) return "owner";
+    for (const t of ["family", "appraiser", "operator"] as const) if (match(st.tiers?.[t])) return t;
+    return undefined;
+  }
+
+  async signIn(passcode: string, name: string, museum?: string): Promise<string> {
+    if (!this.read().passcode) throw new DeskError(409, "The desk has no passcode yet. Use the setup code.");
     // Slower after each miss, so a passcode can't be guessed at speed.
     if (this.failures) await new Promise((r) => setTimeout(r, Math.min(5000, 250 * 2 ** this.failures)));
-    const ok = timingSafeEqual(Buffer.from(hashOf(passcode, p.salt), "hex"), Buffer.from(p.hash, "hex"));
-    if (!ok) {
+    const tier = this.tierOf(passcode);
+    if (!tier) {
       this.failures++;
       throw new DeskError(403, "Wrong passcode.");
     }
     this.failures = 0;
-    return this.open(name);
+    return this.open(name, tier, museum && vaultExists(museum) ? this.keyFor(museum, tier, passcode) : undefined);
   }
 
-  private open(name: string): string {
+  /** Another tier's passcode, set by the owner; it must differ from every other, or it would open the wrong door. */
+  setTierPasscode(tier: "family" | "appraiser" | "operator", passcode: string) {
+    if (passcode.length < 8) throw new DeskError(400, "A passcode needs at least eight characters.");
+    if (this.tierOf(passcode)) throw new DeskError(409, "That passcode is already in use. Each way in needs its own.");
+    const salt = randomBytes(16).toString("hex");
+    const st = this.read();
+    this.write({ ...st, tiers: { ...st.tiers, [tier]: { salt, hash: hashOf(passcode, salt) } } });
+  }
+
+  /** The recovery code stands in for a lost passcode: a new one is set, and the desk opens as the owner. */
+  recover(museum: string, code: string, passcode: string, name: string, setupCode: string): string {
+    if (passcode.length < 8) throw new DeskError(400, "A passcode needs at least eight characters.");
+    if (!this.configured && setupCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "") !== this.setupCode.replace(/-/g, "")) throw new DeskError(403, "That isn't the setup code this server printed when it started.");
+    let key: Buffer;
+    try {
+      key = unlockRecovery(museum, code);
+    } catch {
+      this.failures++;
+      throw new DeskError(403, "That recovery code doesn't open this vault.");
+    }
+    resetOwner(museum, key, passcode);
+    const salt = randomBytes(16).toString("hex");
+    this.write({ ...this.read(), passcode: { salt, hash: hashOf(passcode, salt) } });
+    return this.open(name, "owner", key);
+  }
+
+  private open(name: string, tier: Tier = "owner", key?: Buffer): string {
     const who = name.trim();
     if (!who) throw new DeskError(400, "Say who is at the desk: decisions are recorded under that name.");
     const token = randomBytes(32).toString("base64url");
-    this.sessions.set(token, { name: who.slice(0, 80), until: Date.now() + 12 * 3600_000 });
+    this.sessions.set(token, { name: who.slice(0, 80), tier, key, until: Date.now() + 12 * 3600_000, last: Date.now() });
     return token;
   }
 
-  who(token: string | undefined): string | undefined {
+  private live(token: string | undefined) {
     const s = token ? this.sessions.get(token) : undefined;
     if (!s) return undefined;
-    if (s.until < Date.now()) {
+    if (s.until < Date.now() || Date.now() - s.last > this.idleMs) {
       this.sessions.delete(token!);
       return undefined;
     }
-    return s.name;
+    s.last = Date.now();
+    return s;
+  }
+
+  who(token: string | undefined): string | undefined {
+    return this.live(token)?.name;
+  }
+  tier(token: string | undefined): Tier | undefined {
+    return this.live(token)?.tier;
+  }
+  /** The vault key this session holds, if it signed in with a passcode that opens one. Memory only. */
+  key(token: string | undefined): Buffer | undefined {
+    return this.live(token)?.key;
+  }
+  setKey(token: string | undefined, key: Buffer) {
+    const s = this.live(token);
+    if (s) s.key = key;
   }
 
   signOut(token: string | undefined) {
