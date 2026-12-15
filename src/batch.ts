@@ -12,6 +12,7 @@ import { basename, extname, join, relative, resolve } from "node:path";
 import { ocrAvailable, readWords } from "./ocr.ts";
 import { museumIntake, museumWantsOcr, packFor } from "./pack.ts";
 import { attach, clearOpenFieldProposals, itemHolding, itemsIn } from "./items.ts";
+import { canSealMedia } from "./vault.ts";
 import { readPdf } from "./pdf.ts";
 import { documentItem, imageItem, itemItem, logItem, type Provenance } from "./records.ts";
 import { commit, type Item, type Outcome } from "./repo.ts";
@@ -31,7 +32,7 @@ function walk(dir: string): string[] {
     });
 }
 
-export type BatchOptions = { skipLog?: boolean; propose?: boolean; modelUrl?: string; kinds?: Kind[]; /** An item to attach every photograph to (its back, a detail) instead of making new items. */ attach?: string };
+export type BatchOptions = { skipLog?: boolean; propose?: boolean; modelUrl?: string; kinds?: Kind[]; /** The vault key this desk session holds, if any: needed only to add a photograph to an item that is shown. */ key?: Buffer; /** An item to attach every photograph to (its back, a detail) instead of making new items. */ attach?: string };
 
 export async function batch(dir: string, folder: string, opts: BatchOptions, log: RunLog): Promise<Outcome> {
   const at = runInstant();
@@ -45,6 +46,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   const seen = new Set<string>();
   const titles = new Map<string, string>();
   const asItems = museumIntake(dir) === "item" || opts.attach !== undefined;
+  if (asItems && !canSealMedia(dir)) throw new Error("Photographs are sealed as they are kept, and this museum has no sealed storage yet: the owner signs in once to turn it on.");
   const attaching: { bytes: Uint8Array; ext: string; hash: string; words?: string }[] = [];
 
   for (const path of walk(root)) {
@@ -125,7 +127,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   if (asItems) for (const l of skipped) log.say(`  skipped ${l}`);
   if (opts.attach) {
     clearOpenFieldProposals(dir, opts.attach);
-    const done = attach(dir, opts.attach, attaching);
+    const done = attach(dir, opts.attach, attaching, opts.key);
     log.say(`  ${done.added} photographs attached to ${opts.attach}${done.skipped ? `, ${done.skipped} already there` : ""}`);
     // The item's spans now include every photograph's words, so what the machine proposes is checked against all of them.
     const item = itemsIn(dir).find((r) => r.id === opts.attach)!;

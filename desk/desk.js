@@ -155,6 +155,7 @@ function gate(configured) {
     const r = await call(configured ? "login" : "setup", Object.fromEntries(f));
     if (r.ok === false) return say(r);
     notice.hidden = true;
+    if (r.recovery) return view.replaceChildren(h("h1", {}, "One thing before you start"), recoveryCard(r.recovery, () => refresh()));
     await refresh();
   });
   view.className = "narrow";
@@ -606,6 +607,33 @@ function itemPage(id) {
 
 /* ── The register: switching it on, who may come in, backup, the log ── */
 
+/** The recovery code, shown once: printed, then kept off this computer. */
+function recoveryCard(code, done) {
+  return h("div", { class: "card recovery" },
+    h("h2", {}, "Your recovery code"),
+    h("p", { class: "mono big-code" }, code),
+    h("p", {}, "Your photographs and private details are sealed with a key made from your passcode. This code is the only other way to open them."),
+    h("p", { class: "warn" }, "This is the only time it is shown. Print it now and keep it somewhere safe. If you lose both your passcode and this code, the private details cannot be opened by anyone."),
+    h("div", { class: "actions" }, h("button", { type: "button", class: "primary", onclick: () => window.print() }, "Print"), h("button", { type: "button", onclick: done }, "I have kept it safe")));
+}
+
+function passcodeForm() {
+  const f = h("form", { class: "inline passcode" },
+    h("label", { class: "field" }, h("span", {}, "Current passcode"), h("input", { type: "password", name: "current", required: true, autocomplete: "current-password" })),
+    h("label", { class: "field" }, h("span", {}, "New passcode (eight or more)"), h("input", { type: "password", name: "next", required: true, minlength: "8", autocomplete: "new-password" })),
+    h("label", { class: "field" }, h("span", {}, "New passcode again"), h("input", { type: "password", name: "again", required: true, autocomplete: "new-password" })),
+    h("button", { type: "submit" }, "Change passcode"));
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    if (d.next !== d.again) return say({ ok: false, refusal: "The two new passcodes don't match." });
+    const r = await call("passcode-change", { current: d.current, next: d.next });
+    say(r.ok === false ? r : { ok: true, summary: "Passcode changed. The recovery code is unchanged." });
+    if (r.ok !== false) f.reset();
+  });
+  return h("div", {}, h("h3", {}, "Change your passcode"), f);
+}
+
 function registerDesk() {
   if (S.tier !== "owner") return [h("p", { class: "quiet" }, "The register is the owner's to manage.")];
   const v = S.vault ?? {};
@@ -622,11 +650,7 @@ function registerDesk() {
       e.preventDefault();
       const r = await call("vault-init", Object.fromEntries(new FormData(f)));
       if (r.ok === false) return say(r);
-      f.replaceWith(h("div", { class: "card recovery" },
-        h("h2", {}, "Your recovery code"),
-        h("p", { class: "mono big-code" }, r.recovery),
-        h("p", { class: "warn" }, "This is the only time it is shown. Print it now. Without it and without your passcode, the private details cannot be opened."),
-        h("div", { class: "actions" }, h("button", { type: "button", class: "primary", onclick: () => window.print() }, "Print"), h("a", { class: "button", href: "#/register", onclick: () => setTimeout(() => refresh(false), 0) }, "I have kept it safe"))));
+      f.replaceWith(recoveryCard(r.recovery, () => refresh(false)));
     });
     out.push(f);
     return out;
@@ -659,7 +683,7 @@ function registerDesk() {
     tiers.append(f);
   }
   out.push(tiers, h("div", { class: "card" }, h("h2", {}, "This desk"), h("p", { class: "meta" }, "It listens on this computer only. To let a phone in, restart it with  mw desk --host 0.0.0.0  and only on a network you trust. It locks itself after 15 minutes idle."),
-    h("button", { type: "button", onclick: async () => { await call("lock", {}); S = null; await refresh(); } }, "Lock now")), recoverBox);
+    h("button", { type: "button", onclick: async () => { await call("lock", {}); S = null; await refresh(); } }, "Lock now"), passcodeForm()), recoverBox);
   const log = h("div", { class: "card" }, h("h2", {}, "Access log"), h("p", { class: "meta" }, "Who did what, and when. It never records a value."));
   out.push(log);
   call("audit").then((a) => {

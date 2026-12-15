@@ -16,8 +16,8 @@
  * Every read fails closed: a wrong passcode, a tampered file, or a file for
  * another item throws, and no partial data comes back.
  */
-import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, scryptSync, type KeyObject } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export class VaultError extends Error {}
@@ -29,7 +29,17 @@ export type Tier = (typeof TIERS)[number];
 
 type Sealed = { v: 1; iv: string; tag: string; ct: string };
 type Wrap = { salt: string; sealed: Sealed };
-export type VaultFile = { v: 1; kdf: { N: number; r: number; p: number }; owner: Wrap; recovery: Wrap; tiers: Partial<Record<(typeof KEYED_TIERS)[number], Wrap>> };
+export type VaultFile = {
+  v: 1;
+  kdf: { N: number; r: number; p: number };
+  owner: Wrap;
+  /** Present only while the owner's passcode is being changed: the new wrap, beside the old, until the change is complete. */
+  owner_next?: Wrap;
+  recovery: Wrap;
+  tiers: Partial<Record<(typeof KEYED_TIERS)[number], Wrap>>;
+  /** Photographs are sealed to this public key, so anyone at the desk can add one; only the vault key opens them. */
+  media?: { pub: string; priv: Sealed };
+};
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
 const unb64 = (s: string) => Buffer.from(s, "base64");
@@ -101,14 +111,35 @@ export function createVault(dir: string, passcode: string): { key: Buffer; recov
   const key = randomBytes(32);
   const kdf = defaultKdf();
   const recovery = newRecoveryCode();
-  writeVault(dir, { v: 1, kdf, owner: wrap("owner", passcode, kdf, key), recovery: wrap("recovery", normalizeRecovery(recovery), kdf, key), tiers: {} });
+  writeVault(dir, { v: 1, kdf, owner: wrap("owner", passcode, kdf, key), recovery: wrap("recovery", normalizeRecovery(recovery), kdf, key), tiers: {}, media: newMediaKeys(key) });
   return { key, recovery };
 }
 
 export const unlockOwner = (dir: string, passcode: string) => {
   const v = readVault(dir);
-  return unwrap("owner", passcode, v.kdf, v.owner);
+  try {
+    return unwrap("owner", passcode, v.kdf, v.owner);
+  } catch (e) {
+    // A passcode change interrupted after the desk took the new one: the new wrap is already beside the old.
+    if (v.owner_next) return unwrap("owner", passcode, v.kdf, v.owner_next);
+    throw e;
+  }
 };
+
+/** Step 1 of a passcode change: the new wrap goes in beside the old, so either passcode still opens the vault. */
+export function stageOwner(dir: string, key: Buffer, passcode: string) {
+  const v = readVault(dir);
+  v.owner_next = wrap("owner", passcode, v.kdf, key);
+  writeVault(dir, v);
+}
+/** Step 3: the new wrap becomes the only one. Safe to run again. */
+export function promoteOwner(dir: string) {
+  const v = readVault(dir);
+  if (!v.owner_next) return;
+  v.owner = v.owner_next;
+  delete v.owner_next;
+  writeVault(dir, v);
+}
 export const unlockRecovery = (dir: string, code: string) => {
   const v = readVault(dir);
   return unwrap("recovery", normalizeRecovery(code), v.kdf, v.recovery);
@@ -257,4 +288,106 @@ export function restoreBackup(file: Buffer, dir: string, secret: { passcode?: st
   writeAtomic(vaultFile(dir), vaultBytes);
   for (const f of out) writeAtomic(join(dir, f.rel), f.bytes);
   return { files: out.length, key };
+}
+
+/* ── sealed photographs ──────────────────────────────────────────── */
+
+/**
+ * A photograph in private/media is a sealed box: an ephemeral X25519 key
+ * agrees a one-use AES-256-GCM key with the vault's media public key. Sealing
+ * needs only the public key, so adding a photograph never needs the vault
+ * unlocked; opening one needs the vault key (which opens the media private
+ * key). The file keeps its name, so records and the check don't change; a
+ * magic header tells a sealed file from a plaintext one left by an older
+ * version, which unlocking migrates in place.
+ */
+const MEDIA_MAGIC = Buffer.from("MWSEAL1\n");
+const SPKI_X25519 = Buffer.from("302a300506032b656e032100", "hex");
+export const isSealed = (b: Uint8Array) => Buffer.from(b.subarray(0, MEDIA_MAGIC.length)).equals(MEDIA_MAGIC);
+
+function newMediaKeys(vaultKey: Buffer): NonNullable<VaultFile["media"]> {
+  const { publicKey, privateKey } = generateKeyPairSync("x25519");
+  return {
+    pub: b64(publicKey.export({ type: "spki", format: "der" }).subarray(-32)),
+    priv: seal(vaultKey, "mw-media-priv", privateKey.export({ type: "pkcs8", format: "der" })),
+  };
+}
+/** A vault made before photographs were sealed gets its media keys the first time it is opened. */
+export function ensureMediaKeys(dir: string, vaultKey: Buffer) {
+  const v = readVault(dir);
+  if (v.media) return;
+  v.media = newMediaKeys(vaultKey);
+  writeVault(dir, v);
+}
+export const canSealMedia = (dir: string) => vaultExists(dir) && !!readVault(dir).media;
+
+const pubOf = (raw: Buffer): KeyObject => createPublicKey({ key: Buffer.concat([SPKI_X25519, raw]), format: "der", type: "spki" });
+const mediaKey = (shared: Buffer, epk: Buffer, pub: Buffer) => Buffer.from(hkdfSync("sha256", shared, Buffer.concat([epk, pub]), "mw-media", 32));
+
+export function sealMedia(dir: string, bytes: Uint8Array): Buffer {
+  const m = canSealMedia(dir) ? readVault(dir).media! : undefined;
+  if (!m) throw new VaultError("Photographs are sealed before they are kept, and this museum has no sealed storage yet: the owner signs in once to turn it on.");
+  const pub = unb64(m.pub);
+  const eph = generateKeyPairSync("x25519");
+  const epk = eph.publicKey.export({ type: "spki", format: "der" }).subarray(-32);
+  const key = mediaKey(diffieHellman({ privateKey: eph.privateKey, publicKey: pubOf(pub) }), epk, pub);
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", key, iv);
+  c.setAAD(MEDIA_MAGIC);
+  const ct = Buffer.concat([c.update(bytes), c.final()]);
+  return Buffer.concat([MEDIA_MAGIC, epk, iv, c.getAuthTag(), ct]);
+}
+
+export function openMedia(dir: string, vaultKey: Buffer, sealed: Uint8Array): Buffer {
+  const v = readVault(dir);
+  if (!v.media || !isSealed(sealed)) throw new VaultError("That photograph isn't sealed with this vault.");
+  const b = Buffer.from(sealed);
+  const o = MEDIA_MAGIC.length;
+  const epk = b.subarray(o, o + 32);
+  const iv = b.subarray(o + 32, o + 44);
+  const tag = b.subarray(o + 44, o + 60);
+  const priv = createPrivateKey({ key: open(vaultKey, "mw-media-priv", v.media.priv), format: "der", type: "pkcs8" });
+  const key = mediaKey(diffieHellman({ privateKey: priv, publicKey: pubOf(epk) }), epk, unb64(v.media.pub));
+  try {
+    const d = createDecipheriv("aes-256-gcm", key, iv);
+    d.setAAD(MEDIA_MAGIC);
+    d.setAuthTag(tag);
+    return Buffer.concat([d.update(b.subarray(o + 60)), d.final()]);
+  } catch {
+    throw new VaultError("That photograph didn't open: it has been changed.");
+  }
+}
+
+/** A photograph kept under private/, sealed, written whole or not at all. */
+export function writeMedia(dir: string, rel: string, bytes: Uint8Array) {
+  writeAtomic(join(dir, rel), sealMedia(dir, bytes));
+}
+export function readMedia(dir: string, vaultKey: Buffer, rel: string): Buffer {
+  return openMedia(dir, vaultKey, readFileSync(join(dir, rel)));
+}
+
+/**
+ * Seal every plaintext photograph under private/media, in place. Each file is
+ * replaced by rename, so at every instant it is whole: the old plaintext or
+ * the new sealed one, never half. A file already sealed is left alone, so it
+ * can run again after an interruption, and on every unlock.
+ */
+export function migrateMedia(dir: string, vaultKey: Buffer, opts: { stopAfter?: number } = {}): number {
+  const folder = join(dir, "private/media");
+  if (!existsSync(folder)) return 0;
+  ensureMediaKeys(dir, vaultKey);
+  let done = 0;
+  for (const f of readdirSync(folder)) {
+    const path = join(folder, f);
+    if (f.endsWith(".tmp")) {
+      rmSync(path, { force: true });
+      continue;
+    }
+    const bytes = readFileSync(path);
+    if (isSealed(bytes)) continue;
+    writeAtomic(path, sealMedia(dir, bytes));
+    done++;
+    if (opts.stopAfter !== undefined && done >= opts.stopAfter) throw new VaultError("interrupted (test)");
+  }
+  return done;
 }

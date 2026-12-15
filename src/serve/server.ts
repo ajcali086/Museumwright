@@ -18,7 +18,7 @@ import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
 import { pair, setVisibility } from "../items.ts";
-import { audit, createVault, makeBackup, readAudit, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { audit, createVault, ensureMediaKeys, makeBackup, migrateMedia, openMedia, promoteOwner, readAudit, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
 import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
 import { museumIntake, packFor } from "../pack.ts";
@@ -127,10 +127,13 @@ export function createMuseumServer(opts: ServeOptions) {
   }
 
   /** The whole desk, as one read: what the curator sees on every screen. */
-  function state(who: string) {
+  function state(who: string, keyed = true) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
     const m = readMuseum(dir);
     const text = spans(m.records);
+    // Without the vault key (the operator), words read off a photograph and the photographs themselves stay closed.
+    const machine = new Set(keyed ? [] : m.records.flatMap((r) => (r.passages ?? []).filter((p) => (p as { machine_read?: boolean }).machine_read).map((p) => `${r.id}#${p.id}`)));
+    const seen = (key: string, t: string | undefined | null) => (machine.has(key) ? null : t ?? null);
     const byId = new Map(m.records.map((r) => [r.id, r]));
     const anchored = new Set(m.entities.flatMap((e) => e.anchors ?? []));
     const s = desk.read();
@@ -145,14 +148,14 @@ export function createMuseumServer(opts: ServeOptions) {
           const span = text.get(x.target);
           return {
             ...x,
-            span: { key: x.target, text: span ?? null, record: rid, recordTitle: byId.get(rid)?.title ?? null, kind: x.target.startsWith("plate:") ? "caption" : "passage" },
+            span: { key: x.target, text: seen(x.target, span), record: rid, recordTitle: byId.get(rid)?.title ?? null, kind: x.target.startsWith("plate:") ? "caption" : "passage" },
             holds: x.kind === "name" ? span !== undefined && span.includes(x.proposed_text) : ((x as { cites?: { span: string; quote: string }[] }).cites ?? []).every((ct) => !!text.get(ct.span)?.includes(ct.quote)),
-            citations: ((x as { cites?: { span: string; quote: string }[] }).cites ?? []).map((ct) => ({ ...ct, text: text.get(ct.span) ?? null, record: spanRecord(ct.span), recordTitle: byId.get(spanRecord(ct.span))?.title ?? null })),
+            citations: ((x as { cites?: { span: string; quote: string }[] }).cites ?? []).map((ct) => ({ ...ct, text: seen(ct.span, text.get(ct.span)), record: spanRecord(ct.span), recordTitle: byId.get(spanRecord(ct.span))?.title ?? null })),
           };
         })
         .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || a.id.localeCompare(b.id, "en", { numeric: true })),
       collector: museumIntake(dir) === "item",
-      records: m.records.map((r) => ({ ...r, passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
+      records: m.records.map((r) => ({ ...r, ...(keyed ? {} : { passages: (r.passages ?? []).filter((p) => !(p as { machine_read?: boolean }).machine_read) }), passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
@@ -189,6 +192,25 @@ export function createMuseumServer(opts: ServeOptions) {
     return apply(dir, plan, who);
   }
 
+  /** Whenever the vault key is in hand: give an older vault its media keys, and seal any photograph an older version left in the clear. */
+  function afterUnlock(key: Buffer | undefined) {
+    if (!key || !isMuseum(dir)) return;
+    try {
+      ensureMediaKeys(dir, key);
+      migrateMedia(dir, key);
+    } catch (e) {
+      if (!opts.quiet) console.error(`Sealing photographs: ${(e as Error).message}`);
+    }
+  }
+  /** A collection's photographs are sealed from the first one, so its vault is made when the owner first signs in with a passcode; the recovery code is shown once. */
+  function vaultForCollection(token: string, passcode: string): string | undefined {
+    if (!isMuseum(dir) || museumIntake(dir) !== "item" || vaultExists(dir) || desk.tier(token) !== "owner") return undefined;
+    const made = createVault(dir, passcode);
+    desk.setKey(token, made.key);
+    audit(dir, { who: desk.who(token) ?? "owner", tier: "owner", action: "vault-created" });
+    return made.recovery;
+  }
+
   /** Who may reach what. The operator runs the archive but never the register; the family reads; the appraiser gets one report. */
   function allowed(tier: string, method: string, path: string): boolean {
     if (path === "logout" || path === "session" || path === "lock") return true;
@@ -200,7 +222,7 @@ export function createMuseumServer(opts: ServeOptions) {
 
   /** The vault and the register: opened with the key this session holds, every act on the audit log. */
   function registerRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
-    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf"];
+    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf", "passcode-change"];
     if (!route.includes(path)) return undefined;
     return (async () => {
       needMuseum();
@@ -251,8 +273,14 @@ export function createMuseumServer(opts: ServeOptions) {
             if (!desk.isOwnerPasscode(pass)) throw new DeskError(403, "That isn't the owner passcode.");
             const made = createVault(dir, pass);
             desk.setKey(token, made.key);
+            afterUnlock(made.key);
             logged("vault-created");
             return send(res, 200, { ok: true, recovery: made.recovery });
+          }
+          if (path === "passcode-change") {
+            desk.changePasscode(dir, str(b.current, "your current passcode"), str(b.next, "a new passcode"));
+            logged("passcode-changed");
+            return send(res, 200, { ok: true });
           }
           const key = keyed();
           if (path === "tier-set") {
@@ -314,20 +342,25 @@ export function createMuseumServer(opts: ServeOptions) {
     if (path === "setup" && method === "POST") {
       const b = await readJson(req);
       const t = desk.setUp(str(b.code, "the setup code"), str(b.passcode, "a passcode"), str(b.name, "your name"), dir);
+      const recovery = vaultForCollection(t, String(b.passcode));
+      afterUnlock(desk.key(t));
       setCookie(res, t, 12 * 3600);
-      return send(res, 200, { ok: true });
+      return send(res, 200, { ok: true, ...(recovery ? { recovery } : {}) });
     }
     if (path === "login" && method === "POST") {
       const b = await readJson(req);
       const t = await desk.signIn(str(b.passcode, "the passcode"), str(b.name, "your name"), dir);
+      const recovery = vaultForCollection(t, String(b.passcode));
+      afterUnlock(desk.key(t));
       if (vaultExists(dir)) audit(dir, { who: String(b.name).slice(0, 80), tier: desk.tier(t) ?? "?", action: "sign-in" });
       setCookie(res, t, 12 * 3600);
-      return send(res, 200, { ok: true });
+      return send(res, 200, { ok: true, ...(recovery ? { recovery } : {}) });
     }
     if (path === "recover" && method === "POST") {
       const b = await readJson(req);
       if (!vaultExists(dir)) throw new DeskError(404, "There is no vault here to recover.");
       const t = desk.recover(dir, str(b.code, "the recovery code"), str(b.passcode, "a new passcode"), str(b.name, "your name"), typeof b.setupCode === "string" ? b.setupCode : "");
+      afterUnlock(desk.key(t));
       audit(dir, { who: String(b.name).slice(0, 80), tier: "owner", action: "recovered-with-code" });
       setCookie(res, t, 12 * 3600);
       return send(res, 200, { ok: true });
@@ -345,12 +378,21 @@ export function createMuseumServer(opts: ServeOptions) {
     const reg = registerRoutes(req, res, path, method, token!, who, tier);
     if (reg) return reg;
 
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who), tier, pack: packFor(dir), vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir)), tier, pack: packFor(dir), vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null } });
     if (path === "media" && method === "GET") {
-      // A photograph of an item not shown: served to the signed-in desk only, from private/media and nowhere else.
+      // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
-      if (!/^private\/media\/[\w.-]+$/.test(p) || p.includes("..")) throw new DeskError(404, "No such photograph.");
-      return serveFile(res, dir, p, { "cache-control": "private, no-store" });
+      if (!/^private\/media\/[\w.-]+$/.test(p) || p.includes("..") || !existsSync(join(dir, p))) throw new DeskError(404, "No such photograph.");
+      const k = desk.key(token);
+      if (!k) throw new DeskError(423, "Photographs open only for a signed-in owner or family member.");
+      let bytes: Buffer;
+      try {
+        bytes = openMedia(dir, k, readFileSync(join(dir, p)));
+      } catch (e) {
+        throw new DeskError(422, (e as Error).message);
+      }
+      res.writeHead(200, { "content-type": TYPES[extname(p).toLowerCase()] ?? "application/octet-stream", "cache-control": "private, no-store", ...SECURITY_HEADERS });
+      return void res.end(bytes);
     }
     if (path === "export" && method === "GET") {
       needMuseum();
@@ -448,7 +490,7 @@ export function createMuseumServer(opts: ServeOptions) {
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has uncommitted changes. Commit or discard them on the Sync desk first.");
             const log = new RunLog(true);
             try {
-              const out = await batch(dir, folder, { propose: b.propose === true, attach: typeof b.attach === "string" ? b.attach : undefined, modelUrl: opts.modelUrl || process.env.MW_MODEL_URL || DEFAULT_MODEL_URL }, log);
+              const out = await batch(dir, folder, { propose: b.propose === true, attach: typeof b.attach === "string" ? b.attach : undefined, key: desk.key(token), modelUrl: opts.modelUrl || process.env.MW_MODEL_URL || DEFAULT_MODEL_URL }, log);
               log.say(`claimed ${out.new.length} new IDs; ${out.unchanged.length} unchanged`);
               // A curator's word on a file ("what this is") is a dated note on its record, never its caption.
               const notes = (b.notes ?? {}) as Record<string, string>;
@@ -485,11 +527,11 @@ export function createMuseumServer(opts: ServeOptions) {
             needMuseum();
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has changes no commit holds. Commit or discard them on the Sync desk first.");
             try {
-              if (path === "pair") pair(dir, str(b.id, "the item"), str(b.into, "the item it joins"));
-              else setVisibility(dir, str(b.id, "the item"), str(b.visibility, "private, public or public-no-value"));
+              if (path === "pair") pair(dir, str(b.id, "the item"), str(b.into, "the item it joins"), desk.key(token));
+              else setVisibility(dir, str(b.id, "the item"), str(b.visibility, "private, public or public-no-value"), desk.key(token));
             } catch (e) {
               G.discard(dir);
-              throw new DeskError(422, (e as Error).message);
+              throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message);
             }
             return settle(dir, path === "pair" ? `Pair ${b.id} into ${b.into}` : `Show ${b.id} as ${b.visibility}`, who);
           }

@@ -169,3 +169,5 @@ table.plain { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.plain td { padding: 0.2rem 0.5rem; border-top: 1px solid var(--rule); }
 a.button { display: inline-block; padding: 0.4rem 0.9rem; border: 1px solid var(--rule); border-radius: 6px; text-decoration: none; }
 @media print { header.bar, #notice, nav, .actions { display: none !important; } .recovery { border: 2px solid #000; } }
+form.inline input, form.inline select { width: auto; flex: 1 1 12rem; }
+form.inline .field { flex: 1 1 12rem; }

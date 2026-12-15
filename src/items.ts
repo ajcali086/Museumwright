@@ -13,6 +13,7 @@ import { basename, join } from "node:path";
 import { stripMetadata, isStrippable } from "./media.ts";
 import { PRIVATE_MEDIA, UPLOADS } from "./repo.ts";
 import { runInstant } from "./util.ts";
+import { openMedia, VaultError, writeMedia } from "./vault.ts";
 
 export const VISIBILITIES = ["private", "public", "public-no-value"] as const;
 export type Visibility = (typeof VISIBILITIES)[number];
@@ -33,16 +34,18 @@ const hashesOf = (r: Rec) => (r.source?.bytes_hashes as string[] | undefined) ??
 const nameOf = (path: string) => basename(path);
 
 /** Point a record's media at the right folder for its visibility, making or removing public copies. */
-function sync(dir: string, r: Rec) {
+function sync(dir: string, r: Rec, key?: Buffer) {
   const shown = (r.visibility ?? "private") !== "private";
   const names = (r.media ?? []).map(nameOf);
   mkdirSync(join(dir, UPLOADS), { recursive: true });
   for (const name of names) {
     const copy = join(dir, UPLOADS, name);
     if (shown) {
-      const original = join(dir, PRIVATE_MEDIA, name);
+      // Showing opens the sealed original, which needs the vault key; the public copy is stripped.
+      if (!key) throw new VaultError("Showing an item opens its photographs, which only a signed-in owner can do.");
+      const original = openMedia(dir, key, readFileSync(join(dir, PRIVATE_MEDIA, name)));
       const ext = name.split(".").pop()!.toLowerCase();
-      writeFileSync(copy, isStrippable(ext) ? stripMetadata(new Uint8Array(readFileSync(original)), ext) : readFileSync(original));
+      writeFileSync(copy, isStrippable(ext) ? stripMetadata(new Uint8Array(original), ext) : original);
     } else rmSync(copy, { force: true });
   }
   r.media = names.map((n) => `${shown ? UPLOADS : PRIVATE_MEDIA}/${n}`);
@@ -61,7 +64,7 @@ export function itemsIn(dir: string): Rec[] {
 export const itemHolding = (dir: string, bytesHash: string) => itemsIn(dir).find((r) => hashesOf(r).includes(bytesHash));
 
 /** Attach photographs to an item: the next ones are its back or details. Returns the new spans' IDs. */
-export function attach(dir: string, id: string, parts: { bytes: Uint8Array; ext: string; hash: string; words?: string }[]): { added: number; skipped: number } {
+export function attach(dir: string, id: string, parts: { bytes: Uint8Array; ext: string; hash: string; words?: string }[], key?: Buffer): { added: number; skipped: number } {
   const r = read(dir, id);
   if (!isItem(r)) throw new Error(`${id} isn't an item.`);
   let added = 0;
@@ -73,30 +76,29 @@ export function attach(dir: string, id: string, parts: { bytes: Uint8Array; ext:
     }
     const n = (r.media ?? []).length + 1;
     const name = `${id}-${n}.${p.ext}`;
-    mkdirSync(join(dir, PRIVATE_MEDIA), { recursive: true });
-    writeFileSync(join(dir, PRIVATE_MEDIA, name), p.bytes);
+    writeMedia(dir, `${PRIVATE_MEDIA}/${name}`, p.bytes);
     r.media = [...(r.media ?? []), `${PRIVATE_MEDIA}/${name}`];
     if (p.words) r.passages = [...(r.passages ?? []), { id: `ocr-${n}`, text: p.words, machine_read: true }];
     r.source = { ...r.source, bytes_hashes: [...hashesOf(r), p.hash] };
     added++;
   }
-  sync(dir, r);
+  sync(dir, r, key);
   write(dir, r);
   return { added, skipped };
 }
 
 /** Show an item (all of it but what the pack keeps private) or take it down. */
-export function setVisibility(dir: string, id: string, v: string) {
+export function setVisibility(dir: string, id: string, v: string, key?: Buffer) {
   if (!(VISIBILITIES as readonly string[]).includes(v)) throw new Error(`Visibility is private, public or public-no-value.`);
   const r = read(dir, id);
   if (!isItem(r)) throw new Error(`${id} isn't an item.`);
   r.visibility = v;
-  sync(dir, r);
+  sync(dir, r, key);
   write(dir, r);
 }
 
 /** One more photograph of an item already held: `from` becomes media of `into`, and `from` is retired (its ID tombstoned, never reissued). */
-export function pair(dir: string, from: string, into: string) {
+export function pair(dir: string, from: string, into: string, key?: Buffer) {
   if (from === into) throw new Error("An item can't be paired with itself.");
   const a = read(dir, from);
   const b = read(dir, into);
@@ -114,7 +116,7 @@ export function pair(dir: string, from: string, into: string) {
     if (words) b.passages = [...(b.passages ?? []), { id: `ocr-${n}`, text: words.text, machine_read: true }];
   });
   b.source = { ...b.source, bytes_hashes: [...hashesOf(b), ...hashesOf(a)] };
-  sync(dir, b);
+  sync(dir, b, key);
   write(dir, b);
   // The open proposals about the retired item are the machine's, and now stale: they go.
   const corr = join(dir, "src/data/corrections");

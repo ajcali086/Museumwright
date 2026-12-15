@@ -100,6 +100,16 @@ releases it), **appraiser** (the insurance report only), **operator** (runs
 the archive, never reaches values). `private/audit.log` is a hash chain of
 who, when and what kind of act, never a value. The desk locks after 15
 minutes idle, and listens on 127.0.0.1 unless started with `--host 0.0.0.0`.
+Photographs are sealed too: each file under `private/media` is a sealed box
+(X25519 to the vault's media key, AES-256-GCM), so adding one never needs the
+vault open, and opening one needs the vault key. A collection's vault is made
+when the owner first signs in, with the recovery code shown once; a plaintext
+photograph left by an older version is sealed in place at the next unlock, a
+file at a time by rename, so an interruption loses nothing. The owner changes
+the passcode inside the desk (Register → Change your passcode), in three steps
+that always leave one passcode working; the data key and the recovery code are
+unchanged.
+
 `GET /desk/api/backup` (or Register → Download an encrypted backup) seals every
 photograph and private detail in one file; `mw restore <file> --into <folder>`
 opens it with the passcode or recovery code. `public/archive.html` is the
