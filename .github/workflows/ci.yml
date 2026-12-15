@@ -84,6 +84,7 @@ jobs:
           path: exe
       - name: Run the packaged smoke test
         shell: bash
+        timeout-minutes: 8
         run: |
           f=$(ls exe/Museumwright-* | grep -v '\.sha256$' | head -1)
           chmod +x "$f" || true

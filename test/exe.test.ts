@@ -116,7 +116,8 @@ suite("the packaged executable", () => {
     model = await stubModel([], (task) => (task === "fields" ? { fields: [{ field: "player", value: "MICKEY MANTLE" }, { field: "year", value: "1952" }, { field: "grader", value: "PSA" }, { field: "cert_number", value: MARK }] } : { pairs: [], questions: [], gaps: [], links: [] }));
   });
   after(() => {
-    for (const k of kids) if (k.exitCode === null) k.kill();
+    // On Windows the launcher starts the box as a child: kill the whole tree or the test runner never exits.
+    for (const k of kids) if (k.exitCode === null) (process.platform === "win32" ? spawnSync("taskkill", ["/pid", String(k.pid), "/T", "/F"]) : k.kill());
     model?.server.close();
     const report = process.env.MW_EXE_REPORT;
     if (report) writeFileSync(report, JSON.stringify({ exe: EXE, sizeBytes: statSync(EXE!).size, ...timings, notes: intakeNote }, null, 2) + "\n");
