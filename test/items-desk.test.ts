@@ -12,6 +12,7 @@ import { chromium, type Browser } from "playwright-core";
 import { box, type Box } from "./admin/box.ts";
 import { executablePath, noBrowser } from "./admin/browser.ts";
 process.env.MW_VAULT_FAST = "1";
+process.env.MW_LIBRARY = "off"; // these tests are about what the model proposes; the keyword library has its own (lexicon.test.ts)
 import { freshMuseum, jsonIn, stubModel, tmp } from "./helpers.ts";
 
 describe("the collector's screen, in Chromium", { skip: noBrowser }, () => {

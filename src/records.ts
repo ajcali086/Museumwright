@@ -168,6 +168,12 @@ export function proposalItem(o: {
   basis?: string;
   /** field: a value for one of the pack's public fields, read from the cited spans. */
   field?: { record: RecordRef; name: string; subtype: string };
+  /** Where the queue puts it among its peers: higher first. Set by the keyword library from the term's weight and the span's clarity. */
+  rank?: number;
+  /** The owner's own spelling of a term whose variant the span holds: kept in its place when the proposal is kept (the cited quote stays verbatim). */
+  canonical?: string;
+  /** Why it was noticed, when the local model did not notice it. */
+  reason?: string;
   model: string;
   prov: Provenance;
 }): Item {
@@ -192,7 +198,9 @@ export function proposalItem(o: {
         ...(o.pair ? { pair: { a: rid(o.pair.a), b: rid(o.pair.b) } } : {}),
         ...(o.basis ? { basis: o.basis } : {}),
         ...(o.field ? { field: { record: rid(o.field.record), name: o.field.name, subtype: o.field.subtype } } : {}),
-        reason: `Noticed by the local model. A proposal: the curator keeps it or holds it back.`,
+        ...(o.rank !== undefined ? { rank: Math.round(o.rank * 1000) / 1000 } : {}),
+        ...(o.canonical ? { canonical: o.canonical } : {}),
+        reason: o.reason ?? `Noticed by the local model. A proposal: the curator keeps it or holds it back.`,
         proposed_by: "mw",
         date: o.prov.extracted_at.slice(0, 10),
         status: "proposed",

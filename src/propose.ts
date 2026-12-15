@@ -39,7 +39,7 @@ const SYSTEM =
 const prompt = (text: string) =>
   `<|im_start|>system\n${SYSTEM}<|im_end|>\n<|im_start|>user\nPassage:\n${text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n`;
 
-export type Span = { record: string; span: string; text: string; prov: Provenance; /** Sealed: only a field proposal may use these words. */ sealed?: boolean };
+export type Span = { record: string; span: string; text: string; prov: Provenance; /** How clean the reading was, 0..1 (the keyword library weighs a proposal by it). */ clarity?: number; /** Sealed: only a field proposal may use these words. */ sealed?: boolean };
 export type Name = { name: string; kind: (typeof KINDS)[number] };
 
 async function getJson(url: string, ms: number): Promise<unknown> {

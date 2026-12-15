@@ -46,7 +46,12 @@ function command(): { cmd: string; args: string[] } | null {
 
 export const ocrAvailable = () => command() !== null;
 
-export type OcrReport = { /** Tokens the structural filter removed, counted by reason. Never the tokens: they can be private. */ byReason: Record<string, number> };
+export type OcrReport = {
+  /** Tokens the structural filter removed, counted by reason. Never the tokens: they can be private. */
+  byReason: Record<string, number>;
+  /** The last photograph's clarity: the share of its tokens that were real words or numbers (0..1). */
+  clarity?: number;
+};
 
 /**
  * The cleaned words in an image, or undefined if none are read. One line of text: a span has no layout.
@@ -64,6 +69,8 @@ export function readWords(path: string, ctx: NullContext = {}, report?: OcrRepor
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => (l.match(/[A-Za-z0-9]/g) ?? []).length >= 2);
   const f = filterOcrSpans(lines, ctx);
+  const total = lines.reduce((n, l) => n + l.split(/\s+/).filter(Boolean).length, 0);
+  if (report) report.clarity = total ? Math.round((f.kept.reduce((n, k) => n + k.text.split(/\s+/).filter(Boolean).length, 0) / total) * 100) / 100 : 1;
   if (report) for (const [k, n] of Object.entries(f.byReason)) report.byReason[k] = (report.byReason[k] ?? 0) + n;
   const words = f.kept
     .map((k) => k.text)

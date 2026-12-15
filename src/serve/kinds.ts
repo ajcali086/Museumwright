@@ -18,12 +18,14 @@ import { planNote } from "./actions.ts";
 import { planRetire } from "./edit.ts";
 import { PATHS, readMuseum, spans, type Correction, type Museum } from "./museum.ts";
 import { packFor } from "../pack.ts";
+import { slipOf, teach } from "./lexhooks.ts";
+import type { Learn } from "../lexicon.ts";
 import { slugify } from "../util.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 type Cite = { span: string; quote: string };
-type Proposal = Correction & { cites?: Cite[]; question?: { text: string; record: string }; gap?: { record: string; missing: string }; pair?: { a: string; b: string }; basis?: string; field?: { record: string; name: string; subtype: string } };
+type Proposal = Correction & { cites?: Cite[]; question?: { text: string; record: string }; gap?: { record: string; missing: string }; pair?: { a: string; b: string }; basis?: string; canonical?: string; field?: { record: string; name: string; subtype: string } };
 
 function proposal(m: Museum, id: string, kind?: string): Proposal {
   const c = m.corrections.find((x) => x.id === id) as Proposal | undefined;
@@ -212,6 +214,7 @@ export function planKeepFields(dir: string, ids: string[] | null, who: string): 
   }
   const records = new Map<string, Record<string, unknown>>();
   const writes: Write[] = [];
+  const taught: Learn[] = [];
   for (const c of chosen) {
     guard(m, c);
     const f = c.field;
@@ -221,12 +224,15 @@ export function planKeepFields(dir: string, ids: string[] | null, who: string): 
     const r = records.get(f.record) ?? (m.records.find((x) => x.id === f.record) as Record<string, unknown> | undefined);
     if (!r) throw new DeskError(404, `No record ${f.record}.`);
     if (r.subtype && r.subtype !== f.subtype) throw new DeskError(409, `${f.record} is a ${r.subtype}, not a ${f.subtype}.`);
-    const value = typed(c.proposed_text.replace(/^[^:]*: /, ""), def.type, f.name);
+    // The cited quote is the photograph's spelling; when the owner has already taught the library their own, that is the value kept.
+    const spelled = c.proposed_text.replace(/^[^:]*: /, "");
+    const value = typed(c.canonical && def.type === "string" ? c.canonical : spelled, def.type, f.name);
+    taught.push({ type: "kept", field: f.name, value: String(value) });
     records.set(f.record, { ...r, subtype: f.subtype, fields: { ...((r.fields as Record<string, unknown>) ?? {}), [f.name]: value } });
     writes.push(accepted(c, who));
   }
   for (const [rid, r] of records) writes.push({ path: `${PATHS.records}/${rid}.json`, after: body(r) });
-  return { summary: chosen.length === 1 ? `Keep ${chosen[0].id}: ${chosen[0].proposed_text}` : `Keep ${chosen.length} fields the machine read twice`, writes };
+  return teach(dir, { summary: chosen.length === 1 ? `Keep ${chosen[0].id}: ${chosen[0].proposed_text}` : `Keep ${chosen.length} fields the machine read twice`, writes }, taught, pack);
 }
 
 /**
@@ -246,11 +252,19 @@ export function planEditField(dir: string, id: string, name: string, value: stri
   if (!def) throw new DeskError(422, `${name} isn't a field of ${subtype}.`);
   if (def.private) throw new DeskError(422, `${name} is private: it is kept in the private register, never here.`);
   const v = typed(value.trim(), def.type, name);
-  const rejected = (m.corrections as Proposal[])
-    .filter((c) => c.kind === "field" && c.status === "proposed" && c.field?.record === id && c.field.name === name)
-    .map((c): Write => ({ path: `${PATHS.corrections}/${c.id}.json`, after: body({ ...c, status: "rejected", decided_by: who, decided_on: today() }) }));
-  return {
+  const open = (m.corrections as Proposal[]).filter((c) => c.kind === "field" && c.status === "proposed" && c.field?.record === id && c.field.name === name);
+  const rejected = open.map((c): Write => ({ path: `${PATHS.corrections}/${c.id}.json`, after: body({ ...c, status: "rejected", decided_by: who, decided_on: today() }) }));
+  // What the owner's own word teaches: it is a term worth remembering; a proposed or held spelling that is a slip of it becomes
+  // a variant (so the next photograph with that slip is recognised), and one that is something else was simply wrong.
+  const taught: Learn[] = [];
+  if (def.type === "string") {
+    const before = ((r.fields as Record<string, unknown>) ?? {})[name];
+    const spellings = [...open.map((c) => c.proposed_text.replace(/^[^:]*: /, "")), ...(typeof before === "string" ? [before] : [])];
+    taught.push({ type: "kept", field: name, value: String(v) });
+    for (const from of new Set(spellings)) if (from !== v) taught.push(slipOf(from, String(v)) ? { type: "corrected", field: name, from, to: String(v) } : { type: "dismissed", field: name, value: from });
+  } else taught.push({ type: "kept", field: name, value: String(v) });
+  return teach(dir, {
     summary: `Set ${name} of ${id} to ${v}`,
     writes: [{ path: `${PATHS.records}/${id}.json`, after: body({ ...r, subtype, fields: { ...((r.fields as Record<string, unknown>) ?? {}), [name]: v } }) }, ...rejected],
-  };
+  }, taught, pack, subtype);
 }
