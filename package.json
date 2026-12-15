@@ -18,7 +18,9 @@
     "site": "npm run build && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/site.ts"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
     "linkedom": "0.18.13",
+    "tesseract.js": "7.0.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {

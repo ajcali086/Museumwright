@@ -13,16 +13,16 @@ import { request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
 import { createServer, connect } from "node:net";
 import { networkInterfaces } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client } from "./admin/box.ts";
 import { pairPhone, passkeySignIn } from "./admin/authenticator.ts";
 import { stubModel, tmp } from "./helpers.ts";
 
 const EXE = process.env.MW_EXE;
-const MARK = "ZQCERT7741";
+const MARK = "48213377"; // the certificate number printed on the sample card photograph
 const PASS = "correct horse battery staple";
-const fx = (n: string) => new Uint8Array(readFileSync(new URL(`./fixtures/angie/${n}`, import.meta.url)));
+const fx = (n: string) => new Uint8Array(readFileSync(new URL(`./fixtures/${n}`, import.meta.url)));
 const freePort = () => new Promise<number>((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => ok(p)); }); });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const walk = (d: string): string[] => (existsSync(d) ? readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p]; }) : []);
@@ -73,12 +73,17 @@ suite("the packaged executable", () => {
   const kids: ChildProcess[] = [];
   let model: Awaited<ReturnType<typeof stubModel>>;
   let port = 0;
-  let ocr = "";
   const NAME = "mill-test.local";
   let recovery = "";
   const timings: Record<string, number> = {};
 
-  const env = () => ({ ...process.env, MW_APP_DIR: app, MW_NO_BROWSER: "1", MW_NO_UPDATE_CHECK: "1", MW_VAULT_FAST: "1", MW_OCR_CMD: ocr, MW_MODEL_URL: model.url, HOME: process.env.HOME ?? "" });
+  // The packaged program reads photographs with the reader it carries, whatever this machine has: a decoy `tesseract` that prints nonsense sits first on PATH (not on Windows, where none is installed).
+  const decoy = tmp("exe-decoy");
+  if (process.platform !== "win32") {
+    writeFileSync(join(decoy, "tesseract"), '#!/bin/sh\necho "DECOY READER SAYS NOTHING USEFUL"\n', { mode: 0o755 });
+  }
+  const cleanPath = () => (process.platform === "win32" ? (process.env.PATH ?? process.env.Path ?? "") : `${decoy}${delimiter}${process.env.PATH ?? ""}`);
+  const env = () => ({ ...process.env, PATH: cleanPath(), MW_APP_DIR: app, MW_NO_BROWSER: "1", MW_NO_UPDATE_CHECK: "1", MW_VAULT_FAST: "1", MW_MODEL_URL: model.url, HOME: process.env.HOME ?? "" });
   const launch = (extra: string[] = [], over: Record<string, string> = {}) => {
     const p = spawn(EXE!, ["--data", data, "--port", String(port), "--no-browser", ...extra], { env: { ...env(), ...over }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
@@ -108,10 +113,6 @@ suite("the packaged executable", () => {
 
   before(async () => {
     port = await freePort();
-    const d = tmp("exe-ocr");
-    const js = join(d, "ocr.js");
-    writeFileSync(js, `console.log("1952 TOPPS MICKEY MANTLE No. 311 PSA 7 NM Cert ${MARK}");\n`);
-    ocr = `"${process.execPath}" "${js}"`;
     model = await stubModel([], (task) => (task === "fields" ? { fields: [{ field: "player", value: "MICKEY MANTLE" }, { field: "year", value: "1952" }, { field: "grader", value: "PSA" }, { field: "cert_number", value: MARK }] } : { pairs: [], questions: [], gaps: [], links: [] }));
   });
   after(() => {
@@ -134,7 +135,7 @@ suite("the packaged executable", () => {
     timings.coldStartTotalMs = Date.now() - t0;
     assert.ok(existsSync(join(app, "runtime")), "the program unpacked into the app-data folder");
     assert.ok(existsSync(data) && existsSync(join(data, "READ ME FIRST.txt")));
-    assert.match(l.out(), /THIS WINDOW IS THE SERVER/);
+    assert.match(l.out(), /This window is the Museumwright server\. Closing it stops the archive; your collection is saved\. Use Status → Stop server to stop cleanly\./);
     assert.match(l.out(), /Phone access: OFF/);
     const r = await agent({ port }).req("app");
     assert.equal(r.body.phone, false);
@@ -177,12 +178,17 @@ suite("the packaged executable", () => {
 
   it("upload a photograph: a private draft item, sealed words, chips from the stub model, keep one", async () => {
     const a: ReturnType<typeof agent> = (globalThis as any).__owner;
-    assert.equal((await a.upload("aaaaaaaaaaaa", "front.jpg", fx("plate-01.jpg"))).status, 200);
+    assert.equal((await a.upload("aaaaaaaaaaaa", "front.png", fx("slab-card.png"))).status, 200);
     const r = await a.req("ingest", { intake: "aaaaaaaaaaaa", propose: true });
     assert.equal(r.body.ok, true, JSON.stringify(r.body));
     const st = (await a.req("state")).body;
     const item = st.records.find((x: any) => x.kind === "object");
     assert.equal(item.visibility, "private");
+    // The reader that ships inside the program (no tesseract installed, no MW_OCR_CMD) read the photograph, and the words were sealed.
+    const sealed = walk(join(data, "Collection", "private", "ocr"));
+    assert.ok(sealed.length >= 1, "the words read off the photograph are sealed in private/ocr");
+    assert.ok(sealed.every((f) => !readFileSync(f).includes(Buffer.from("MANTLE"))), "sealed, not readable in the file");
+    assert.equal(typeof item.id, "string");
     const chips = (st.queue ?? st.corrections ?? []).filter((c: any) => c.kind === "field" && c.status === "proposed");
     assert.ok(chips.length >= 3, `chips: ${chips.length}`);
     assert.ok(!chips.some((c: any) => c.field?.name === "cert_number"), "a private field is never proposed");

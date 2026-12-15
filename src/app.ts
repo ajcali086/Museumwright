@@ -282,7 +282,12 @@ const alive = (pid: number) => {
   }
 };
 
+/** The first thing anyone sees in the console window. Exact wording is part of the contract; a test holds it. */
+export const SERVER_BANNER = "This window is the Museumwright server. Closing it stops the archive; your collection is saved. Use Status → Stop server to stop cleanly.";
+
 export async function runApp(argv: string[]): Promise<number> {
+  // The program carries its own text reader (tesseract as WebAssembly); use it unless the owner pointed MW_OCR_CMD elsewhere.
+  process.env.MW_OCR_BUNDLED ??= "1";
   const flags = parseFlags(argv);
   const app = appDir();
   const logFile = join(app, "logs", "museumwright.log");
@@ -468,8 +473,9 @@ export async function runApp(argv: string[]): Promise<number> {
   console.log(`  Desk:        ${url}`);
   console.log(`  Your data:   ${dataRoot}`);
   console.log(`  Phone access: OFF (this computer only). Turn it on at the desk's Status page when you want a phone to connect.`);
-  console.log(`\n  THIS WINDOW IS THE SERVER. Closing it stops the server (and it says so in the log).`);
-  console.log(`  Minimise it instead. To stop on purpose: the desk's Status page → Stop server, or press Ctrl+C here.`);
+  console.log(`\n  ${SERVER_BANNER}`);
+  console.log(`  Minimise this window instead. Ctrl+C here also stops the server.`);
+  if (process.stdout.isTTY) process.stdout.write("\x1b]0;Museumwright server - closing this window stops the archive\x07");
   console.log(`  While this computer sleeps, phones can't reach the archive.`);
   if (warnings().length) console.log(`\n  Note: ${warnings()[0]}`);
   if (!ocrAvailable()) console.log(`\n  No text reader is installed: photographs still go in, but no words are read off them (so no suggested fields) until one is added.`);

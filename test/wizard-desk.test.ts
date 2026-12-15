@@ -110,7 +110,7 @@ describe("the first-run wizard and the status screen, in Chromium", { skip: noBr
     const t = async () => page.locator("main").innerText();
     let all = await t();
     assert.match(all, /Museumwright 9\.9\.9 \(build abc123\)/);
-    assert.match(all, /closing it stops the server/);
+    assert.match(all, /Closing it stops the archive; your collection is saved/);
     assert.match(all, /phones cannot reach the archive/);
     assert.match(all, /Version 9\.9\.10 is available/);
     assert.match(all, /Nothing was downloaded or installed/);

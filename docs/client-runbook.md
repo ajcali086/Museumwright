@@ -41,15 +41,16 @@ paid publisher certificate (a decision for the owner), so Windows shows:
 > Running this app might put your PC at risk.
 
 Click **More info**, then **Run anyway**. Your antivirus may also scan it for a
-few seconds the first time (it unpacks about 130 MB on first start). To be
+few seconds the first time (it unpacks about 200 MB on first start). To be
 sure it is the file that was published, compare its checksum with the
 `.sha256` file next to it (`certutil -hashfile <file> SHA256`).
 
 **Mac:** if it says it "can't be opened because it is from an unidentified
 developer", right-click the file → **Open** → **Open**.
 
-A black window opens and stays open: **that window is the server. Closing it
-stops the server.** Your browser opens on the desk and, if one is installed, a
+A black window opens and stays open. It says: *"This window is the Museumwright
+server. Closing it stops the archive; your collection is saved. Use Status → Stop
+server to stop cleanly."* Minimise it; don't close it. Your browser opens on the desk and, if one is installed, a
 small app-style window shows the **Status** screen (running or not, the version,
 whether a newer version exists, phone access, Back up now, and **Stop server**).
 Opening Museumwright again while it runs just brings up the same desk; it never
@@ -117,14 +118,18 @@ folder is inside OneDrive, consider moving the collection out of it.
 
 ### 1e. What this computer has, in plain words
 
-- **No text reader (OCR).** The program does not bundle `tesseract`. Without it
-  photographs still go in and are kept sealed, but no words are read off them,
-  so no fields are suggested. The wizard and Status say so; they are not hidden.
-  To add it: Windows install tesseract (UB Mannheim build) and make sure it is
-  on the PATH; Mac `brew install tesseract`; Linux `sudo apt install
-  tesseract-ocr`. A decision on bundling it is the owner's.
-- **No suggestion model connected.** Photographs go in as private drafts with no
-  suggested fields until one is set up.
+- **The text reader is built in.** The program carries its own copy of
+  tesseract (the same open-source engine, built to run inside the program, with
+  the English data), so photographs get their words read with nothing to install.
+  The words are sealed with the photograph the moment they are read. It reads
+  English; each photograph takes about a second. (If a computer somehow can't run
+  it, Status and the wizard say so in plain words.)
+- **No suggestion model connected (your choice, optional).** What works
+  without it: every photograph is saved as a private draft, its words are read
+  and sealed, you can see and keep the photographs, back up, pair phones and
+  print. What doesn't: no *suggested* fields (the chips: player, year, set,
+  grader). You type those yourself. Connecting a model is a separate decision;
+  the wizard and Status say which state you are in.
 - **git.** Windows: included in the program. Mac/Linux: uses the git already on
   the computer, and says so if there is none (changes then aren't kept in
   history).
@@ -285,7 +290,7 @@ login sees the proposed values but never the words.
 | **PRF fallback.** Some phones don't offer the passkey feature (PRF) that locks the phone's saved key to your fingerprint. | Pairing still succeeds; the phone keeps its key with a browser-held key instead. The box still refuses sign-in without the fingerprint. | Nothing to do. If you'd rather not keep a key on the phone, revoke it and use the passcode there. |
 | **Passkeys are tied to the box's name.** | After a rename (or opening by a number) the fingerprint button fails or "isn't paired". | Go back to the original name, or revoke and pair the phone again under the new name (the certificate must also be re-trusted if the name is new to the CA; the desk says so on start). |
 | **Git history still holds pre-seal OCR.** Words read off photographs by older builds were kept in the item records, and history keeps that text. | A note on **Register**: *"Words read from photographs… the git history still holds that older text."* | Nothing breaks. Don't push that repository to a public GitHub until you've decided whether to start its history fresh (a decision for you, since rewriting history is destructive). New items since sealing leave nothing in history. |
-| **No vision model yet.** Only text OCR; nothing looks at the picture to say what it is. | Chips only appear when the words are readable; a plain photo with no words proposes nothing. | Type fields by hand, or retake a closer photo of the label. |
+| **No vision model yet.** Only the built-in text reader; nothing looks at the picture to say what it is. | Chips (suggested fields) only appear once a suggestion model is connected and the words are readable; a plain photo with no words proposes nothing. | Type fields by hand, or retake a closer photo of the label. |
 | **Name doesn't resolve** on the phone (page opens on the laptop, not the phone). | "Site can't be reached" for `museum.local`. | Same Wi-Fi? Not a guest network? Laptop awake? Try the numeric address once (no fingerprint on it) to prove the desk is up. If only the name fails, the phone isn't resolving `.local`: tell the designer; the fix is a router-side name (a fixed address and DNS name for the laptop), not a code change. |
 | **The intake folder holds an uploaded photograph in the clear until ingest finishes.** | Nothing visible. | Don't power off mid-upload; the desk's state folder (the program's state folder (Section 1d)) is on this laptop only. |
 | **Sleep or Wi-Fi switch** | The desk window shows errors or the phone loses the page. | Wake the laptop; if the address changed, stop and start the server again (Section 1). |

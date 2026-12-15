@@ -72,6 +72,11 @@ for (const d of ["src", "structure", "desk"]) cpSync(join(root, d), join(stage, 
 for (const f of ["package.json", "package-lock.json", "LICENSE"]) if (existsSync(join(root, f))) cpSync(join(root, f), join(stage, "app", f));
 run("npm", ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], join(stage, "app"));
 rmSync(join(stage, "app", "package-lock.json"), { force: true });
+// The text reader (tesseract.js, WebAssembly) ships as installed, minus the unused second copy of the English data.
+{
+  const data = join(stage, "app", "node_modules", "@tesseract.js-data", "eng");
+  if (existsSync(join(data, "4.0.0"))) rmSync(join(data, "4.0.0"), { recursive: true });
+}
 const sha = (() => {
   try {
     return execFileSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: root, encoding: "utf8" }).trim();

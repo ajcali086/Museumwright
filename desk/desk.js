@@ -1544,7 +1544,7 @@ function gaps() {
   if (!APP) return null;
   const lines = [];
   if (!APP.ocr) lines.push("No text reader is installed on this computer: photographs still go in, but no words are read off them, so no fields are suggested. You can type the fields yourself.");
-  if (!APP.model) lines.push("No suggestion model is connected: photographs go in as private drafts, with no suggested fields, until one is set up.");
+  if (!APP.model) lines.push("No suggestion model is connected. Without one, each photograph is saved as a private draft with its words read and sealed, but no fields (name, year, set) are suggested: you type them. Connecting a model is optional.");
   if (!APP.git) lines.push("Git isn't installed, so the collection's history can't be kept. Install Git, then open Museumwright again.");
   return lines.length ? h("div", { class: "card warn", id: "gaps" }, h("strong", {}, "What isn't working yet"), h("ul", {}, lines.map((l) => h("li", {}, l)))) : null;
 }
@@ -1557,8 +1557,8 @@ function wizard(fr) {
   const readiness = () =>
     h("div", { class: "card" }, h("h2", {}, "What this computer has"),
       h("ul", {}, [
-        h("li", {}, fr.ocr ? "A text reader: words on photographs will be read." : "No text reader yet: photographs still go in, but no words are read off them (so no suggested fields) until one is added."),
-        h("li", {}, fr.model ? "A suggestion model is connected." : "No suggestion model connected yet: photographs go in as private drafts with no suggested fields until one is set up."),
+        h("li", {}, fr.ocr ? "A text reader is built in: the words on each photograph are read and kept sealed with it." : "No text reader yet: photographs still go in, but no words are read off them (so no suggested fields) until one is added."),
+        h("li", {}, fr.model ? "A suggestion model is connected." : "No suggestion model connected yet (optional). Without one, photographs are saved as private drafts with their words read and sealed, but no fields (name, year, set) are suggested: you type them."),
         h("li", {}, fr.git ? "Git is present: every change is kept in the collection's history." : "Git is missing: the collection's history can't be kept. Install Git and open Museumwright again."),
       ]));
 
@@ -1648,7 +1648,7 @@ function statusScreen() {
   if (!APP) return [h("h1", {}, "Status"), h("p", { class: "meta" }, "This desk isn't running inside the Museumwright app. Run `mw desk` from a terminal and watch its window.")];
   const a = APP;
   const out = [h("h1", {}, "Status")];
-  out.push(h("div", { class: "card ok-card", id: "running" }, h("h2", {}, "The archive is running"), h("p", {}, `Museumwright ${a.version} (build ${a.build}). The black window that opened with the app IS the server: closing it stops the server. Minimise it instead.`), h("p", { class: "meta" }, a.sleep)));
+  out.push(h("div", { class: "card ok-card", id: "running" }, h("h2", {}, "The archive is running"), h("p", {}, `Museumwright ${a.version} (build ${a.build}). The console window that opened with the app is the server. Closing it stops the archive; your collection is saved. Minimise it, and use Stop server below to stop cleanly.`), h("p", { class: "meta" }, a.sleep)));
   if (a.update) out.push(h("div", { class: "card" }, h("h2", {}, `Version ${a.update.latest} is available`), h("p", { class: "meta" }, "Nothing was downloaded or installed. Get it here when you choose, and your collection is untouched by an update."), h("a", { href: a.update.url, target: "_blank", rel: "noopener" }, "See what's new ↗")));
   out.push(gaps());
   for (const w of a.warnings ?? []) out.push(h("div", { class: "card warn" }, h("strong", {}, "Your collection folder is synced"), h("p", {}, w)));
