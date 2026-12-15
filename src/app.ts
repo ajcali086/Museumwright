@@ -14,6 +14,7 @@
  * (settings, its small state, logs, the certificate authority's key) is in
  * the user's app-data folder, which is not synced like Documents often is.
  */
+import { Mover, suggestDestination } from "./move.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
@@ -78,7 +79,7 @@ export function boxNameFrom(host: string): string {
 
 /* ── settings and the log ────────────────────────────────────────── */
 
-type Settings = { data?: string; port?: number; boxName?: string; updateCheck?: boolean; lastUpdateCheck?: string };
+type Settings = { data?: string; oldData?: string; port?: number; boxName?: string; updateCheck?: boolean; lastUpdateCheck?: string };
 const readSettings = (dir: string): Settings => {
   try {
     return JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) as Settings;
@@ -292,7 +293,8 @@ export async function runApp(argv: string[]): Promise<number> {
   const app = appDir();
   const logFile = join(app, "logs", "museumwright.log");
   const settings = readSettings(app);
-  const dataRoot = resolve(flags.data ?? process.env.MW_DATA_DIR ?? settings.data ?? join(documentsDir(), DATA_FOLDER_NAME));
+  let dataRoot = resolve(flags.data ?? process.env.MW_DATA_DIR ?? settings.data ?? join(documentsDir(), DATA_FOLDER_NAME));
+  const chosenOutside = flags.data !== undefined || process.env.MW_DATA_DIR !== undefined;
   if (argv.includes("--print-data")) {
     console.log(`\nYour collection is in:\n  ${dataRoot}`);
     return 0;
@@ -300,8 +302,8 @@ export async function runApp(argv: string[]): Promise<number> {
   mkdirSync(app, { recursive: true });
   const log = makeLog(logFile);
   const port = flags.port ?? settings.port ?? DEFAULT_PORT;
-  const museumDir = join(dataRoot, "Collection");
-  const backupsDir = join(dataRoot, "Backups");
+  let museumDir = join(dataRoot, "Collection");
+  let backupsDir = join(dataRoot, "Backups");
   const stateDir = join(app, "state");
   const { version, build } = versionInfo();
   const ctx = { port, data: dataRoot, log: logFile };
@@ -373,8 +375,7 @@ export async function runApp(argv: string[]): Promise<number> {
     return 1;
   }
 
-  const sync = cloudSyncService(dataRoot);
-  const warnings = () => (sync ? [`Your collection folder is inside ${sync}. ${sync} will keep copies of everything in it, including the sealed photographs and the encrypted register (sealed, but copied to their servers). That is your choice to make. To keep it only on this computer, move the whole folder somewhere ${sync} doesn't watch (see "Moving your collection").`] : []);
+  const warnings = () => ((sync) => sync ? [`Your collection folder is inside ${sync}. ${sync} will keep copies of everything in it, including the sealed photographs and the encrypted register (sealed, but copied to their servers). That is your choice to make. To keep it only on this computer, move the whole folder somewhere ${sync} doesn't watch (use "Move my collection out of ${sync}" below).`] : [])(cloudSyncService(dataRoot));
 
   let boxName = settings.boxName ?? boxNameFrom(hostname());
   let phone = false;
@@ -385,7 +386,9 @@ export async function runApp(argv: string[]): Promise<number> {
   const hooks: AppHooks = {
     version,
     build,
-    dataDir: dataRoot,
+    get dataDir() {
+      return dataRoot;
+    },
     logFile,
     get boxName() {
       return boxName;
@@ -410,10 +413,44 @@ export async function runApp(argv: string[]): Promise<number> {
       boxName = boxNameFrom(n);
       writeSettings(app, { ...readSettings(app), boxName });
     },
-    backupsDir,
+    get backupsDir() {
+      return backupsDir;
+    },
     startAtLogin: () => loginItem.isOn(),
     setStartAtLogin: (on) => (on ? loginItem.on() : loginItem.off()),
   } as AppHooks;
+
+  // Moving the collection out of a synced folder: one guided job, the original untouched until the owner says to delete it.
+  const mover = new Mover({
+    current: () => dataRoot,
+    isSynced: (p) => cloudSyncService(p),
+    pause: () => closeServer(),
+    resume: async (root) => {
+      dataRoot = root;
+      museumDir = join(root, "Collection");
+      backupsDir = join(root, "Backups");
+      await listen();
+      // Look at it before calling it moved: the new place must answer and be a museum.
+      const r = await fetch(`http://127.0.0.1:${port}/desk/api/app`, { signal: AbortSignal.timeout(8000) });
+      const j = (await r.json()) as { dataDir?: string };
+      if (!r.ok || j.dataDir !== root || !isMuseum(museumDir)) throw new Error("the archive did not start properly from the new place");
+      log("moved", "ok");
+    },
+    remember: (root, old) => {
+      const { oldData: _drop, ...rest } = readSettings(app);
+      writeSettings(app, { ...rest, data: root, ...(old ? { oldData: old } : {}) });
+    },
+  });
+  mover.resumeOffer(settings.oldData);
+  hooks.move = {
+    sync: () => cloudSyncService(dataRoot),
+    blocked: () => (chosenOutside ? "This copy of Museumwright was started with a folder chosen outside the app (in a shortcut or a setting), so the app can't change where your collection lives. Open it from its normal icon and try again." : undefined),
+    suggest: () => suggestDestination((p) => cloudSyncService(p)),
+    check: (dest) => mover.check(dest),
+    start: (dest, key) => mover.start(dest, key),
+    status: () => mover.status(),
+    deleteOld: () => mover.deleteOld(),
+  };
 
   const closeServer = () =>
     new Promise<void>((done) => {

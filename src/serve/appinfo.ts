@@ -23,6 +23,18 @@ export type AppHooks = {
   backupsDir: string;
   startAtLogin: () => boolean;
   setStartAtLogin: (on: boolean) => void;
+  /** Moving the collection out of a synced folder (see src/move.ts). Absent in tests that don't need it. */
+  move?: {
+    /** The cloud service watching the data folder, if any. */
+    sync: () => string | undefined;
+    /** Why a move can't be done here at all (the folder was chosen by a flag or a shortcut), if so. */
+    blocked: () => string | undefined;
+    suggest: () => string;
+    check: (dest: string) => { ok: true } | { ok: false; why: string };
+    start: (dest: string, key: Buffer | undefined) => { ok: true } | { ok: false; why: string };
+    status: () => { state: "idle" | "working" | "done" | "failed"; step?: string; message?: string; from?: string; to?: string; oldFolder?: string; startedOnNew?: boolean };
+    deleteOld: () => { ok: true } | { ok: false; why: string };
+  };
 };
 
 /** The collector pack, as the wizard sets it up: each photograph an item, words read off it, stripped copies when shown. */
