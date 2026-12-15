@@ -9,7 +9,7 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
-import { allowFor, libraryProposals } from "./lexpropose.ts";
+import { allowFor, entityVocab, libraryProposals } from "./lexpropose.ts";
 import { allowNormalized, readLibrary } from "./lexicon.ts";
 import { ocrAvailable, readWords, type OcrReport } from "./ocr.ts";
 import { museumIntake, museumWantsOcr, packFor } from "./pack.ts";
@@ -155,7 +155,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   log.say(`  ${plan.length} records planned, ${skipped.length} files skipped`);
   // The keyword library first: no AI, the collection's own vocabulary. A model, if there is one, adds what the library didn't know.
   if (asItems && pack && process.env.MW_LIBRARY !== "off") {
-    const lib = libraryProposals(spans.filter((s) => s.text.trim()), pack, readLibrary(dir));
+    const lib = libraryProposals(spans.filter((s) => s.text.trim()), pack, readLibrary(dir), { entities: entityVocab(dir, pack) });
     if (lib.items.length) log.say(`  library: ${lib.items.length} proposals from the keyword library, no model (${Object.entries(lib.byField).map(([f, n]) => `${f} ${n}`).join(", ")}) in ${lib.milliseconds.toFixed(1)} ms`);
     plan.push(...lib.items);
   }

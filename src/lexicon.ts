@@ -77,7 +77,7 @@ const SEEDS: Record<string, Seed> = {
       grader: GRADER,
       grade: ["Gem Mint", "Mint", "Near Mint", "NM-MT", "Excellent", "Very Good", "Good", "Fair", "Poor"],
     },
-    words: ["rookie", "card", "baseball", "football", "basketball", "hockey", "series", "edition", "collection", "yankees", "dodgers", "giants", "cubs", "red sox", "cardinals", "tigers", "indians", "phillies", "pirates", "braves", "reds", "white sox", "athletics", "senators", "browns"],
+    words: ["gem", "mint", "rookie", "card", "baseball", "football", "basketball", "hockey", "series", "edition", "collection", "yankees", "dodgers", "giants", "cubs", "red sox", "cardinals", "tigers", "indians", "phillies", "pirates", "braves", "reds", "white sox", "athletics", "senators", "browns"],
   },
   museum: { fields: {}, words: ["accession", "provenance", "catalogue", "gallery", "exhibition", "donated", "gift", "collection", "object", "artist", "medium", "dimensions", "oil", "canvas", "bronze", "ceramic", "textile"] },
   family: { fields: {}, words: ["born", "married", "died", "baptised", "baptized", "son", "daughter", "mother", "father", "brother", "sister", "wife", "husband", "grandfather", "grandmother", "uncle", "aunt", "cousin", "family", "letter", "dear", "sincerely"] },
@@ -242,7 +242,7 @@ export function tidy(lib: Library) {
 
 /* ── matching ────────────────────────────────────────────────────── */
 
-export type Hit = { field: string; /** The words exactly as the span spells them. */ surface: string; /** The owner's spelling, when it differs from the surface. */ canonical?: string; score: number; fromBase: boolean };
+export type Hit = { /** A word one slip from a known one, not an exact match. */ nearMiss?: true; field: string; /** The words exactly as the span spells them. */ surface: string; /** The owner's spelling, when it differs from the surface. */ canonical?: string; score: number; fromBase: boolean };
 export type SpanIn = { text: string; /** 0..1: how clean the span was (the share of its tokens that were real). */ clarity?: number };
 
 /** Spans of a text's words, with their exact surface spelling: each n-gram of 1..maxN tokens. */
