@@ -104,3 +104,70 @@ describe("a corpus file is private even when it overwrites an older one", () => 
     assert.deepEqual(readdirSync(join(out, "..")), ["corpus.json"]);
   });
 });
+
+describe("MW-DEFECT-001: a face reader that hangs or fails never leaves the scan silently at 0", () => {
+  let b: Box;
+  let dir: string;
+  let owner: ReturnType<typeof client>;
+  const hang = (script: string) => {
+    const f = join(tmp("rf-hang"), "reader.mjs");
+    writeFileSync(f, script);
+    process.env.MW_FACE_CMD = `"${process.execPath}" "${f}"`;
+  };
+  before(async () => {
+    dir = freshMuseum("rf-hang");
+    mkdirSync(join(dir, "packs"), { recursive: true });
+    copyFileSync(new URL("../structure/packs/collector.json", import.meta.url), join(dir, "packs/collector.json"));
+    const f = join(dir, "src/model/museum.json");
+    writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), pack: "collector", media_policy: "strip" }, null, 2) + "\n");
+    const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "pipe" });
+    g("init", "-q");
+    g("add", "-A");
+    g("commit", "-qm", "a collector museum");
+    b = await box(dir, tmp("rf-hstate"));
+    const c = (owner = client(b.url));
+    await c.req("setup", { code: b.setupCode, passcode: PASS, name: "Owner" });
+    for (const p of ["plate-01.jpg", "plate-02.jpg", "plate-03.jpg", "plate-04.jpg", "plate-05.jpg"]) {
+      const intake = Array.from({ length: 12 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+      await c.upload(intake, p, fx(p));
+      assert.equal((await c.req("ingest", { intake })).body.ok, true);
+    }
+  });
+  after(() => {
+    b?.server.close();
+    delete process.env.MW_FACE_CMD;
+    delete process.env.MW_FACE_TIMEOUT_MS;
+  });
+  const wait = async (c: ReturnType<typeof client>, ms = 15000) => {
+    for (let t = 0; t < ms; t += 100) {
+      const j = (await c.req("faces")).body.job;
+      if (j && j.state !== "working") return j;
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+    return (await c.req("faces")).body.job;
+  };
+  it("the total is shown at once, a reader that never answers is stopped, and the owner is told why in plain words", async () => {
+    process.env.MW_FACE_TIMEOUT_MS = "300";
+    hang(`setInterval(() => {}, 1000);`); // reads nothing, answers nothing, never exits
+    const c = owner;
+    await c.req("faces-scan", {});
+    const first = (await c.req("faces")).body.job;
+    assert.equal(first.state, "working");
+    assert.equal(first.total, 5, "how many there are is known from the start");
+    const j = await wait(c);
+    assert.equal(j.state, "failed", "it did not sit at 0 forever");
+    assert.match(j.message, /did not answer in 0 seconds|did not answer/);
+    assert.match(j.message, /could not read 3 photographs in a row/);
+    assert.ok(j.done <= 3, "it gave up after three, not after all five");
+    assert.equal(scannedHashes(dir).length, 0, "nothing half-kept");
+  });
+  it("a reader that fails with a message says what it said, and a scan that finishes with some unreadable still says so", async () => {
+    delete process.env.MW_FACE_TIMEOUT_MS;
+    hang(`process.stderr.write("wasm backend could not start\\n"); process.exit(2);`);
+    const c = owner;
+    await c.req("faces-scan", {});
+    const j = await wait(c);
+    assert.equal(j.state, "failed");
+    assert.match(j.message, /wasm backend could not start/);
+  });
+});

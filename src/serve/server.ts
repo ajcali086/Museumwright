@@ -480,7 +480,7 @@ export function createMuseumServer(opts: ServeOptions) {
         faceJob = { state: "working", done: 0, total: 0, faces: 0, failed: 0 };
         logged("faces-scan");
         void scanPhotographs(dir, () => desk.peekKey(token), engine, (p) => void (faceJob = { ...p, state: "working" }))
-          .then((p) => void (faceJob = { ...p, state: p.stopped ? "stopped" : "done" }))
+          .then((p) => void (faceJob = p.halted ? { ...p, state: "failed", message: p.halted } : { ...p, state: p.stopped ? "stopped" : "done" }))
           .catch((e) => void (faceJob = { state: "failed", done: 0, total: 0, faces: 0, failed: 0, message: (e as Error).message }));
         return send(res, 200, { ok: true, summary: "Looking at your photographs. Nothing leaves this computer." });
       }
@@ -545,7 +545,7 @@ export function createMuseumServer(opts: ServeOptions) {
           bounds: F.BOUNDS.threshold,
           cutoffChanges: st.log,
           scanned: F.scannedHashes(dir).length,
-          job: faceJob,
+          job: faceJob ? { ...faceJob, idleMs: faceJob.at ? Math.max(0, Date.now() - faceJob.at) : 0 } : null,
           people: st.people.map((p) => {
             const mine = (groups.find((g) => g.person === p.id)?.faces ?? []).filter((f) => st.assigned[f.key] === p.id);
             return { ...p, faces: mine.map(view), photographs: new Set(mine.map((f) => f.hash)).size };
