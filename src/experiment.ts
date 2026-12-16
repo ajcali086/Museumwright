@@ -74,7 +74,29 @@ export type Counts = {
 };
 export type Metrics = Counts & { precision: number; recall: number; pairPrecision: number; pairRecall: number; clicksPerItem: number };
 
-function replay(c: Corpus, pack: Pack, lib: Library): Counts {
+/** What each photograph says (after the null-state filter, if on) and whether the breaker holds it; the one reading both the replay and the model evaluation use. */
+type Reading = { item: string; tripped: boolean; failures: number; words: { text: string; clarity: number } | null };
+export function readPhotos(c: Corpus, allow: (n: string) => boolean): Map<string, Reading> {
+  const out = new Map<string, Reading>();
+  for (const p of c.photos) {
+    const lines = p.lines.map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => (l.match(/[A-Za-z0-9]/g) ?? []).length >= 2);
+    const f = enabled("nullstate") ? filterOcrSpans(lines, { allow }) : { kept: lines.map((text) => ({ text })), dropped: [] };
+    const total = lines.reduce((n, l) => n + l.split(/\s+/).filter(Boolean).length, 0);
+    const keptTokens = f.kept.reduce((n, k) => n + k.text.split(/\s+/).filter(Boolean).length, 0);
+    const text = f.kept.map((k) => k.text).filter((t) => (t.match(/[A-Za-z0-9]/g) ?? []).length >= 2).join(" ");
+    const attempts = p.attempts ?? ["ok"];
+    const failures = attempts.filter((a) => a !== "ok").length;
+    // The breaker: the same failure three times and the photograph is held (manual entry, no proposals). Without it the owner retries each one.
+    const tripped = enabled("breaker") && attempts.length >= 3 && attempts.slice(-3).every((a) => a !== "ok" && a === attempts.at(-1));
+    out.set(p.id, { item: p.item, tripped, failures, words: tripped || text.length < 4 ? null : { text, clarity: total ? Math.round((keptTokens / total) * 100) / 100 : 1 } });
+  }
+  return out;
+}
+
+/** Extra proposals by item (the model's, when it is being measured): each costs the owner a keep or a dismiss, never a bulk keep. */
+export type ExtraProposals = Map<string, { field: string; value: string }[]>;
+
+function replay(c: Corpus, pack: Pack, lib: Library, extra?: ExtraProposals): Counts {
   const t0 = performance.now();
   const base = baseFor(pack.name);
   const subtype = Object.keys(pack.types)[0];
@@ -86,25 +108,16 @@ function replay(c: Corpus, pack: Pack, lib: Library): Counts {
   // 1. What each photograph says, after the null-state filter (or not), and whether the breaker holds it.
   const words = new Map<string, { text: string; clarity: number } | null>();
   const heldItems = new Set<string>();
-  for (const p of c.photos) {
-    const lines = p.lines.map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => (l.match(/[A-Za-z0-9]/g) ?? []).length >= 2);
-    const f = enabled("nullstate") ? filterOcrSpans(lines, { allow }) : { kept: lines.map((text) => ({ text })), dropped: [] };
-    const total = lines.reduce((n, l) => n + l.split(/\s+/).filter(Boolean).length, 0);
-    const keptTokens = f.kept.reduce((n, k) => n + k.text.split(/\s+/).filter(Boolean).length, 0);
-    const text = f.kept.map((k) => k.text).filter((t) => (t.match(/[A-Za-z0-9]/g) ?? []).length >= 2).join(" ");
-    const attempts = p.attempts ?? ["ok"];
-    const failures = attempts.filter((a) => a !== "ok").length;
-    // The breaker: the same failure three times and the photograph is held (manual entry, no proposals). Without it the owner retries each one.
-    const tripped = enabled("breaker") && attempts.length >= 3 && attempts.slice(-3).every((a) => a !== "ok" && a === attempts.at(-1));
-    if (tripped) {
-      heldItems.add(p.item);
+  for (const [id, r] of readPhotos(c, allow)) {
+    if (r.tripped) {
+      heldItems.add(r.item);
       counts.held++;
-      counts.clicks.retries += Math.max(0, failures - 3) * COSTS.retry;
-      words.set(p.id, null);
+      counts.clicks.retries += Math.max(0, r.failures - 3) * COSTS.retry;
+      words.set(id, null);
       continue;
     }
-    counts.clicks.retries += failures * COSTS.retry;
-    words.set(p.id, text.length >= 4 ? { text, clarity: total ? Math.round((keptTokens / total) * 100) / 100 : 1 } : null);
+    counts.clicks.retries += r.failures * COSTS.retry;
+    words.set(id, r.words);
   }
 
   // 2. Proposals, item by item in the order uploaded, with the cutoffs the owner would have had at that moment.
@@ -128,14 +141,21 @@ function replay(c: Corpus, pack: Pack, lib: Library): Counts {
         if (priv.has(field)) counts.privateProposed++;
       }
     }
+    // The model's, if any: beside the library's, never bulk-kept, and not counted again when the library already proposed the same value.
+    const modelOnes: Proposal[] = [];
+    for (const m of extra?.get(item.id) ?? []) {
+      if (proposals.some((p) => p.field === m.field && norm(p.value) === norm(m.value)) || modelOnes.some((p) => p.field === m.field && norm(p.value) === norm(m.value))) continue;
+      if (priv.has(m.field)) counts.privateProposed++;
+      modelOnes.push({ item: item.id, field: m.field, value: m.value, rank: -1 });
+    }
     const truth = Object.entries(item.truth).filter(([f]) => wanted.has(f));
     counts.truthFields += truth.length;
-    counts.proposals += proposals.length;
+    counts.proposals += proposals.length + modelOnes.length;
     const right = (p: Proposal) => norm(item.truth[p.field]) !== "" && norm(item.truth[p.field]) === norm(p.value);
     const coveredFields = new Set<string>();
     const label = (p: Proposal) => (enabled("triage") ? labelOf(p.rank, cutoffs) : labelOf(p.rank, DEFAULTS));
     const staged = proposals.filter((p) => label(p) === "stage");
-    const rest = proposals.filter((p) => label(p) !== "stage");
+    const rest = [...proposals.filter((p) => label(p) !== "stage"), ...modelOnes];
     // Sure proposals are kept in one click for the item; any that is wrong costs an undo and its field is typed in.
     if (staged.length) counts.clicks.bulk += COSTS.bulkKeep;
     for (const p of staged) {
@@ -193,8 +213,8 @@ const fin = (c: Counts): Metrics => ({
 });
 
 /** One configuration: these stages off, the rest on. */
-export function run(c: Corpus, pack: Pack, lib: Library, off: Stage[]): Metrics {
-  return fin(withStages(off, () => replay(c, pack, lib)));
+export function run(c: Corpus, pack: Pack, lib: Library, off: Stage[], extra?: ExtraProposals): Metrics {
+  return fin(withStages(off, () => replay(c, pack, lib, extra)));
 }
 
 /* ── the experiment ──────────────────────────────────────────────── */
