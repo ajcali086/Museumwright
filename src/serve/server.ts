@@ -435,6 +435,9 @@ export function createMuseumServer(opts: ServeOptions) {
       if (!verdict.ok) throw new DeskError(422, verdict.why);
       if (path === "app-move-check") return send(res, 200, { ok: true, summary: "That folder will do." });
       if (!desk.isOwnerPasscode(str(b.passcode, "your passcode"))) throw new DeskError(403, "That isn't the owner passcode.");
+      // MW-OVS-003: the work in hand finishes in the old folder, so a move waits for it (and an intake waits for a move, below).
+      if (ingesting) throw new DeskError(409, "Photographs are being taken in. Wait for that to finish, then move the collection.");
+      if (faceJob?.state === "working") throw new DeskError(409, "The people scan is still working. Wait for it to finish, then move the collection.");
       const started = m.start(dest, desk.key(token));
       if (!started.ok) throw new DeskError(422, started.why);
       note("move-collection-started");
@@ -974,6 +977,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const b = method === "POST" ? await readJson(req) : {};
     const preview = b.preview === true;
     // Not queued behind the one running: the owner is told now, rather than left waiting on a button.
+    if (path === "ingest" && opts.app?.move?.status().state === "working") throw new DeskError(409, "Your collection is being moved. Wait for that to finish, then add these.");
     if (path === "ingest" && ingesting) throw new DeskError(409, "Photographs are already being taken in. Wait for that to finish, then add these.");
 
     return send(
