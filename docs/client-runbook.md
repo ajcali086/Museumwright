@@ -25,9 +25,15 @@ build's artifacts):
 
 | Computer | File |
 |---|---|
-| Windows | `Museumwright-<version>-win-x64.exe` |
+| Windows (most laptops) / Windows on ARM | `Museumwright-<version>-win-x64.exe` / `-win-arm64.exe` |
 | Mac (Apple chip / Intel) | `Museumwright-<version>-mac-arm64` / `-mac-x64` |
-| Linux | `Museumwright-<version>-linux-x64` |
+| Linux (Intel or AMD / ARM) | `Museumwright-<version>-linux-x64` / `-linux-arm64` |
+
+`<version>` is the release's own number (for example 0.1.10): take the newest
+release, and check that the file name and the number the program shows on its
+Status screen agree. Each release also lists `SHA256SUMS.txt`; to check a
+download on Windows, run `certutil -hashfile <file> SHA256` and compare it with
+the line for that file.
 
 Put it anywhere you like (Desktop is fine) and double-click it. The program
 never writes into the folder it sits in; uninstalling is deleting the file
