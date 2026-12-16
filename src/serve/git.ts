@@ -4,15 +4,17 @@
  * GitHub and comes back from it. Plain git commands; git must be installed.
  */
 import { execFileSync } from "node:child_process";
+import { limitMs } from "../limits.ts";
 
 export type GitResult = { ok: boolean; out: string };
 
 export function git(dir: string, args: string[], env: Record<string, string> = {}): GitResult {
   try {
-    const out = execFileSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 26 });
+    const out = execFileSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env }, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 26, timeout: limitMs("git", 300_000) });
     return { ok: true, out: out.trim() };
   } catch (e) {
-    const err = e as { stdout?: string; stderr?: string; message: string };
+    const err = e as { stdout?: string; stderr?: string; message: string; code?: string };
+    if (err.code === "ETIMEDOUT") return { ok: false, out: `git did not answer in ${Math.round(limitMs("git", 300_000) / 1000)} seconds, so it was stopped.` };
     return { ok: false, out: `${err.stdout ?? ""}${err.stderr ?? ""}`.trim() || err.message };
   }
 }

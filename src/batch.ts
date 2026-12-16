@@ -52,13 +52,13 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   const held = heldHashes(dir);
   const inputOf = new Map<string, string>();
   const rejectedIn = new Set<string>();
-  const readAll = (p: string, bh: string) => {
+  const readAll = async (p: string, bh: string) => {
     if (held.has(bh)) {
       log.say(`  ${relative(root, p)}: held after repeated ${held.get(bh)}; not read again, left for manual entry (retry it at the desk)`);
       return undefined;
     }
     ocrReport.outcome = undefined;
-    const words = readWords(p, { allow }, ocrReport);
+    const words = await readWords(p, { allow }, ocrReport);
     if (ocrReport.outcome === "ok") breakerOk(dir, bh, ["noise", "collapse"]);
     else if (ocrReport.outcome) {
       const tripped = breakerFail(dir, bh, ocrReport.outcome, "machine", itemHolding(dir, bh)?.id);
@@ -89,7 +89,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
 
     if (kind?.type === "image" && asItems) {
       const held = itemHolding(dir, bh);
-      const words = wantsOcr ? readAll(path, bh) : undefined;
+      const words = wantsOcr ? await readAll(path, bh) : undefined;
       if (opts.attach) {
         if (held && held.id !== opts.attach) skipped.push(`[already the photograph of ${held.id}] ${file}`);
         else attaching.push({ bytes, ext: kind.ext, hash: bh, words });
@@ -107,7 +107,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
       }
     } else if (kind?.type === "image") {
       const ihash = inputHash("file-image", bh);
-      const words = wantsOcr ? readAll(path, bh) : undefined;
+      const words = wantsOcr ? await readAll(path, bh) : undefined;
       plan.push(imageItem({ hash: ihash, label: file, title: basename(path), caption: "", credit: "", prov, media: { bytes, ext: kind.ext }, ocr: words }));
       if (words) spans.push({ record: ihash, span: "ocr", text: words, prov });
     } else if (kind?.type === "pdf") {

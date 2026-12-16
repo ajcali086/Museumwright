@@ -8,6 +8,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { limitMs } from "../limits.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { packFor } from "../pack.ts";
@@ -30,7 +31,8 @@ export const today = () => (process.env.MW_NOW ? new Date(process.env.MW_NOW) : 
 
 /** A script of the museum's own (check-model, build-public), run as the museum runs it. */
 export function museumScript(dir: string, script: string) {
-  const r = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", script], { cwd: dir, encoding: "utf8" });
+  const r = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", script], { cwd: dir, encoding: "utf8", timeout: limitMs("script", 300_000) });
+  if (r.error && (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT") return { ok: false, out: `${script} did not answer in ${Math.round(limitMs("script", 300_000) / 1000)} seconds, so it was stopped.` };
   return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
 }
 

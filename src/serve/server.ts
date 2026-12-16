@@ -459,6 +459,7 @@ export function createMuseumServer(opts: ServeOptions) {
 
 
   /** Faces in the photographs: grouped, never identified. Owner only, and only with the vault key; everything it holds is sealed. */
+  let ingesting = false;
   let faceJob: (ScanProgress & { state: "working" | "done" | "failed" | "stopped"; message?: string }) | null = null;
   function faceRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
     if (!path.startsWith("faces")) return undefined;
@@ -942,6 +943,8 @@ export function createMuseumServer(opts: ServeOptions) {
 
     const b = method === "POST" ? await readJson(req) : {};
     const preview = b.preview === true;
+    // Not queued behind the one running: the owner is told now, rather than left waiting on a button.
+    if (path === "ingest" && ingesting) throw new DeskError(409, "Photographs are already being taken in. Wait for that to finish, then add these.");
 
     return send(
       res,
@@ -992,6 +995,7 @@ export function createMuseumServer(opts: ServeOptions) {
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has uncommitted changes. Commit or discard them on the Sync desk first.");
             const log = new RunLog(true);
             let made: string[] = [];
+            ingesting = true;
             try {
               const out = await batch(dir, folder, { propose: b.propose === true, attach: typeof b.attach === "string" ? b.attach : undefined, key: desk.key(token), modelUrl: opts.modelUrl || process.env.MW_MODEL_URL || DEFAULT_MODEL_URL }, log);
               made = out.new;
@@ -1005,6 +1009,8 @@ export function createMuseumServer(opts: ServeOptions) {
             } catch (e) {
               G.discard(dir);
               throw new DeskError(422, `The files weren't taken in, and nothing was kept: ${(e as Error).message}`);
+            } finally {
+              ingesting = false;
             }
             const kept = settle(dir, `Take in ${readdirSync(folder).length} files`, who);
             if (kept.ok) rmSync(folder, { recursive: true, force: true });
