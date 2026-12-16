@@ -253,12 +253,14 @@ Encryption & credentials → User credentials → *Museumwright local CA* → Re
 Pairing needs the owner passcode at the laptop; the phone never sees it.
 
 1. **Laptop:** sign in as owner → **Phones** → **Add a phone**. The desk shows a
-   code (like `K7QD-4MXA`), the address to open on the phone, and a countdown
-   ("Closes in 5:00"). The code works **once** and closes after five minutes or
-   three wrong tries.
-2. **Phone:** open `https://museum.local:8787/desk/` (or tap the address shown).
-   You see **"Pair this phone"**: *Pairing code* and *What to call this phone*.
-   Type the code, name it (e.g. "Angie's Pixel"), tap **Pair this phone**.
+   QR picture (and, the first time, one for the certificate), the address, a
+   six-digit code (like `482-913`) and a countdown ("Closes in 5:00"). The code
+   works **once** and closes after five minutes or three wrong tries.
+2. **Phone, easiest:** point the camera at the second picture. The desk opens with
+   the code already in; tap **Pair this phone** (one tap, nothing to type).
+   **If the picture will not scan:** open the address shown, type the six digits,
+   name the phone (e.g. "Angie's Pixel"), tap **Pair this phone**.
+   The first time only, the certificate in Section 3 must be trusted on the phone.
 3. **Phone:** Android asks for your **fingerprint** (or face / screen lock) to
    create a passkey. Do it. **Good looks like:** the phone shows *"<name> is
    paired. From now on this phone signs in with your fingerprint…"*.

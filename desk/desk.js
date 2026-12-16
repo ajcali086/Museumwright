@@ -890,6 +890,26 @@ function phonesDesk() {
   return out;
 }
 
+/** A QR picture of some text, drawn locally (nothing is sent anywhere). Returns a canvas, or null if it cannot be made. */
+function qrCanvas(text, size = 200) {
+  try {
+    const q = qrcode(0, "M");
+    q.addData(text);
+    q.make();
+    const n = q.getModuleCount();
+    const cell = Math.max(3, Math.floor(size / (n + 8)));
+    const px = cell * (n + 8);
+    const c = h("canvas", { width: px, height: px, role: "img", "aria-label": "A QR code. Point the phone's camera at it." });
+    c.style.width = c.style.height = `${px}px`;
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, px, px);
+    g.fillStyle = "#000";
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + 4) * cell, (y + 4) * cell, cell, cell);
+    return c;
+  } catch { return null; }
+}
+
 function pairingPanel(r, cancel) {
   const left = h("span", { class: "meta" });
   const end = Date.parse(r.expires);
@@ -899,11 +919,18 @@ function pairingPanel(r, cancel) {
   };
   tick();
   const t = setInterval(() => (document.body.contains(left) ? tick() : clearInterval(t)), 1000);
+  const qr1 = r.caUrl ? qrCanvas(r.caUrl) : null;
+  const qr2 = qrCanvas(r.url);
+  if (qr1) qr1.id = "pair-qr-ca";
+  if (qr2) qr2.id = "pair-qr";
   return h("div", { class: "card pairing" }, h("h2", {}, "On your phone"),
-    r.caUrl ? h("div", {}, h("p", {}, h("strong", {}, "1. Trust this computer, once. "), "Open this on the phone and install the certificate:"),
+    r.caUrl ? h("div", {}, h("p", {}, h("strong", {}, "1. Trust this computer, once. "), "Point the phone's camera at this, open the link, and install the certificate:"),
+      qr1 ?? null,
       h("p", { class: "mono" }, r.caUrl),
       h("p", { class: "meta" }, "This computer made that certificate itself. It only vouches for this computer's own address, so the phone will accept the desk as secure. Nothing leaves your network, and you can remove it in the phone's settings any time.")) : h("p", { class: "warn" }, "This desk isn't on a secure address, so a phone can't be paired safely yet. Restart it with  mw desk --https --host 0.0.0.0."),
-    h("p", {}, h("strong", {}, r.caUrl ? "2. Then open this address " : "Open this address "), "and type the code:"),
+    h("p", {}, h("strong", {}, r.caUrl ? "2. Then scan this. " : "Scan this. "), "The phone opens the desk, asks for your fingerprint, face or screen lock, and it is paired."),
+    qr2 ?? null,
+    h("p", { class: "meta" }, "If the picture will not scan, open this address on the phone and type the six digits:"),
     h("p", { class: "mono" }, r.url.replace(/#.*/, "")),
     h("p", { class: "mono big-code", id: "pair-code" }, r.code),
     h("div", { class: "actions" }, left, h("button", { type: "button", onclick: cancel }, "Cancel")));
@@ -998,8 +1025,8 @@ async function phoneSignIn() {
 /** What the phone sees at the address: type the code, name the phone, confirm with a fingerprint. */
 function pairScreen(arg) {
   const f = h("form", { class: "card" }, h("h1", {}, "Pair this phone"),
-    h("p", { class: "meta" }, "Type the code the desk is showing. It works once. Then your phone will ask for your fingerprint, face or screen lock: that is how this phone will sign in from now on. Your passcode still works too."),
-    h("label", { class: "field" }, h("span", {}, "Pairing code"), h("input", { type: "text", name: "code", autocomplete: "off", autocapitalize: "characters", required: true, value: arg ?? "" })),
+    h("p", { class: "meta", id: "pair-intro" }, arg ? "The code came with the picture you scanned. Tap the button, then use your fingerprint, face or screen lock." : "Type the six digits the desk is showing.", " It works once. Then your phone will ask for your fingerprint, face or screen lock: that is how this phone will sign in from now on. Your passcode still works too."),
+    h("label", { class: "field", hidden: !!arg }, h("span", {}, "Pairing code (six digits)"), h("input", { type: "text", name: "code", inputmode: "numeric", autocomplete: "off", autocapitalize: "characters", required: true, value: arg ?? "", id: "pair-code-input" })),
     h("label", { class: "field" }, h("span", {}, "What to call this phone"), h("input", { type: "text", name: "name", required: true, value: "My phone" })),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Pair this phone")));
   f.addEventListener("submit", async (e) => {
@@ -1674,7 +1701,23 @@ function render() {
   const screens = { status: statusScreen, phones: phonesDesk, people: peopleDesk, pair: pairScreen, collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
   const nodes = (S.tier === "appraiser" ? appraiserDesk : screens[tab] ?? (S.collector ? collection : queue))(arg);
   view.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
+  unpairedCard(tab);
   document.title = `${tab[0].toUpperCase()}${tab.slice(1)} · ${S.museum.title} · Desk`;
+}
+
+/** MW-OVS-005: a phone signed in with the passcode is not paired, and nothing said so. Shown to the owner on a phone that holds no saved key; never on the laptop or on a paired phone. */
+function unpairedCard(tab) {
+  if (S.tier !== "owner" || S.device !== false || S.here !== false || tab === "pair") return;
+  kv("get", "device").then((saved) => {
+    if (saved || !S || document.getElementById("unpaired-card")) return;
+    const input = h("input", { type: "text", inputmode: "numeric", autocomplete: "off", id: "unpaired-code", "aria-label": "The six digits from the laptop" });
+    const go = () => { const c = input.value.replace(/[^0-9]/g, ""); if (c.length === 6) location.hash = `#/pair/${c}`; else say({ ok: false, refusal: "Type the six digits the laptop is showing." }); };
+    view.prepend(h("div", { class: "card", id: "unpaired-card" },
+      h("strong", {}, "This phone isn't paired yet."),
+      h("p", { class: "meta" }, "Pairing lets it sign in with your fingerprint or face and open private details. On the laptop, open Phones, then Add a phone, and scan the picture with this phone's camera, or type the six digits here."),
+      h("p", { class: "meta" }, "Open the desk by the computer's name (like mill.local), not by a number, or the fingerprint will not be tied to it."),
+      h("div", { class: "actions" }, input, h("button", { type: "button", id: "unpaired-go", onclick: go }, "Pair this phone"))));
+  }).catch(() => {});
 }
 
 async function route() {
