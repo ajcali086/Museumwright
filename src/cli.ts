@@ -310,14 +310,15 @@ const COMMANDS: Record<string, Command> = {
 
   experiment: {
     summary: "measure what the deterministic stages (Synphorus) save: the same photographs' words, run with them on and off",
-    usage: "mw experiment synphorus (--synthetic | --corpus <file> --library <museum>) [--items <n>] [--seed <n>] [--out <report.json>]   |   mw experiment export-corpus <museum> --out <file>",
-    examples: ["mw experiment synphorus --synthetic", "mw experiment export-corpus ./my-collection --out ~/corpus.json", "mw experiment synphorus --corpus ~/corpus.json --library ./my-collection"],
+    usage: "mw experiment synphorus (--synthetic | --corpus <file> --library <museum>) [--items <n>] [--seed <n>] [--out <report.json>]   |   mw experiment model (--synthetic | --corpus <file> --library <museum>) [--out <report.json>]   |   mw experiment export-corpus <museum> --out <file>",
+    examples: ["mw experiment synphorus --synthetic", "mw experiment model --synthetic", "mw experiment export-corpus ./my-collection --out ~/corpus.json", "mw experiment synphorus --corpus ~/corpus.json --library ./my-collection"],
     options: [
       ["--synthetic", "a made-up corpus: checks the harness, proves nothing about your collection"],
       ["--corpus <file>", "a corpus you exported from your own labelled uploads (private: keep it out of any repository)"],
       ["--library <museum>", "the museum whose keyword library and pack both runs use"],
       ["--items <n>", "synthetic: how many items (default 60)"],
       ["--seed <n>", "synthetic: the seed (default 1)"],
+      ["--model-url <url>", "model: the local model to measure (a llama.cpp server). With --synthetic and none, a stand-in checks the harness"],
       ["--out <file>", "also write the report as JSON (counts only, no words)"],
     ],
     run: async (pos, flags) => {
@@ -355,7 +356,7 @@ const COMMANDS: Record<string, Command> = {
         if (c.items.length < 50) console.log(`Only ${c.items.length} items are labelled (kept fields). The experiment wants 50 to 100.`);
         return 0;
       }
-      if (sub !== "synphorus") throw new Plain("mw experiment synphorus ... or mw experiment export-corpus ...  (see mw help experiment).");
+      if (sub !== "synphorus" && sub !== "model") throw new Plain("mw experiment synphorus ..., mw experiment model ... or mw experiment export-corpus ...  (see mw help experiment).");
       let corpus, lib, pack, unmeasurable: import("./synphorus.ts").Stage[] = [];
       if (flags.synthetic === true) {
         pack = JSON.parse(readFileSync(new URL("../structure/packs/collector.json", import.meta.url), "utf8"));
@@ -371,6 +372,25 @@ const COMMANDS: Record<string, Command> = {
         lib = ex.readLibrary(resolve(museum));
         // A real corpus holds the words after the null-state filter, not the raw lines, so that stage cannot be compared on it.
         unmeasurable = ["nullstate"];
+      }
+      if (sub === "model") {
+        const me = await import("./modelexp.ts");
+        const url = str(flags, "model-url");
+        let ask, name, standIn = false;
+        if (url) {
+          const m = await me.realModel(url);
+          if ("why" in m) throw new Plain(`No local model to measure: ${m.why}. Start one (llama-server -hf Qwen/Qwen3-1.7B-GGUF:Q4_K_M --port 8080) or give --model-url.`);
+          ({ ask, name } = m);
+        } else if (flags.synthetic === true) {
+          ask = me.standInAsk();
+          name = "stand-in";
+          standIn = true;
+        } else throw new Plain("Measuring a real corpus needs a real model: give --model-url <url>.");
+        const mr = await me.modelExperiment(corpus, pack, lib, ask, { model: name, standIn });
+        console.log(me.formatModel(mr));
+        const o = str(flags, "out");
+        if (o) writeFileSync(o, JSON.stringify(mr, null, 2) + "\n");
+        return mr.gatesHeld ? 0 : 1;
       }
       const report = ex.experiment(corpus, pack, lib, { unmeasurable });
       console.log(ex.format(report));
