@@ -92,6 +92,14 @@ describe("move my collection, and the owner's nav, in Chromium", { skip: noBrows
     await page.goto(`${b.url}/desk/?again#/status`);
     await page.locator("#old-folder").waitFor();
     await page.locator("#move-delete").click();
+    await page.waitForTimeout(500);
+    assert.ok(existsSync(join(root, "Collection")), "no passcode, nothing deleted");
+    await page.locator("#move-delete-pass").fill("not the passcode");
+    await page.locator("#move-delete").click();
+    await page.waitForTimeout(500);
+    assert.ok(existsSync(join(root, "Collection")), "a wrong passcode deletes nothing");
+    await page.locator("#move-delete-pass").fill(PASS);
+    await page.locator("#move-delete").click();
     await page.waitForFunction(() => !document.getElementById("old-folder"), null, { timeout: 10000 }).catch(() => undefined);
     assert.equal(existsSync(join(root, "Collection")), false, "deleted only after the owner confirms");
     await page.close();

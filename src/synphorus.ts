@@ -21,17 +21,21 @@ export type Stage = (typeof STAGES)[number];
 
 let forced: Set<Stage> | null = null;
 
-function fromEnv(): Set<Stage> {
+/** The stages the environment turns off. Strict, it refuses a name that is no stage; lenient, it ignores one (so a typo can't stop a run midway). Names are lower-cased. */
+function fromEnv(strict: boolean): Set<Stage> {
   const off = new Set<Stage>();
   if (process.env.MW_SYNPHORUS === "off") STAGES.forEach((s) => off.add(s));
-  for (const s of (process.env.MW_SYNPHORUS_OFF ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
-    if (!(STAGES as readonly string[]).includes(s)) throw new Error(`No such stage "${s}". The stages are ${STAGES.join(", ")}.`);
+  for (const s of (process.env.MW_SYNPHORUS_OFF ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) {
+    if (!(STAGES as readonly string[]).includes(s)) {
+      if (strict) throw new Error(`No such stage "${s}". The stages are ${STAGES.join(", ")}.`);
+      continue;
+    }
     off.add(s as Stage);
   }
   return off;
 }
 
-export const enabled = (stage: Stage): boolean => !(forced ?? fromEnv()).has(stage);
+export const enabled = (stage: Stage): boolean => !(forced ?? fromEnv(false)).has(stage);
 
 /** Run `fn` with exactly these stages off (and the environment ignored). The previous setting is restored, even if `fn` throws. */
 export function withStages<T>(off: Stage[], fn: () => T): T {
@@ -47,12 +51,13 @@ export function withStages<T>(off: Stage[], fn: () => T): T {
 /** `--no-synphorus` or `--no-synphorus=seams,typos` out of an argument list: sets the environment and returns the rest. */
 export function takeFlag(args: string[]): string[] {
   const rest: string[] = [];
+  const check = () => void fromEnv(true); // refuses an unknown stage now, flag or environment, not midway through a run
   for (const a of args) {
     if (a === "--no-synphorus") process.env.MW_SYNPHORUS = "off";
     else if (a.startsWith("--no-synphorus=")) {
       process.env.MW_SYNPHORUS_OFF = a.slice("--no-synphorus=".length);
-      fromEnv(); // refuses an unknown stage now, not midway through a run
     } else rest.push(a);
   }
+  check();
   return rest;
 }

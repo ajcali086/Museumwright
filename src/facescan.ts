@@ -69,17 +69,25 @@ export function faceEngine(): FaceEngine | null {
 }
 
 const IMAGE = /\.(jpe?g|png|webp)$/i;
-export type ScanProgress = { done: number; total: number; faces: number; failed: number };
+export type ScanProgress = { done: number; total: number; faces: number; failed: number; /** The desk locked or the owner signed out before it finished. */ stopped?: boolean };
 
 /** Every item photograph not yet looked at, once. Needs the vault key (the photographs are sealed). Returns the totals. */
-export async function scanPhotographs(dir: string, key: Buffer, engine: FaceEngine, onProgress: (p: ScanProgress) => void = () => undefined): Promise<ScanProgress> {
+export async function scanPhotographs(dir: string, key: Buffer | (() => Buffer | undefined), engine: FaceEngine, onProgress: (p: ScanProgress) => void = () => undefined): Promise<ScanProgress> {
+  // A getter lets the desk's lock or a sign-out end the job: no sealed photograph is opened once the key is gone.
+  const keyNow = typeof key === "function" ? key : () => key;
   const media = itemsIn(dir).flatMap((r) => (r.media ?? []).filter((m) => m.startsWith("private/media/") && IMAGE.test(m)));
   const p: ScanProgress = { done: 0, total: media.length, faces: 0, failed: 0 };
   for (const rel of media) {
+    const k = keyNow();
+    if (!k) return { ...p, stopped: true };
     try {
-      const bytes = readMedia(dir, key, rel);
+      const bytes = readMedia(dir, k, rel);
       const hash = bytesHash(bytes);
-      if (!hasScanned(dir, hash)) p.faces += saveFaces(dir, hash, engine.name, await engine.detect(bytes)).faces.length;
+      if (!hasScanned(dir, hash)) {
+        const found = await engine.detect(bytes);
+        if (!keyNow()) return { ...p, stopped: true }; // locked while it was looking: keep nothing from this one
+        p.faces += saveFaces(dir, hash, engine.name, found).faces.length;
+      }
     } catch {
       p.failed++;
     }

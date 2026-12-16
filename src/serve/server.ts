@@ -423,6 +423,7 @@ export function createMuseumServer(opts: ServeOptions) {
       if (!m) throw new DeskError(404, "Moving the collection isn't available here.");
       if (m.blocked()) throw new DeskError(409, m.blocked()!);
       if (path === "app-move-delete") {
+        if (!desk.isOwnerPasscode(str(b.passcode, "your passcode"))) throw new DeskError(403, "That isn't the owner passcode.");
         const r = m.deleteOld();
         if (!r.ok) throw new DeskError(409, r.why);
         note("old-collection-deleted");
@@ -457,7 +458,7 @@ export function createMuseumServer(opts: ServeOptions) {
 
 
   /** Faces in the photographs: grouped, never identified. Owner only, and only with the vault key; everything it holds is sealed. */
-  let faceJob: (ScanProgress & { state: "working" | "done" | "failed"; message?: string }) | null = null;
+  let faceJob: (ScanProgress & { state: "working" | "done" | "failed" | "stopped"; message?: string }) | null = null;
   function faceRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
     if (!path.startsWith("faces")) return undefined;
     return (async () => {
@@ -478,8 +479,8 @@ export function createMuseumServer(opts: ServeOptions) {
         if (faceJob?.state === "working") return send(res, 200, { ok: true, summary: "Already looking." });
         faceJob = { state: "working", done: 0, total: 0, faces: 0, failed: 0 };
         logged("faces-scan");
-        void scanPhotographs(dir, k, engine, (p) => void (faceJob = { ...p, state: "working" }))
-          .then((p) => void (faceJob = { ...p, state: "done" }))
+        void scanPhotographs(dir, () => desk.peekKey(token), engine, (p) => void (faceJob = { ...p, state: "working" }))
+          .then((p) => void (faceJob = { ...p, state: p.stopped ? "stopped" : "done" }))
           .catch((e) => void (faceJob = { state: "failed", done: 0, total: 0, faces: 0, failed: 0, message: (e as Error).message }));
         return send(res, 200, { ok: true, summary: "Looking at your photographs. Nothing leaves this computer." });
       }
