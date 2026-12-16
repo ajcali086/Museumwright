@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type Detected, type FaceEngine, hasScanned, saveFaces } from "./faces.ts";
 import { itemsIn } from "./items.ts";
+import { secondsIn, stopHelper } from "./limits.ts";
 import { bytesHash } from "./util.ts";
 import { readMedia } from "./vault.ts";
 
@@ -57,8 +58,8 @@ export function faceEngine(): FaceEngine | null {
         // A reader that never answers must not hold the scan forever: it is stopped, and the photograph counts as one it could not read.
         const limit = faceTimeoutMs();
         const timer = setTimeout(() => {
-          p.kill();
-          fail(new Error(`The face reader did not answer in ${Math.round(limit / 1000)} seconds, so it was stopped.`));
+          stopHelper(p);
+          fail(new Error(`The face reader did not answer in ${secondsIn(limit)}, so it was stopped.`));
         }, limit);
         p.stdout.on("data", (d) => (out += d));
         p.stderr.on("data", (d) => (err += d));

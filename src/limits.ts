@@ -6,6 +6,19 @@
  */
 import { spawn } from "node:child_process";
 
+/** "5 seconds", or "less than a second" for a very short limit. */
+export const secondsIn = (ms: number) => (ms < 1000 ? "less than a second" : `${Math.round(ms / 1000)} seconds`);
+
+/** Ask a helper to stop; one that ignores the request is forced to end two seconds later. Returns a function that cancels the forcing (call it when the helper has gone). */
+export function stopHelper(p: import("node:child_process").ChildProcess): () => void {
+  p.kill();
+  const hard = setTimeout(() => {
+    if (p.exitCode === null && p.signalCode === null) p.kill("SIGKILL");
+  }, 2000);
+  p.once("close", () => clearTimeout(hard));
+  return () => clearTimeout(hard);
+}
+
 export type Limited = { ok: boolean; status: number | null; stdout: string; stderr: string; timedOut: boolean; message?: string };
 
 /** The limit for a named helper, in ms: the environment's, else the default. */
@@ -30,8 +43,8 @@ export function runLimited(cmd: string, args: string[], o: { name: string; ms: n
     const p = spawn(cmd, args, { cwd: o.cwd, env: o.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const cap = o.maxBuffer ?? 8 << 20;
     const timer = setTimeout(() => {
-      p.kill();
-      finish({ ok: false, status: null, stdout: out, stderr: err, timedOut: true, message: `${o.name} did not answer in ${Math.max(1, Math.round(ms / 1000))} seconds, so it was stopped.` });
+      stopHelper(p);
+      finish({ ok: false, status: null, stdout: out, stderr: err, timedOut: true, message: `${o.name} did not answer in ${secondsIn(ms)}, so it was stopped.` });
     }, ms);
     p.stdout.on("data", (d) => {
       if (out.length < cap) out += d;

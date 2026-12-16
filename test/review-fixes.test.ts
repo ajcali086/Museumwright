@@ -170,4 +170,24 @@ describe("MW-DEFECT-001: a face reader that hangs or fails never leaves the scan
     assert.equal(j.state, "failed");
     assert.match(j.message, /wasm backend could not start/);
   });
+  it("a face reader that ignores the stop is forced to end (MW-DEFECT-001-B)", async () => {
+    process.env.MW_FACE_TIMEOUT_MS = "400";
+    const pids = join(tmp("rf-pids"), "pids.txt");
+    hang(`import { appendFileSync } from "node:fs";\nprocess.on("SIGTERM", () => {}); // ignores the polite stop\nappendFileSync(${JSON.stringify(pids)}, process.pid + "\\n");\nsetInterval(() => {}, 1000);`);
+    const c = owner;
+    await c.req("faces-scan", {});
+    const j = await wait(c);
+    assert.equal(j.state, "failed");
+    assert.match(j.message, /did not answer in less than a second/, "a short limit is not called 0 seconds");
+    await new Promise((ok) => setTimeout(ok, 2800)); // the limit, then the two seconds before it is forced
+    const alive = readFileSync(pids, "utf8").split("\n").filter(Boolean).map(Number).filter((pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    assert.deepEqual(alive, [], "no reader is left running");
+  });
 });
