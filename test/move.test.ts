@@ -184,9 +184,32 @@ describe("the guided job", () => {
     const s = await mover.run(root, dest, key);
     assert.equal(s.state, "failed");
     assert.match(s.message!, /did not start properly.*not changed/);
-    assert.deepEqual(calls, ["pause", "remember new +old", "resume new", "remember old", "resume old"]);
+    assert.deepEqual(calls, ["pause", "remember new +old", "resume new", "pause", "remember old", "resume old"]);
     assert.ok(!existsSync(dest), "the failed copy is gone");
     assert.deepEqual(hashes(root), before);
+  });
+});
+
+describe("a move whose new place fails its check, on one port", () => {
+  it("closes the new place before the original listens again, so the original is what is serving", async () => {
+    const { root, key } = dataFolder("move-oneport");
+    const dest = join(tmp("move-oneport-to"), "New Place");
+    let serving: string | undefined = root;
+    const io = {
+      current: () => root,
+      isSynced: () => undefined,
+      pause: async () => void (serving = undefined),
+      resume: async (r: string) => {
+        if (serving) throw new Error("EADDRINUSE: the port is still held");
+        serving = r;
+        if (r === dest) throw new Error("the archive did not start properly from the new place"); // its health check fails
+      },
+      remember: () => undefined,
+    };
+    const s = await new Mover(io).run(root, dest, key);
+    assert.equal(s.state, "failed");
+    assert.ok(!existsSync(dest), "the new folder is gone");
+    assert.equal(serving, root, "the original is serving, not the folder just deleted");
   });
 });
 
