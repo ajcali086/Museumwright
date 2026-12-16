@@ -1,6 +1,6 @@
 {
   "name": "museumwright",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "mw: writes the folders a museum's admin already edits, from a URL or a folder.",
   "type": "module",
@@ -18,6 +18,7 @@
     "site": "npm run build && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/site.ts"
   },
   "dependencies": {
+    "@jsquash/webp": "1.5.0",
     "@tensorflow/tfjs": "4.22.0",
     "@tensorflow/tfjs-backend-wasm": "4.22.0",
     "@tesseract.js-data/eng": "1.0.0",

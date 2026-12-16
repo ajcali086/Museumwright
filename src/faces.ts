@@ -46,14 +46,14 @@ export type FaceEngine = { name: string; detect(bytes: Uint8Array): Promise<Dete
 export type Face = { i: number; box: [number, number, number, number]; score: number; emb: number[] };
 export type FaceFile = { v: 1; hash: string; engine: string; faces: Face[] };
 
-const unit = (v: number[]) => {
+export const unitOf = (v: number[]) => {
   const n = Math.sqrt(v.reduce((s, x) => s + x * x, 0)) || 1;
   return v.map((x) => Math.round((x / n) * 1e6) / 1e6);
 };
 
 /** Keep one photograph's faces, sealed. Needs no passcode. */
 export function saveFaces(dir: string, hash: string, engine: string, found: Detected[]): FaceFile {
-  const f: FaceFile = { v: 1, hash: bare(hash), engine, faces: found.map((d, i) => ({ i, box: d.box.map((x) => Math.round(x * 1e4) / 1e4) as Face["box"], score: Math.round(d.score * 1e3) / 1e3, emb: unit(d.embedding) })) };
+  const f: FaceFile = { v: 1, hash: bare(hash), engine, faces: found.map((d, i) => ({ i, box: d.box.map((x) => Math.round(x * 1e4) / 1e4) as Face["box"], score: Math.round(d.score * 1e3) / 1e3, emb: unitOf(d.embedding) })) };
   writeMedia(dir, fileOf(hash), Buffer.from(JSON.stringify(f), "utf8"));
   return f;
 }

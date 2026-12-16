@@ -10,9 +10,10 @@
  *
  * Boxes are fractions of the picture as it is displayed (the camera's
  * rotation applied), so a browser can crop with them. A picture that can't be
- * decoded (a format other than JPEG or PNG) exits with a message, and the scan
+ * decoded (a format other than JPEG, PNG or WebP) exits with a message, and the scan
  * counts it as not looked at.
  */
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
@@ -21,7 +22,7 @@ const MAX_SIDE = 2000;
 
 type Pixels = { w: number; h: number; rgb: Uint8Array };
 
-function decode(bytes: Buffer): Pixels {
+async function decode(bytes: Buffer): Promise<Pixels> {
   let w: number, h: number, rgba: Uint8Array;
   if (bytes[0] === 0xff && bytes[1] === 0xd8) {
     const img = need("jpeg-js").decode(bytes, { useTArray: true, maxMemoryUsageInMB: 1024 }) as { width: number; height: number; data: Uint8Array };
@@ -31,7 +32,15 @@ function decode(bytes: Buffer): Pixels {
     const img = need("pngjs").PNG.sync.read(bytes) as { width: number; height: number; data: Uint8Array };
     ({ width: w, height: h } = img);
     rgba = img.data;
-  } else throw new Error("Only JPEG and PNG photographs can be looked at.");
+  } else if (bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP") {
+    // WebP (what many web pages serve): decoded by libwebp as WebAssembly, the module read from disk since Node's fetch can't open file URLs.
+    const dec = await import("@jsquash/webp/decode.js");
+    const wasm = await WebAssembly.compile(readFileSync(need.resolve("@jsquash/webp/codec/dec/webp_dec.wasm")));
+    await dec.init(wasm);
+    const img = await dec.default(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+    ({ width: w, height: h } = img);
+    rgba = new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.byteLength);
+  } else throw new Error("Only JPEG, PNG and WebP photographs can be looked at.");
   // Largest side at most MAX_SIDE, by sampling: detection works at a smaller size anyway, and a phone photograph is huge.
   const k = Math.min(1, MAX_SIDE / Math.max(w, h));
   const tw = Math.max(1, Math.round(w * k));
@@ -78,7 +87,7 @@ async function main() {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);
   const bytes = Buffer.concat(chunks);
-  const pix = await upright(decode(bytes), bytes);
+  const pix = await upright(await decode(bytes), bytes);
 
   const faceapi = need("@vladmandic/face-api/dist/face-api.node-wasm.js");
   const wasm = need("@tensorflow/tfjs-backend-wasm");
