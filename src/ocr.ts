@@ -11,6 +11,7 @@
  * works.
  */
 import { spawnSync } from "node:child_process";
+import { runLimited } from "./limits.ts";
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -41,9 +42,12 @@ function command(): { cmd: string; args: string[] } | null {
   }
   const inside = bundled();
   if (inside) return inside;
-  const has = spawnSync("tesseract", ["--version"], { encoding: "utf8" });
-  return has.status === 0 || has.stdout || has.stderr ? { cmd: "tesseract", args: [] } : null;
+  return tesseractOnPath() ? { cmd: "tesseract", args: [] } : null;
 }
+
+/** Asked once per run, not on every status screen. */
+let tesseractFound: boolean | undefined;
+const tesseractOnPath = () => (tesseractFound ??= ((has) => has.status === 0 || !!has.stdout || !!has.stderr)(spawnSync("tesseract", ["--version"], { encoding: "utf8", timeout: 5000 })));
 
 export const ocrAvailable = () => command() !== null;
 
@@ -62,12 +66,14 @@ export type OcrReport = {
  * noise is dropped, and noise tokens are stripped out of a line that has real words, so nothing is
  * ever proposed from glare. `ctx.allow` is the pack and collection vocabulary, which always passes.
  */
-export function readWords(path: string, ctx: NullContext = {}, report?: OcrReport): string | undefined {
+export async function readWords(path: string, ctx: NullContext = {}, report?: OcrReport): Promise<string | undefined> {
   const c = command();
   if (!c) return undefined;
-  const r = spawnSync(c.cmd, c.cmd === "tesseract" ? [path, "stdout", "--psm", "11", "-l", "eng"] : [...c.args, path], { encoding: "utf8", timeout: 120_000, maxBuffer: 8 << 20 });
+  // Not spawnSync: a slow reader must not hold the whole desk still while it works. It has a time limit, and a plain note when it is hit.
+  const r = await runLimited(c.cmd, c.cmd === "tesseract" ? [path, "stdout", "--psm", "11", "-l", "eng"] : [...c.args, path], { name: "ocr", ms: 120_000 });
   if (report) report.outcome = "collapse";
-  if (r.status !== 0) return undefined;
+  if (r.timedOut) console.error(`The text reader did not answer in time, so it was stopped; this photograph goes in unread. (${r.message})`);
+  if (!r.ok) return undefined;
   const lines = r.stdout
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())

@@ -8,14 +8,16 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { limitMs } from "./limits.ts";
 import { normalize } from "./util.ts";
 
 export type PdfPage = { page: number; paragraphs: string[] } | { page: number; scan: Uint8Array };
 
 const run = (cmd: string, args: string[]) => {
   try {
-    return execFileSync(cmd, args, { encoding: "buffer", maxBuffer: 256 * 1024 * 1024 });
+    return execFileSync(cmd, args, { encoding: "buffer", maxBuffer: 256 * 1024 * 1024, timeout: limitMs("pdf", 120_000) });
   } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ETIMEDOUT") throw new Error(`${cmd} did not answer in ${Math.round(limitMs("pdf", 120_000) / 1000)} seconds, so it was stopped.`);
     if ((e as NodeJS.ErrnoException).code === "ENOENT")
       throw new Error(`${cmd} not found: install poppler (poppler-utils) to read PDFs`);
     throw e;

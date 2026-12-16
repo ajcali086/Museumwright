@@ -15,8 +15,8 @@ import { freshMuseum, MW, run, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
 const SECRETS = ["48000", "52000", "Fireproof safe", "Leave it to Anna", "Bought from Hal", "PSA-CERT-998877", "7321"];
-/** Long hex runs are hashes (audit hash/prev fields): a secret never sits inside one, but its digits can by chance. */
-const scrub = (t: string) => t.replace(/[0-9a-f]{32,}/gi, "");
+/** A SHA-256 is exactly 64 hex characters standing alone: a secret never is one, but its digits can sit inside one by chance. (Only whole 64-character runs: a secret beside a run of digits is still seen.) */
+const scrub = (t: string) => t.replace(/(?<![0-9a-z])[0-9a-f]{64}(?![0-9a-z])/gi, "");
 const leaks = (t: string) => SECRETS.filter((s) => scrub(t).includes(s));
 const fx = (n: string) => new Uint8Array(readFileSync(new URL(`./fixtures/angie/${n}`, import.meta.url)));
 const walk = (d: string): string[] => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)])) : []);
@@ -238,5 +238,7 @@ describe("the leak check itself", () => {
     assert.deepEqual(leaks(line), []);
     assert.deepEqual(leaks('{"note":"price 7321"}'), ["7321"]);
     assert.deepEqual(leaks(`${"a".repeat(40)} 48000`), ["48000"]);
+    assert.deepEqual(leaks("0".repeat(40) + "7321"), ["7321"], "a secret at the end of a long run of digits is seen (it is not a 64-character hash)");
+    assert.deepEqual(leaks(JSON.stringify({ input_hash: "d".repeat(5) + "7321" + "e".repeat(55), bytes_hashes: ["7321" + "1".repeat(60)] })), [], "other hash fields too");
   });
 });
