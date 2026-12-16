@@ -53,3 +53,7 @@ The repo's memory. Newest last. Each entry: date, ruling, who, and the alternati
 
 - **Exception: PR #42 merged without the macOS packaged-program job (designer ruling, 2026-12-16).** The job was cancelled three times on two commits (ab7deaa twice, 198d419 once) with GitHub's own message "The job was not acquired by Runner of type hosted even after multiple attempts" (macOS arm64 capacity). It never started a step, so it is infrastructure, not evidence. Every other check was green on the merged commit: typecheck and tests (417), all six builds, the packaged program started on Windows and Linux. **macOS packaged-program start is therefore unverified for 0.1.11** until macOS is re-run on main when a runner appears; the release notes and report say so. This does not weaken the rule (a job that ran and failed or was cancelled by us is never merged past).
 - **Designer confirmation (2026-12-16): the face scan covers public page pictures and general-archive photographs; face data stays sealed; naming stays private.**
+
+## 2026-12-16 (Afterword)
+
+- **Afterword main-branch spec received** (designer, for the owner; `docs/afterword-main-branch-spec.md`). Engineer review and questions in `docs/afterword-spec-review.md`. **No rulings yet; no code** until the Samuel acceptance gate passes in the main session (spec §12). Flagged for sign-off: visibility levels (data model), family tier key holding (credentials), six-digit pairing fallback (weakening), cloud/publishing scope (publishing).
