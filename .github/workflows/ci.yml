@@ -160,6 +160,9 @@ jobs:
             echo
             echo "A black window opens and stays open while Museumwright runs. Closing it stops the archive (your collection, under Documents, is saved). Use Status → Stop server to stop cleanly."
             echo
+            echo "### Not yet accepted: looking for faces on the owner's laptop"
+            echo "The face scan was rebuilt after it sat at zero on the owner's laptop (MW-DEFECT-001-C). It is verified only in this project's automated tests (Linux, Windows and macOS runners, test pictures). **Acceptance counts are not in:** until the owner's scan passes zero and finishes all 35 plates, or fails each one with a stated reason, this build is not claimed install-ready for faces. If it shows a problem, use People, Copy diagnostic report."
+            echo
             echo "Suggested fields (year, grader, grade, card number, set) work with no AI model connected; see docs/client-runbook.md."
             echo
             echo "Known advisories in the dependencies this program ships (npm audit, production only): $ADVISORIES. None is in the face reader or its libraries; the program listens on this computer only unless phone access is turned on."
