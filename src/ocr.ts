@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { filterOcrSpans, type NullContext } from "./nullState.ts";
+import { enabled } from "./synphorus.ts";
 
 /** The reader inside the packaged program (tesseract as WebAssembly), if this build carries it and the program said to use it. */
 function bundled(): { cmd: string; args: string[] } | null {
@@ -72,7 +73,7 @@ export function readWords(path: string, ctx: NullContext = {}, report?: OcrRepor
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => (l.match(/[A-Za-z0-9]/g) ?? []).length >= 2);
   if (!lines.length) return undefined;
-  const f = filterOcrSpans(lines, ctx);
+  const f = enabled("nullstate") ? filterOcrSpans(lines, ctx) : { kept: lines.map((text) => ({ text, nullTokens: [], original: text })), dropped: [], byReason: {} as Record<string, number> };
   const total = lines.reduce((n, l) => n + l.split(/\s+/).filter(Boolean).length, 0);
   if (report) report.clarity = total ? Math.round((f.kept.reduce((n, k) => n + k.text.split(/\s+/).filter(Boolean).length, 0) / total) * 100) / 100 : 1;
   if (report) for (const [k, n] of Object.entries(f.byReason)) report.byReason[k] = (report.byReason[k] ?? 0) + n;

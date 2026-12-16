@@ -17,6 +17,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { enabled } from "./synphorus.ts";
 
 export const TRIAGE_PATH = "src/data/triage.json";
 export type Cutoffs = { stage: number; review: number; reshoot: number };
@@ -83,6 +84,7 @@ export const triageBody = (t: Triage) => JSON.stringify(t, null, 2) + "\n";
 const cache = new Map<string, { sig: string; t: Triage }>();
 /** Hot read for the desk's state: parsed once until the file changes. */
 export function cutoffsOf(dir: string): Cutoffs {
+  if (!enabled("triage")) return DEFAULTS; // fixed cutoffs: nothing tuned from the owner's answers
   let sig = "none";
   try {
     const s = statSync(join(dir, TRIAGE_PATH));
@@ -116,6 +118,7 @@ export function decisionsIn(dir: string): Decision[] {
 
 /** The write that retunes the cutoffs, when enough new decisions have come in since the last time; otherwise nothing. */
 export function tuneWrite(dir: string): { path: string; after: string } | null {
+  if (!enabled("triage")) return null;
   const history = decisionsIn(dir);
   const t = readTriage(dir);
   if (history.length - t.tunedAt < MIN_DECISIONS) return null;

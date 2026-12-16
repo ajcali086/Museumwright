@@ -18,6 +18,7 @@ import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
 import { itemsIn, pair, setVisibility } from "../items.ts";
+import { enabled as enabledStage } from "../synphorus.ts";
 import { conflictMessage, scorePair, signalsOf, suggestPairs } from "../pairing.ts";
 import { readOcr } from "../ocrstore.ts";
 import { cutoffsOf, labelOf, readTriage, revertWrite } from "../triage.ts";
@@ -176,7 +177,7 @@ export function createMuseumServer(opts: ServeOptions) {
   /** Front/back suggestions: items whose words and kept fields agree. Computed for a keyed session, never written; the owner confirms every pair. */
   function pairHintsOf(records: { id: string; kind?: string; fields?: Record<string, unknown>; sealedPassages?: { text: string }[] }[]) {
     const items = records.filter((r) => r.kind === "object" && r.sealedPassages?.length);
-    if (items.length < 2) return [];
+    if (items.length < 2 || !enabledStage("pairing")) return [];
     const lib = loadLibrary(dir);
     const base = baseFor(packFor(dir)?.name);
     return suggestPairs(items.map((r) => ({ id: r.id, signals: signalsOf(r.sealedPassages!.map((p) => p.text), lib, base, r.fields ?? {}) })));
@@ -1025,7 +1026,7 @@ export function createMuseumServer(opts: ServeOptions) {
           case "pair": {
             needMuseum();
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has changes no commit holds. Commit or discard them on the Sync desk first.");
-            if (path === "pair" && b.confirmConflict !== true) {
+            if (path === "pair" && b.confirmConflict !== true && enabledStage("pairing")) {
               const k = desk.key(token);
               const [x, y] = [str(b.id, "the item"), str(b.into, "the item it joins")].map((id) => itemsIn(dir).find((r) => r.id === id));
               if (k && x && y) {
