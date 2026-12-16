@@ -27,7 +27,7 @@ describe("runLimited", () => {
     const r = await runLimited(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { name: "The text reader", ms: 300 });
     assert.equal(r.timedOut, true);
     assert.equal(r.ok, false);
-    assert.match(r.message!, /The text reader did not answer in 1 seconds?, so it was stopped\./);
+    assert.match(r.message!, /The text reader did not answer in less than a second, so it was stopped\./);
     assert.ok(Date.now() - t0 < 3000);
   });
   it("MW_LIMIT_<NAME>_MS overrides the limit", async () => {

@@ -1820,14 +1820,20 @@ async function turnOnPhone(btn, passcode, afterHash) {
   say(r);
   const until = Date.now() + 25000;
   let outcome = "timeout";
+  let misses = 0; // one failed look proves nothing: a switch that fails closes the old listener for a moment before putting it back
   await new Promise((ok) => setTimeout(ok, 1500));
   while (Date.now() < until) {
     let a;
     try {
       a = await (await fetch("/desk/api/app", { credentials: "same-origin", signal: AbortSignal.timeout(3000) })).json();
+      misses = 0;
     } catch {
-      outcome = "moved"; // this address no longer answers: the box is now on the secure one
-      break;
+      if (++misses >= 4) {
+        outcome = "moved"; // this address has not answered four times running: the box is now on the secure one
+        break;
+      }
+      await new Promise((ok) => setTimeout(ok, 1000));
+      continue;
     }
     if (a.phoneProblem) {
       outcome = a.phoneProblem;

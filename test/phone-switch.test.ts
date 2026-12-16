@@ -95,6 +95,31 @@ describe("turning phone access on, at the desk, in Chromium", { skip: noBrowser 
     assert.equal(await page.locator("#phone-on").isDisabled(), false, "the button is back");
     await page.close();
   });
+  it("a phone switch that fails while the listener is rebuilt shows the reason, not a dead secure page (MW-DEFECT-002-B)", async () => {
+    problem = undefined;
+    const owner = await ownerSession(b, PASS);
+    const page = await browser.newPage({ viewport: { width: 520, height: 1100 } });
+    const secure: string[] = [];
+    await page.route(/^https:/, (r) => (secure.push(r.request().url()), r.abort()));
+    await owner(page);
+    await page.goto(`${b.url}/desk/#/status`);
+    await page.getByRole("heading", { name: "The archive is running" }).waitFor();
+    // The box answers, then is silent for one look (nothing listening for a moment), then answers again with the reason.
+    let looks = 0;
+    await page.route("**/desk/api/app", (r) => {
+      looks++;
+      if (looks === 2) return r.abort();
+      const body = JSON.stringify({ ok: true, app: true, phone: false, ...(looks >= 3 ? { phoneProblem: "Another program is using port 8787, so Museumwright could not open it to the network." } : {}) });
+      return r.fulfill({ status: 200, contentType: "application/json", body });
+    });
+    await page.route("**/desk/api/app-phone", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, phone: true, summary: "Phone access is on." }) }));
+    await page.locator("#phone-pass").fill(PASS);
+    await page.locator("#phone-on").click();
+    await page.waitForFunction(() => /Phone access did not turn on\. Another program is using port 8787/.test(document.body.innerText), null, { timeout: 15000 });
+    assert.deepEqual(secure, [], "it did not go to the secure address");
+    assert.equal(await page.locator("#phone-on").isDisabled(), false);
+    await page.close();
+  });
 });
 
 /** The owner, set up through the first-run wizard's own route and signed in; returns a function that signs a page in. */
