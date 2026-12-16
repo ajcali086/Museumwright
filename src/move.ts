@@ -225,6 +225,8 @@ export class Mover {
       this.io.remember(to, from);
       await this.io.resume(to);
     } catch (e) {
+      // Stop whatever started on the new place first: it holds the port, and the original could not listen again.
+      if (placed) await this.io.pause().catch(() => undefined);
       if (placed) rmSync(to, { recursive: true, force: true }); // our own copy, made a moment ago
       return fail(`${(e as Error).message}. Your collection was not changed.`);
     }
