@@ -200,6 +200,18 @@ suite("the packaged executable", () => {
     assert.equal(kept.status, 200, JSON.stringify(kept.body));
     const clear = walk(join(data, "Collection")).filter((f) => !f.includes(`${join("Collection", ".git")}`) && readFileSync(f).includes(Buffer.from(MARK)));
     assert.deepEqual(clear, [], "the planted words are nowhere in the collection folder in the clear");
+    // The face reader that ships inside the program (offline models, WebAssembly) looks at the photograph; no face in a slab, and nothing is kept in the clear.
+    assert.equal((await a.req("faces")).body.engine, "bundled");
+    assert.equal((await a.req("faces-scan", {})).status, 200);
+    let job: any;
+    for (let i = 0; i < 120; i++) {
+      job = (await a.req("faces")).body.job;
+      if (job?.state !== "working") break;
+      await sleep(500);
+    }
+    assert.equal(job?.state, "done", JSON.stringify(job));
+    assert.equal(job.failed, 0, "the packaged face reader looked at the photograph");
+    assert.equal(walk(join(data, "Collection", "private", "faces")).length, 1, "its (empty) result is sealed");
   });
 
   it("phone access on: TLS on the network with the box's name, pairing with a software passkey, signing in with it; off: loopback again and no pairing window", async () => {

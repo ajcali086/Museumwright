@@ -46,6 +46,8 @@ import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
+import * as F from "../faces.ts";
+import { faceEngine, scanPhotographs, type ScanProgress } from "../facescan.ts";
 import { isMuseum, readMuseum, spanRecord, spans, withOcr, type OcrAccess } from "./museum.ts";
 
 /** On every response the box sends: no sniffing, no framing, no referrer leak, no sensors. */
@@ -436,7 +438,107 @@ export function createMuseumServer(opts: ServeOptions) {
     if (tier === "owner") return true;
     if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
     if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
-    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-)/.test(path);
+    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces)/.test(path);
+  }
+
+
+  /** Faces in the photographs: grouped, never identified. Owner only, and only with the vault key; everything it holds is sealed. */
+  let faceJob: (ScanProgress & { state: "working" | "done" | "failed"; message?: string }) | null = null;
+  function faceRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
+    if (!path.startsWith("faces")) return undefined;
+    return (async () => {
+      needMuseum();
+      if (tier !== "owner" || desk.deviceOf(token)) throw new DeskError(403, "People in photographs are the owner's, at the desk.");
+      const k = desk.key(token);
+      if (!k) throw new DeskError(423, vaultExists(dir) ? "Sign in with the owner passcode to see the people in your photographs." : "Turn on the private register first: faces are kept sealed in it.");
+      const logged = (action: string) => audit(dir, { who, tier, action });
+      const b = method === "POST" ? ((await readJson(req)) as Record<string, unknown>) : {};
+      const keys = () => (Array.isArray(b.keys) ? b.keys.map(String) : []);
+      const save = (st: F.FaceState) => F.writeState(dir, st);
+      const all = () => F.allFaces(dir, k);
+      const fstate = () => F.readState(dir, k);
+      if (path === "faces" && method === "GET") return send(res, 200, { ok: true, ...facesView() });
+      if (path === "faces-scan" && method === "POST") {
+        const engine = faceEngine();
+        if (!engine) throw new DeskError(409, "This computer has no face reader yet, so no photograph can be looked at. Nothing else is affected.");
+        if (faceJob?.state === "working") return send(res, 200, { ok: true, summary: "Already looking." });
+        faceJob = { state: "working", done: 0, total: 0, faces: 0, failed: 0 };
+        logged("faces-scan");
+        void scanPhotographs(dir, k, engine, (p) => void (faceJob = { ...p, state: "working" }))
+          .then((p) => void (faceJob = { ...p, state: "done" }))
+          .catch((e) => void (faceJob = { state: "failed", done: 0, total: 0, faces: 0, failed: 0, message: (e as Error).message }));
+        return send(res, 200, { ok: true, summary: "Looking at your photographs. Nothing leaves this computer." });
+      }
+      try {
+        if (path === "faces-name" && method === "POST") {
+          const r = F.name(fstate(), all(), keys(), { person: typeof b.person === "string" ? b.person : undefined, name: typeof b.name === "string" ? b.name : undefined });
+          save(r.state);
+          logged("faces-named");
+          return send(res, 200, { ok: true, summary: `${keys().length} face${keys().length === 1 ? "" : "s"} now ${r.person.name}.` });
+        }
+        if (path === "faces-answer" && method === "POST") {
+          save(F.answer(fstate(), all(), keys(), str(b.person, "the person"), b.yes === true));
+          logged(b.yes === true ? "faces-confirmed" : "faces-dismissed");
+          return send(res, 200, { ok: true, summary: b.yes === true ? "Kept." : "Noted: it isn't them." });
+        }
+        if (path === "faces-separate" && method === "POST") {
+          save(F.separate(fstate(), all(), keys()));
+          logged("faces-separated");
+          return send(res, 200, { ok: true, summary: "Separated, and they will not be grouped together again." });
+        }
+        if (path === "faces-merge" && method === "POST") {
+          save(F.merge(fstate(), str(b.keep, "the person to keep"), str(b.gone, "the person to fold in")));
+          logged("faces-merged");
+          return send(res, 200, { ok: true, summary: "Merged." });
+        }
+        if (path === "faces-rename" && method === "POST") {
+          save(F.rename(fstate(), str(b.id, "the person"), str(b.name, "a name")));
+          logged("faces-renamed");
+          return send(res, 200, { ok: true, summary: "Renamed." });
+        }
+        if (path === "faces-forget" && method === "POST") {
+          save(F.forget(dir, fstate(), str(b.id, "the person"), b.embeddings === true));
+          logged(b.embeddings === true ? "faces-forgotten-with-data" : "faces-forgotten");
+          return send(res, 200, { ok: true, summary: b.embeddings === true ? "Forgotten, and the face data of their photographs is deleted." : "Forgotten. The face data stays until you delete it." });
+        }
+        if (path === "faces-revert" && method === "POST") {
+          save(F.revertThreshold(fstate()));
+          logged("faces-cutoff-reverted");
+          return send(res, 200, { ok: true, summary: "The cutoff is back where it was." });
+        }
+      } catch (e) {
+        if (e instanceof VaultError) throw new DeskError(422, e.message);
+        throw e;
+      }
+      throw new DeskError(404, "No such action.");
+
+      function facesView() {
+        const st = fstate();
+        const fs = all();
+        // A photograph's hash is in its item's record, in the order of its media: that is how a face finds its photograph without opening any.
+        const where = new Map<string, { record: string; media: string }>();
+        for (const r of readMuseum(dir).records) {
+          const hs = ((r as { source?: { bytes_hashes?: string[] } }).source?.bytes_hashes ?? []).map((h) => h.replace(/^sha256:/, ""));
+          (r.media ?? []).forEach((m, i) => hs[i] && m.startsWith("private/media/") && where.set(hs[i], { record: r.id, media: `/desk/api/media?path=${encodeURIComponent(m)}` }));
+        }
+        const view = (f: F.Located) => ({ key: f.key, box: f.box, ...(where.get(f.hash) ?? { record: null, media: null }) });
+        const live = fs.filter((f) => where.has(f.hash));
+        const groups = F.group(live, st);
+        return {
+          engine: faceEngine()?.name ?? null,
+          threshold: st.threshold,
+          bounds: F.BOUNDS.threshold,
+          cutoffChanges: st.log,
+          scanned: F.scannedHashes(dir).length,
+          job: faceJob,
+          people: st.people.map((p) => {
+            const mine = (groups.find((g) => g.person === p.id)?.faces ?? []).filter((f) => st.assigned[f.key] === p.id);
+            return { ...p, faces: mine.map(view), photographs: new Set(mine.map((f) => f.hash)).size };
+          }),
+          proposals: F.proposals(live, st).map((p) => ({ ...p, faces: p.faces.map(view) })),
+        };
+      }
+    })();
   }
 
   /** The vault and the register: opened with the key this session holds, every act on the audit log. */
@@ -769,6 +871,8 @@ export function createMuseumServer(opts: ServeOptions) {
     const tier = desk.tier(token)!;
     if (!allowed(tier, method, path)) throw new DeskError(403, tier === "appraiser" ? "This way in opens the insurance report and nothing else." : tier === "family" ? "This way in reads; it doesn't change anything." : "This way in doesn't reach the private register.");
     if (path.startsWith("app-")) return appRoutes(req, res, path, method, token!, who, tier);
+    const fcs = faceRoutes(req, res, path, method, token!, who, tier);
+    if (fcs) return fcs;
     const reg = registerRoutes(req, res, path, method, token!, who, tier);
     if (reg) return reg;
 

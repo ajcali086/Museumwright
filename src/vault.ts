@@ -277,7 +277,7 @@ export function readAudit(dir: string): { entries: AuditEntry[]; intact: boolean
 /* ── the encrypted backup ────────────────────────────────────────── */
 
 const MAGIC = "MWBACKUP1\n";
-const PARTS = ["private/media", "private/ocr", "private/register", "private/audit.log"];
+const PARTS = ["private/media", "private/ocr", "private/faces", "private/register", "private/audit.log"];
 
 function filesUnder(dir: string, rel: string): string[] {
   const p = join(dir, rel);
@@ -450,7 +450,7 @@ export function migrateMedia(dir: string, vaultKey: Buffer, opts: { stopAfter?: 
  * the old state whole and the strays are deleted.
  */
 const MARKER = "private/rotation.pending";
-const NEXT_DIRS = ["private/register", "private/media", "private/ocr"];
+const NEXT_DIRS = ["private/register", "private/media", "private/ocr", "private/faces"];
 const nextFiles = (dir: string) => [...NEXT_DIRS.flatMap((d) => (existsSync(join(dir, d)) ? readdirSync(join(dir, d)).filter((f) => f.endsWith(".next")).map((f) => `${d}/${f}`) : [])), ...(existsSync(`${vaultFile(dir)}.next`) ? ["private/vault.json.next"] : [])];
 
 export function recoverRotation(dir: string) {
@@ -474,7 +474,7 @@ export function rotateVault(dir: string, oldKey: Buffer, opts: { stopAfter?: "st
     put(`private/register/${id}.enc`, JSON.stringify(seal(key, regAad(id), open(oldKey, regAad(id), raw))));
   }
   // Photographs and the words read from them are sealed boxes: each is opened with the old key and sealed to the new media key.
-  for (const d of ["private/media", "private/ocr"]) {
+  for (const d of ["private/media", "private/ocr", "private/faces"]) {
     const mdir = join(dir, d);
     for (const f of existsSync(mdir) ? readdirSync(mdir) : []) {
       if (f.endsWith(".next") || f.endsWith(".tmp")) continue;

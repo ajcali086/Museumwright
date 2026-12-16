@@ -289,6 +289,8 @@ export const SERVER_BANNER = "This window is the Museumwright server. Closing it
 export async function runApp(argv: string[]): Promise<number> {
   // The program carries its own text reader (tesseract as WebAssembly); use it unless the owner pointed MW_OCR_CMD elsewhere.
   process.env.MW_OCR_BUNDLED ??= "1";
+  // And its own face reader (offline models inside the program), for grouping faces in photographs; MW_FACE_CMD overrides it.
+  process.env.MW_FACES_BUNDLED ??= "1";
   const flags = parseFlags(argv);
   const app = appDir();
   const logFile = join(app, "logs", "museumwright.log");

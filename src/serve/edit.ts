@@ -9,6 +9,7 @@
  * correction, proposed, accepted and applied, which keeps the words it
  * replaced.
  */
+import { faceFilesOf } from "../faces.ts";
 import { randomBytes } from "node:crypto";
 import { slugify } from "../util.ts";
 import { DeskError } from "./auth.ts";
@@ -213,6 +214,8 @@ export function planRetire(dir: string, id: string, reason: string): Plan {
       { path: PATHS.tombstones, after: body([...m.tombstones, { id, date: today(), reason: why }]) },
       { path: `${PATHS.records}/${id}.json`, delete: true },
       ...(r.media ?? []).map((path) => ({ path, delete: true as const })),
+      // Its photographs' faces go with it: sealed embeddings are never kept for a photograph that is gone.
+      ...faceFilesOf(dir, ((r as { source?: { bytes_hashes?: string[] } }).source?.bytes_hashes ?? [])).map((path) => ({ path, delete: true as const })),
     ],
   };
 }
