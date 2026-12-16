@@ -5,6 +5,7 @@
  * as the photograph spells it, and a private field is never proposed.
  */
 import { splitSeams, type Seam } from "./seams.ts";
+import { enabled } from "./synphorus.ts";
 import { nearMisses, vocabFor } from "./typos.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ export function libraryProposals(spans: LexSpan[], pack: Pack, lib: Library, opt
   const seamsOf = new Map<LexSpan, { text: string; seams: Seam[] }>();
   let seamCount = 0;
   for (const s of spans) {
-    const r = splitSeams(s.text, known, opts.year);
+    const r = enabled("seams") ? splitSeams(s.text, known, opts.year) : { text: s.text, seams: [] as Seam[] };
     seamsOf.set(s, r);
     seamCount += r.seams.length;
   }
@@ -45,7 +46,7 @@ export function libraryProposals(spans: LexSpan[], pack: Pack, lib: Library, opt
       const exact = matchSpan(lib, base, { text: seen.text, clarity: s.clarity }, wanted);
       // Stage three: a word one slip from one the collection knows (B0WMAN) is proposed as printed, under the collection's spelling.
       const explained = new Set(exact.flatMap((h) => h.surface.toUpperCase().split(/\s+/)));
-      const near = nearMisses(seen.text, vocabFor(lib, base, wanted, opts.entities ?? []), explained).map((n): Hit => ({ field: n.field, surface: n.surface, canonical: n.canon, score: n.weight * (s.clarity ?? 1), fromBase: false, nearMiss: true as const }));
+      const near = !enabled("typos") ? [] : nearMisses(seen.text, vocabFor(lib, base, wanted, opts.entities ?? []), explained).map((n): Hit => ({ field: n.field, surface: n.surface, canonical: n.canon, score: n.weight * (s.clarity ?? 1), fromBase: false, nearMiss: true as const }));
       const hits = [...patternHits(seen.text, wanted, opts.year), ...exact, ...near];
       for (const h of hits) {
         const def = fields.get(h.field);

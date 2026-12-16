@@ -353,6 +353,41 @@ All of this runs on this computer, in milliseconds, with no AI. Everything it do
 - **A photograph that keeps failing is set aside.** After the same failure three times in a row (only glare came out, nothing came out, or what was suggested kept failing the check), the machine stops retrying, says so on that item, and leaves it for you to fill in by hand. **Let it try again** lifts that. Each stop is on the audit log by kind, never with any words from the photograph.
 - **The ranking learns from you.** After about twenty decisions the desk moves its "ready to confirm", "worth a look" and "weak photograph" lines toward where *your* collection actually keeps and drops suggestions, inside limits set by the designer, a quarter of the way at a time. Each change is in the history and can be undone from the desk. It only changes the order and labels; it never loosens any rule about what may be written.
 
+## 5e. Measuring the five stages (the A/B experiment)
+
+For the designer. This measures what the machine's five deterministic stages
+(plus the null-state filter) save in clicks, with the same readings and the
+same keyword library in both runs. It never removes a stage; removing one needs
+the designer's sign-off on a real corpus.
+
+**Switches.** `--no-synphorus` turns every stage off for a command;
+`--no-synphorus=seams,typos` turns off just those. Stages: `nullstate`,
+`seams`, `typos`, `pairing`, `breaker`, `triage`. An unknown name is refused.
+
+**Run it on the built-in synthetic corpus** (invented names; checks the
+harness only, never an acceptance result):
+
+    mw experiment synphorus --synthetic [--items 60] [--seed 1] [--out report.json]
+
+**Run it on the owner's own corpus** (50-100 labelled uploads; these are the
+only numbers that count):
+
+    MW_PASSCODE=... mw experiment export-corpus <museum> --out ~/corpus.json
+    mw experiment synphorus --corpus ~/corpus.json --library <museum>
+
+The export refuses to write inside a git repository, writes the file readable
+by you alone, and warns under 50 items. Keep the corpus out of every repository
+and out of chat. The report holds counts only, never a word of the corpus.
+
+**Cost model.** keep 1, dismiss 1, bulk keep 1, typing a field by hand 3,
+pairing by hand 3, retry 1, pair keep 1. **Decision rule (fixed):** a stage
+earns its place if turning it off costs at least 20% more clicks at equal
+recall (no recall loss, and none in pairs). Each stage is shown removed from the
+full set and alone, against all on and all off.
+
+**Limits.** On a real corpus `nullstate` is not measurable (only the words after
+the filter are stored). Typo recovery matches single-word vocabulary only.
+
 ## 5d. Pulling a page (a memorial site, an article)
 
 - **Pictures are content.** Every photograph on the page, including an album or gallery section beside the text, comes in as a plate, with its caption where the page gave one (a caption under it, or a real description in its alt text, never a file name). Thumbnails linked to a full-size picture bring the full-size one.

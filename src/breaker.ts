@@ -15,6 +15,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { enabled } from "./synphorus.ts";
 import { audit, vaultExists } from "./vault.ts";
 
 export type FailKind = "noise" | "collapse" | "rejected";
@@ -38,11 +39,12 @@ function save(dir: string, f: File) {
 }
 
 /** Why this photograph is held, if it is. */
-export const heldKind = (dir: string, hash: string): FailKind | undefined => load(dir)[hash]?.held;
-export const heldHashes = (dir: string): Map<string, FailKind> => new Map(Object.entries(load(dir)).filter(([, e]) => e.held).map(([h, e]) => [h, e.held!]));
+export const heldKind = (dir: string, hash: string): FailKind | undefined => (enabled("breaker") ? load(dir)[hash]?.held : undefined);
+export const heldHashes = (dir: string): Map<string, FailKind> => new Map(!enabled("breaker") ? [] : Object.entries(load(dir)).filter(([, e]) => e.held).map(([h, e]) => [h, e.held!]));
 
 /** One failure of a kind. Returns true when this one tripped the breaker. */
 export function fail(dir: string, hash: string, kind: FailKind, who = "machine", item?: string): boolean {
+  if (!enabled("breaker")) return false;
   const f = load(dir);
   const e = (f[hash] ??= {});
   if (e.held) return false;

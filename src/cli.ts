@@ -38,7 +38,7 @@ type Command = {
   run: (pos: string[], flags: Flags) => Promise<number>;
 };
 
-const BOOLEAN = new Set(["help", "yes", "verbose", "propose", "commit", "print-data", "no-browser", "at-login", "no-update-check"]);
+const BOOLEAN = new Set(["synthetic", "help", "yes", "verbose", "propose", "commit", "print-data", "no-browser", "at-login", "no-update-check"]);
 
 function parseArgs(argv: string[]) {
   const pos: string[] = [];
@@ -304,7 +304,70 @@ const COMMANDS: Record<string, Command> = {
     ],
     run: async (_pos, _flags) => {
       const { runApp } = await import("./app.ts");
-      return runApp(process.argv.slice(process.argv.indexOf("app") + 1));
+      return runApp((await import("./synphorus.ts")).takeFlag(process.argv.slice(process.argv.indexOf("app") + 1)));
+    },
+  },
+
+  experiment: {
+    summary: "measure what the deterministic stages (Synphorus) save: the same photographs' words, run with them on and off",
+    usage: "mw experiment synphorus (--synthetic | --corpus <file> --library <museum>) [--items <n>] [--seed <n>] [--out <report.json>]   |   mw experiment export-corpus <museum> --out <file>",
+    examples: ["mw experiment synphorus --synthetic", "mw experiment export-corpus ./my-collection --out ~/corpus.json", "mw experiment synphorus --corpus ~/corpus.json --library ./my-collection"],
+    options: [
+      ["--synthetic", "a made-up corpus: checks the harness, proves nothing about your collection"],
+      ["--corpus <file>", "a corpus you exported from your own labelled uploads (private: keep it out of any repository)"],
+      ["--library <museum>", "the museum whose keyword library and pack both runs use"],
+      ["--items <n>", "synthetic: how many items (default 60)"],
+      ["--seed <n>", "synthetic: the seed (default 1)"],
+      ["--out <file>", "also write the report as JSON (counts only, no words)"],
+    ],
+    run: async (pos, flags) => {
+      const ex = await import("./experiment.ts");
+      const { readFileSync, writeFileSync, existsSync, statSync } = await import("node:fs");
+      const { dirname, resolve } = await import("node:path");
+      const { packFor } = await import("./pack.ts");
+      const sub = pos[0];
+      if (sub === "export-corpus") {
+        const dir = resolve(pos[1] ?? "");
+        const out = str(flags, "out");
+        if (!pos[1] || !existsSync(dir)) throw new Plain("Give the collection folder: mw experiment export-corpus <museum> --out <file>.");
+        if (!out) throw new Plain("Say where to write it: --out <file>. It holds your private words: put it outside any repository.");
+        const where = resolve(out);
+        try {
+          const top = (await import("node:child_process")).execFileSync("git", ["-C", dirname(where), "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+          if (top) throw new Plain(`${where} is inside a git repository (${top}). The corpus holds private words; write it somewhere else.`);
+        } catch (e) {
+          if (e instanceof Plain) throw e;
+        }
+        const passcode = process.env.MW_PASSCODE;
+        if (!passcode) throw new Plain("Set MW_PASSCODE to your owner passcode for this one command (the corpus is read from your sealed words).");
+        const c = (await import("./experimentio.ts")).exportCorpus(dir, passcode);
+        writeFileSync(where, JSON.stringify(c, null, 1), { mode: 0o600 });
+        console.log(`Wrote ${c.items.length} labelled items and ${c.photos.length} photographs to ${where}. It holds private words: keep it off GitHub, and delete it when you are done.`);
+        if (c.items.length < 50) console.log(`Only ${c.items.length} items are labelled (kept fields). The experiment wants 50 to 100.`);
+        return 0;
+      }
+      if (sub !== "synphorus") throw new Plain("mw experiment synphorus ... or mw experiment export-corpus ...  (see mw help experiment).");
+      let corpus, lib, pack, unmeasurable: import("./synphorus.ts").Stage[] = [];
+      if (flags.synthetic === true) {
+        pack = JSON.parse(readFileSync(new URL("../structure/packs/collector.json", import.meta.url), "utf8"));
+        ({ corpus, library: lib } = ex.syntheticCorpus(pack, Number(str(flags, "seed") ?? 1), Number(str(flags, "items") ?? 60)));
+      } else {
+        const file = str(flags, "corpus");
+        const museum = str(flags, "library");
+        if (!file || !museum) throw new Plain("Give --synthetic, or --corpus <file> with --library <museum>.");
+        if (!existsSync(file) || !statSync(file).isFile()) throw new Plain(`No corpus file at ${file}.`);
+        corpus = ex.checkCorpus(JSON.parse(readFileSync(file, "utf8")));
+        pack = packFor(resolve(museum));
+        if (!pack) throw new Plain(`${museum} has no pack, so there are no fields to propose.`);
+        lib = ex.readLibrary(resolve(museum));
+        // A real corpus holds the words after the null-state filter, not the raw lines, so that stage cannot be compared on it.
+        unmeasurable = ["nullstate"];
+      }
+      const report = ex.experiment(corpus, pack, lib, { unmeasurable });
+      console.log(ex.format(report));
+      const out = str(flags, "out");
+      if (out) writeFileSync(out, JSON.stringify(report, null, 2) + "\n");
+      return 0;
     },
   },
 
@@ -489,7 +552,7 @@ async function main(): Promise<number> {
     overview();
     return 1;
   }
-  const { pos, flags } = parseArgs(rest);
+  const { pos, flags } = parseArgs((await import("./synphorus.ts")).takeFlag(rest));
   verbose = flags.verbose === true;
   if (flags.help) {
     help(name);
