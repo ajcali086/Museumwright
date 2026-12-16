@@ -110,7 +110,8 @@ async function main() {
     const y = clamp(b.y / pix.h);
     return { box: [x, y, Math.min(1 - x, b.width / pix.w), Math.min(1 - y, b.height / pix.h)], score: f.detection.score, embedding: Array.from(f.descriptor) };
   });
-  process.stdout.write(JSON.stringify(out));
+  // Wait for the pipe to take it all before exiting: on some systems an exit straight after a write cuts the answer short.
+  await new Promise<void>((done) => process.stdout.write(JSON.stringify(out), () => done()));
 }
 
 main().then(

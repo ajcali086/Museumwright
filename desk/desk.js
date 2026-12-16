@@ -773,8 +773,10 @@ function peopleDesk() {
     parts.push(h("div", { class: "card", id: "faces-scan-card" },
       h("h2", {}, "Looking at photographs"),
       v.engine ? h("p", { class: "meta" }, `${v.scanned} photograph${v.scanned === 1 ? "" : "s"} looked at. It runs on this computer; it can take a few seconds for each one.`) : h("p", { class: "meta", id: "faces-no-engine" }, "This computer has no face reader yet, so no photograph is looked at. Everything else works."),
-      job?.state === "working" ? h("p", { id: "faces-progress", "aria-live": "polite" }, `Looking… ${job.done} of ${job.total}`) : null,
-      job?.state === "failed" ? h("p", { class: "bad" }, job.message ?? "That didn't finish.") : null,
+      job?.state === "working" ? h("p", { id: "faces-progress", "aria-live": "polite" }, `Looking… ${job.done} of ${job.total}${job.failed ? `, ${job.failed} it could not read` : ""}`) : null,
+      job?.state === "working" && job.idleMs > 30000 ? h("p", { class: "meta", id: "faces-slow" }, `Still on photograph ${Math.min(job.done + 1, job.total)} of ${job.total}. A slow computer can take a minute for one; if the reader does not answer in two minutes it is stopped and you will be told why.`) : null,
+      job?.state === "done" && job.failed ? h("p", { class: "bad", id: "faces-some-failed" }, `${job.failed} photograph${job.failed === 1 ? "" : "s"} could not be read${job.lastProblem ? `: ${job.lastProblem}` : "."}`) : null,
+      job?.state === "failed" ? h("p", { class: "bad", id: "faces-failed" }, job.message ?? "That didn't finish.") : null,
       job?.state === "stopped" ? h("p", { class: "meta" }, "Stopped when the desk locked. Sign in and look again; what was already read is kept.") : null,
       v.engine && job?.state !== "working" ? h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "faces-scan", onclick: (e) => { const done = busy(e.currentTarget, "Starting…"); act("faces-scan", {}).finally(done); } }, v.scanned ? "Look at new photographs" : "Look at my photographs")) : null));
     clearTimeout(timer);
