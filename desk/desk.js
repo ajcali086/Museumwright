@@ -27,13 +27,22 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
-async function call(path, body, { method = body === undefined ? "GET" : "POST" } = {}) {
-  const res = await fetch(`/desk/api/${path}`, {
-    method,
-    headers: method === "GET" ? {} : { "content-type": "application/json", "x-mw-desk": "1" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: "same-origin",
-  });
+async function call(path, body, { method = body === undefined ? "GET" : "POST", timeoutMs: asked = 60000 } = {}) {
+  const timeoutMs = globalThis.mwCallTimeoutMs ?? asked; // a test shortens it
+  // No request may sit silent for ever: when Museumwright does not answer, say so in plain words and give the button back.
+  let res;
+  try {
+    res = await fetch(`/desk/api/${path}`, {
+      method,
+      headers: method === "GET" ? {} : { "content-type": "application/json", "x-mw-desk": "1" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    const slow = e?.name === "TimeoutError";
+    return { status: 0, ok: false, refusal: slow ? `Museumwright did not answer in ${Math.round(timeoutMs / 1000)} seconds. It may be busy, or its window may have closed: check that the program is still running, then try again. If this was a change, look before you repeat it.` : "Museumwright could not be reached. Check that the program is still running on this computer, then try again." };
+  }
   const data = await res.json().catch(() => ({ ok: false, refusal: `The server answered ${res.status}.` }));
   // Signed out underneath (a restart, an expired session): back to the gate.
   if (res.status === 401 && path !== "state") {
@@ -1782,14 +1791,7 @@ function wizard(fr) {
   function phoneStep() {
     step = 4;
     const pw = h("input", { type: "password", id: "phone-pass", autocomplete: "current-password" });
-    const on = h("button", { class: "primary", id: "phone-on", onclick: async (e) => {
-      const done = busy(e.currentTarget, "Turning on…");
-      const r = await call("app-phone", { on: true, passcode: pw.value });
-      done();
-      if (r.ok === false) return say(r);
-      say(r);
-      setTimeout(() => (location.href = `https://${location.hostname}:${location.port}/desk/#/phones`), 1500);
-    } }, "Turn on phone access");
+    const on = h("button", { class: "primary", id: "phone-on", onclick: (e) => turnOnPhone(e.currentTarget, pw.value, "#/phones") }, "Turn on phone access");
     next(
       h("div", { class: "card" }, h("h2", {}, "Use your phone? (you can skip this)"),
         h("p", {}, "Phone access lets your own phone photograph items straight into the collection and sign in with your fingerprint. It opens this archive's sign-in page to everyone on your Wi-Fi network, so turn it on only on a network you trust, such as your home. It switches itself off every time Museumwright starts."),
@@ -1805,6 +1807,41 @@ function wizard(fr) {
 
   welcome();
   return root;
+}
+
+/** Turn phone access on, and see it through: the page's own address stops answering when the box moves to the secure one, so look for that, for the box saying why not, or for nothing happening at all, rather than redirecting blindly. */
+async function turnOnPhone(btn, passcode, afterHash) {
+  const done = busy(btn, "Turning on…");
+  const r = await call("app-phone", { on: true, passcode }, { timeoutMs: 30000 });
+  if (r.ok === false) {
+    done();
+    return say(r);
+  }
+  say(r);
+  const until = Date.now() + 25000;
+  let outcome = "timeout";
+  await new Promise((ok) => setTimeout(ok, 1500));
+  while (Date.now() < until) {
+    let a;
+    try {
+      a = await (await fetch("/desk/api/app", { credentials: "same-origin", signal: AbortSignal.timeout(3000) })).json();
+    } catch {
+      outcome = "moved"; // this address no longer answers: the box is now on the secure one
+      break;
+    }
+    if (a.phoneProblem) {
+      outcome = a.phoneProblem;
+      break;
+    }
+    if (a.phone) {
+      outcome = "moved";
+      break;
+    }
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+  done();
+  if (outcome === "moved") return void (location.href = `https://${location.hostname}:${location.port}/desk/${afterHash}`);
+  say({ ok: false, refusal: outcome === "timeout" ? "Phone access did not turn on within 25 seconds, and Museumwright gave no reason. Nothing is shown as on. If a Windows firewall question is open behind this window, answer it (Private networks), then try again." : `Phone access did not turn on. ${outcome}` });
 }
 
 /** "Move my collection out of OneDrive": pick a place, see it pass its checks, and let Museumwright do the rest. */
@@ -1913,14 +1950,10 @@ function statusScreen() {
          } }, "Turn phone access off")),
          h("p", { class: "meta" }, "Turning it off returns to this computer only, closes any pairing code, and signs everyone out. Paired phones stay paired.")]
       : [h("p", { id: "phone-state" }, "OFF. The archive is reachable from this computer only."),
+         a.phoneProblem ? h("p", { class: "bad", id: "phone-problem" }, `Phone access did not turn on. ${a.phoneProblem}`) : null,
          h("p", { class: "meta" }, "Turning it on opens the sign-in page to everyone on this Wi-Fi network (use a network you trust). Windows will ask about its firewall: choose Private networks only. It switches itself off each time Museumwright starts."),
          h("label", { class: "field" }, h("span", {}, "Owner passcode, to confirm"), pass),
-         h("div", { class: "actions" }, h("button", { class: "primary", id: "phone-on", onclick: async (e) => {
-           const done = busy(e.currentTarget, "Turning on…");
-           const r = await call("app-phone", { on: true, passcode: pass.value });
-           done(); say(r);
-           if (r.ok !== false) setTimeout(() => (location.href = `https://${location.hostname}:${a.port}/desk/#/phones`), 1500);
-         } }, "Turn on phone access"))]));
+         h("div", { class: "actions" }, h("button", { class: "primary", id: "phone-on", onclick: (e) => turnOnPhone(e.currentTarget, pass.value, "#/phones") }, "Turn on phone access"))]));
 
   out.push(h("div", { class: "card" }, h("h2", {}, "Open"), h("div", { class: "actions" },
     h("a", { href: "#/collection" }, h("button", { type: "button" }, "Open the desk")),
