@@ -13,6 +13,7 @@
  * Offline, nothing is lost; online, the same commits go to GitHub.
  */
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { hostname as osHostname } from "node:os";
 import { createServer as createHttp, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,6 +111,18 @@ export function createMuseumServer(opts: ServeOptions) {
     return { rpId, origin: `${opts.tls ? "https" : "http"}://${host}` };
   };
   const loopback = (req: IncomingMessage) => ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
+  /** DNS rebinding: a page on an attacker's name can reach this port from the owner's own browser, and its Host and Origin then agree with each other. So the Host must be a name this box answers to: an address (no name to rebind), localhost, the box's own name, this computer's name, or the public address it was told. */
+  const hostServed = (req: IncomingMessage) => {
+    const raw = String(req.headers.host ?? "");
+    const m = /^(\[[0-9a-f:.]+\]|[^:\/@\s]+)(?::\d+)?$/i.exec(raw);
+    if (!m) return false;
+    const h = m[1].toLowerCase();
+    if (h.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h === "localhost") return true;
+    const mine = new Set<string>([osHostname().toLowerCase(), `${osHostname().toLowerCase().replace(/\.local$/, "")}.local`]);
+    if (opts.app?.boxName) mine.add(opts.app.boxName.toLowerCase());
+    if (opts.publicUrl) mine.add(new URL(opts.publicUrl).hostname.toLowerCase());
+    return mine.has(h);
+  };
   const intakeRoot = join(desk.dir, "intake");
 
   // One write at a time: two curators deciding at once take turns.
@@ -1183,6 +1196,7 @@ export function createMuseumServer(opts: ServeOptions) {
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://x");
     const path = decodeURIComponent(url.pathname);
+    if (!hostServed(req)) return void res.writeHead(421, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }).end("This box does not answer to that name.");
     try {
       if (path === "/desk") return res.writeHead(301, { location: "/desk/" }).end();
       if (path === "/desk/ca.crt" && opts.tls) return void res.writeHead(200, { "content-type": "application/x-x509-ca-cert", "content-disposition": 'attachment; filename="museumwright-local-ca.crt"' }).end(opts.tls.ca);
