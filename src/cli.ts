@@ -341,7 +341,16 @@ const COMMANDS: Record<string, Command> = {
         const passcode = process.env.MW_PASSCODE;
         if (!passcode) throw new Plain("Set MW_PASSCODE to your owner passcode for this one command (the corpus is read from your sealed words).");
         const c = (await import("./experimentio.ts")).exportCorpus(dir, passcode);
-        writeFileSync(where, JSON.stringify(c, null, 1), { mode: 0o600 });
+        // The mode applies only to a new file, so write a new one and rename it over: an old 0644 file ends 0600.
+        const { renameSync, unlinkSync } = await import("node:fs");
+        const tmpFile = `${where}.${process.pid}.tmp`;
+        try {
+          writeFileSync(tmpFile, JSON.stringify(c, null, 1), { flag: "wx", mode: 0o600 });
+          renameSync(tmpFile, where);
+        } catch (e) {
+          try { unlinkSync(tmpFile); } catch { /* nothing to clean */ }
+          throw e;
+        }
         console.log(`Wrote ${c.items.length} labelled items and ${c.photos.length} photographs to ${where}. It holds private words: keep it off GitHub, and delete it when you are done.`);
         if (c.items.length < 50) console.log(`Only ${c.items.length} items are labelled (kept fields). The experiment wants 50 to 100.`);
         return 0;

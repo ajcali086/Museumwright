@@ -245,6 +245,31 @@ function versionInfo(): { version: string; build: string } {
   return { version, build };
 }
 
+/** The box's own answer to its status question, asked the way it listens: plain on this computer, or, when phone access is on, over its certificate and by its name. */
+export async function askBox(port: number, boxName: string, ca?: string): Promise<{ ok: boolean; json: unknown }> {
+  if (!ca) {
+    const r = await fetch(`http://127.0.0.1:${port}/desk/api/app`, { signal: AbortSignal.timeout(8000) });
+    return { ok: r.ok, json: await r.json() };
+  }
+  const https = await import("node:https");
+  return new Promise((done, fail) => {
+    const q = https.request({ host: "127.0.0.1", port, path: "/desk/api/app", method: "GET", servername: boxName, headers: { host: `${boxName}:${port}` }, ca, timeout: 8000 }, (res) => {
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => {
+        try {
+          done({ ok: (res.statusCode ?? 0) < 300, json: JSON.parse(body) });
+        } catch (e) {
+          fail(e);
+        }
+      });
+    });
+    q.on("timeout", () => q.destroy(new Error("the archive did not answer")));
+    q.on("error", fail);
+    q.end();
+  });
+}
+
 /** Is a program of ours answering at this port? (Not a login: the public status line.) */
 async function ours(port: number): Promise<{ https: boolean } | null> {
   for (const scheme of ["http", "https"] as const) {
@@ -433,8 +458,8 @@ export async function runApp(argv: string[]): Promise<number> {
       backupsDir = join(root, "Backups");
       await listen();
       // Look at it before calling it moved: the new place must answer and be a museum.
-      const r = await fetch(`http://127.0.0.1:${port}/desk/api/app`, { signal: AbortSignal.timeout(8000) });
-      const j = (await r.json()) as { dataDir?: string };
+      const r = await healthCheck();
+      const j = r.json as { dataDir?: string };
       if (!r.ok || j.dataDir !== root || !isMuseum(museumDir)) throw new Error("the archive did not start properly from the new place");
       log("moved", "ok");
     },
@@ -462,9 +487,13 @@ export async function runApp(argv: string[]): Promise<number> {
       server = undefined;
     });
 
+  let listenCa: string | undefined;
+  const healthCheck = () => askBox(port, boxName, listenCa);
+
   async function listen() {
     const names = [boxName];
     const tls = phone ? localTls(stateDir, names, lanIps()) : undefined;
+    listenCa = tls?.ca;
     if (tls?.renewed) console.log("Note: this box made a new certificate authority; phones that trusted the old one must install the new one.");
     const created = createMuseumServer({
       museum: museumDir,

@@ -775,6 +775,7 @@ function peopleDesk() {
       v.engine ? h("p", { class: "meta" }, `${v.scanned} photograph${v.scanned === 1 ? "" : "s"} looked at. It runs on this computer; it can take a few seconds for each one.`) : h("p", { class: "meta", id: "faces-no-engine" }, "This computer has no face reader yet, so no photograph is looked at. Everything else works."),
       job?.state === "working" ? h("p", { id: "faces-progress", "aria-live": "polite" }, `Looking… ${job.done} of ${job.total}`) : null,
       job?.state === "failed" ? h("p", { class: "bad" }, job.message ?? "That didn't finish.") : null,
+      job?.state === "stopped" ? h("p", { class: "meta" }, "Stopped when the desk locked. Sign in and look again; what was already read is kept.") : null,
       v.engine && job?.state !== "working" ? h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "faces-scan", onclick: (e) => { const done = busy(e.currentTarget, "Starting…"); act("faces-scan", {}).finally(done); } }, v.scanned ? "Look at new photographs" : "Look at my photographs")) : null));
     clearTimeout(timer);
     if (job?.state === "working") timer = setTimeout(() => location.hash.startsWith("#/people") && draw(), 1500);
@@ -1873,16 +1874,18 @@ async function followMove() {
 
 /** Only after it has started from the new place: the old copy can go, when the owner says so. */
 function oldFolderCard(m) {
+  const pass = h("input", { type: "password", id: "move-delete-pass", autocomplete: "current-password", "aria-label": "Owner passcode" });
   const b = h("button", { type: "button", id: "move-delete", onclick: async (e) => {
+    if (!pass.value) return say({ ok: false, refusal: "Type your owner passcode to confirm deleting the old folder." });
     if (!confirm(`Delete the old folder?\n\n${m.oldFolder}\n\nYour collection runs from ${m.to}. Check that your photographs and details are all there first. This can't be undone.`)) return;
     const done = busy(e.currentTarget, "Deleting…");
-    const r = await call("app-move-delete", {});
+    const r = await call("app-move-delete", { passcode: pass.value });
     done();
     say(r);
     if (r.ok !== false) refresh(false);
   } }, "Delete the old folder");
   return h("div", { class: "card", id: "old-folder" }, h("h2", {}, "Your old folder is still there"),
-    h("p", {}, `Museumwright is running from ${m.to}. The old copy at ${m.oldFolder} was left untouched. Look through your collection; when you're happy it is all here, delete the old one so it isn't kept (and synced) twice.`), h("div", { class: "actions" }, b));
+    h("p", {}, `Museumwright is running from ${m.to}. The old copy at ${m.oldFolder} was left untouched. Look through your collection; when you're happy it is all here, delete the old one so it isn't kept (and synced) twice. Type your owner passcode to confirm.`), h("div", { class: "actions" }, pass, b));
 }
 
 function statusScreen() {
