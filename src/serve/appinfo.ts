@@ -20,6 +20,8 @@ export type AppHooks = {
   update: () => { latest: string; url: string } | null;
   stop: () => void;
   setPhone: (on: boolean) => Promise<void>;
+  /** Why the last switch of phone access did not happen, in plain words (cleared by the next try). */
+  phoneProblem?: () => string | undefined;
   backupsDir: string;
   startAtLogin: () => boolean;
   setStartAtLogin: (on: boolean) => void;

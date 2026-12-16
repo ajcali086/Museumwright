@@ -366,6 +366,7 @@ export function createMuseumServer(opts: ServeOptions) {
       build: a.build,
       name: a.boxName,
       phone: a.phone(),
+      phoneProblem: a.phoneProblem?.(),
       port: a.port(),
       addresses: a.phone() ? a.addresses() : [],
       update: a.update(),

@@ -270,6 +270,27 @@ export async function askBox(port: number, boxName: string, ca?: string): Promis
   });
 }
 
+/** Switch the listener between this computer only and the network. If the new one will not open, put the old one back and say why in plain words. */
+export async function switchPhone(on: boolean, was: boolean, io: { close: () => Promise<void>; listen: (phone: boolean) => Promise<void>; port: number }): Promise<{ ok: true } | { ok: false; problem: string; code?: string }> {
+  await io.close();
+  try {
+    await io.listen(on);
+    return { ok: true };
+  } catch (e) {
+    const code = codeOf(e);
+    const problem =
+      code === "EADDRINUSE" ? `Another program is using port ${io.port}, so Museumwright could not open it to the network.`
+      : code === "EACCES" || code === "EPERM" ? "Windows or a security program would not let Museumwright open the network. If a firewall question appeared, choose Private networks and try again."
+      : `Museumwright could not open itself to the network (${(e as Error).message}).`;
+    try {
+      await io.listen(was); // the desk comes back as it was
+    } catch {
+      /* the next start finds the archive where it was */
+    }
+    return { ok: false, problem, code };
+  }
+}
+
 /** Is a program of ours answering at this port? (Not a login: the public status line.) */
 async function ours(port: number): Promise<{ https: boolean } | null> {
   for (const scheme of ["http", "https"] as const) {
@@ -406,6 +427,7 @@ export async function runApp(argv: string[]): Promise<number> {
 
   let boxName = settings.boxName ?? boxNameFrom(hostname());
   let phone = false;
+  let phoneProblem: string | undefined;
   let update: { latest: string; url: string } | null = null;
   let server: Server | undefined;
   let stopping = false;
@@ -428,11 +450,17 @@ export async function runApp(argv: string[]): Promise<number> {
     warnings,
     update: () => update,
     stop: () => void stop("The owner pressed Stop at the desk."),
+    phoneProblem: () => phoneProblem,
     setPhone: async (on) => {
-      await closeServer();
-      phone = on;
+      phoneProblem = undefined;
+      const r = await switchPhone(on, phone, { close: closeServer, listen: async (mode) => { phone = mode; await listen(); }, port });
+      if (!r.ok) {
+        phoneProblem = r.problem;
+        log("phone-access-failed", r.code ?? "unknown");
+        console.error(`\nPhone access did not turn on: ${r.problem}\n`);
+        return;
+      }
       log(on ? "phone-access-on" : "phone-access-off");
-      await listen();
       const url = `${phone ? "https" : "http"}://localhost:${port}/desk/`;
       console.log(on ? `\nPhone access is ON. Anyone on this Wi-Fi network can reach the sign-in page. Desk: ${url}` : `\nPhone access is OFF. The archive is reachable from this computer only. Desk: ${url}`);
     },
