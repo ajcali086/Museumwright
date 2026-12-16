@@ -113,7 +113,7 @@ export type ScanProgress = {
 };
 
 /** A picture the scan could look at: where it is kept and how to open it. */
-export type Candidate = { rel: string; sealed: boolean; ext: string };
+export type Candidate = { rel: string; sealed: boolean; ext: string; /** The page picture to show for it, when the file looked at is the unstripped original kept in private/originals. */ show?: string };
 export type Census = { records: number; withPictures: number; sealed: number; plain: number; missing: number; unsupported: number; byExt: Record<string, number>; recordsWithoutPictures: number };
 
 type Rec = { id: string; kind?: string; media?: string[]; source?: { bytes_hashes?: unknown } };
@@ -162,7 +162,10 @@ export function candidates(dir: string): { list: Candidate[]; census: Census } {
       census.byExt[ext] = (census.byExt[ext] ?? 0) + 1;
       const sealed = m.startsWith("private/");
       census[sealed ? "sealed" : "plain"]++;
-      list.push({ rel: m, sealed, ext });
+      // A general archive keeps the unstripped original beside the stripped page picture: look at the original (the camera's own rotation is intact), show the page picture.
+      const original = `private/originals/${r.id}.${(/\.(\w+)$/.exec(m)?.[1] ?? "")}`;
+      if (!sealed && /^[\w-]+$/.test(r.id) && existsSync(join(dir, original))) list.push({ rel: original, sealed: false, ext, show: m });
+      else list.push({ rel: m, sealed, ext });
       mine++;
     }
     if (mine) census.withPictures++;

@@ -567,9 +567,9 @@ export function createMuseumServer(opts: ServeOptions) {
         // Plain pictures (a pulled page's images) are found by the hash of their file, remembered until the file changes.
         const plain = candidates(dir).list.filter((c) => !c.sealed);
         for (const c of plain) {
-          const rec = readMuseum(dir).records.find((r) => (r.media ?? []).includes(c.rel));
+          const rec = readMuseum(dir).records.find((r) => (r.media ?? []).includes(c.show ?? c.rel));
           const h = plainHash(c.rel);
-          if (h && rec && !where.has(h)) where.set(h, { record: rec.id, media: `/desk/api/media?path=${encodeURIComponent(c.rel)}` });
+          if (h && rec && !where.has(h)) where.set(h, { record: rec.id, media: `/desk/api/media?path=${encodeURIComponent(c.show ?? c.rel)}` });
         }
         const view = (f: F.Located) => ({ key: f.key, box: f.box, ...(where.get(f.hash) ?? { record: null, media: null }) });
         const live = fs.filter((f) => where.has(f.hash));

@@ -142,4 +142,19 @@ describe("a scan always says what it did (MW-DEFECT-001-C)", () => {
       delete process.env.MW_FACES_BUNDLED;
     }
   });
+
+  it("a general archive: the unstripped original is looked at, and the page picture is what is shown (overseer's 001-C case)", async () => {
+    const { dir, KEY } = make("fsd-general");
+    picture(dir, "img-1", "jpg", Buffer.from("stripped copy"));
+    mkdirSync(join(dir, "private/originals"), { recursive: true });
+    const original = Buffer.concat([PROBE_PNG, Buffer.from("original bytes")]);
+    writeFileSync(join(dir, "private/originals/img-1.jpg"), original);
+    const c = candidates(dir).list;
+    assert.deepEqual(c.map((x) => [x.rel, x.show]), [["private/originals/img-1.jpg", "public/images/uploads/img-1.jpg"]]);
+    const seen: Buffer[] = [];
+    const p = await scanPhotographs(dir, KEY, { name: "stub", detect: async (b) => (seen.push(Buffer.from(b)), Buffer.from(b).equals(original) ? face : []) });
+    assert.equal(p.total, 1);
+    assert.ok(seen.some((b) => b.equals(original)), "the original went to the reader");
+    assert.match(p.summary ?? "", /^Looked at 1 picture: 1 with faces/);
+  });
 });
