@@ -212,6 +212,13 @@ suite("the packaged executable", () => {
     assert.equal(job?.state, "done", JSON.stringify(job));
     assert.equal(job.failed, 0, "the packaged face reader looked at the photograph");
     assert.equal(walk(join(data, "Collection", "private", "faces")).length, 1, "its (empty) result is sealed");
+    // MW-DEFECT-001-C: the packaged reader opens a PNG and a WebP (the owner's plates are WebP), says so in a summary, and the copyable report has no file name.
+    assert.match(job.summary, /^Looked at 1 picture/, JSON.stringify(job));
+    const test = (await a.req("faces-selftest", {})).body;
+    assert.match(test.summary, /started and opened both test pictures/, JSON.stringify(test));
+    const rep = (await a.req("faces-diagnose")).body.report as string;
+    assert.match(rep, /Reader test, WebP picture: opened/);
+    assert.match(rep, /\(packaged\)/);
   });
 
   it("phone access on: TLS on the network with the box's name, pairing with a software passkey, signing in with it; off: loopback again and no pairing window", async () => {

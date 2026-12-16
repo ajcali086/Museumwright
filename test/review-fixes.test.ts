@@ -156,9 +156,10 @@ describe("MW-DEFECT-001: a face reader that hangs or fails never leaves the scan
     assert.equal(first.total, 5, "how many there are is known from the start");
     const j = await wait(c);
     assert.equal(j.state, "failed", "it did not sit at 0 forever");
-    assert.match(j.message, /did not answer in 0 seconds|did not answer/);
-    assert.match(j.message, /could not read 3 photographs in a row/);
-    assert.ok(j.done <= 3, "it gave up after three, not after all five");
+    assert.match(j.message, /did not start: .*did not answer in less than a second/, "the reader's silence is named at once (001-C: the test pictures come first)");
+    assert.doesNotMatch(j.message, /\.\./);
+    assert.equal(j.done, 0, "no photograph was tried on a reader that does not start");
+    assert.match(j.summary, /did not start/, "the job ends with a summary, never a bare zero");
     assert.equal(scannedHashes(dir).length, 0, "nothing half-kept");
   });
   it("a reader that fails with a message says what it said, and a scan that finishes with some unreadable still says so", async () => {

@@ -40,7 +40,7 @@ import { museumIntake, packFor } from "../pack.ts";
 import { init } from "../init.ts";
 import { DEFAULT_MODEL_URL } from "../propose.ts";
 import { pull } from "../pull.ts";
-import { RunLog } from "../util.ts";
+import { RunLog, bytesHash } from "../util.ts";
 import { migrateOcr } from "../ocrstore.ts";
 import { apply, check, diffOf, museumScript, planDecide, planKeep, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
 import { Desk, DeskError, stateDirFor } from "./auth.ts";
@@ -49,7 +49,7 @@ import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity
 import * as G from "./git.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
-import { faceEngine, scanPhotographs, type ScanProgress } from "../facescan.ts";
+import { candidates, diagnosticReport, faceEngine, scanPhotographs, selfTest, type ProbeResult, type ScanProgress } from "../facescan.ts";
 import { isMuseum, readMuseum, spanRecord, spans, withOcr, type OcrAccess } from "./museum.ts";
 
 /** On every response the box sends: no sniffing, no framing, no referrer leak, no sensors. */
@@ -460,6 +460,20 @@ export function createMuseumServer(opts: ServeOptions) {
 
   /** Faces in the photographs: grouped, never identified. Owner only, and only with the vault key; everything it holds is sealed. */
   let ingesting = false;
+  const plainHashes = new Map<string, { sig: string; hash: string }>();
+  const plainHash = (rel: string): string | undefined => {
+    try {
+      const st = statSync(join(dir, rel));
+      const sig = `${st.size}:${st.mtimeMs}`;
+      const have = plainHashes.get(rel);
+      if (have?.sig === sig) return have.hash;
+      const hash = bytesHash(readFileSync(join(dir, rel)));
+      plainHashes.set(rel, { sig, hash });
+      return hash;
+    } catch {
+      return undefined;
+    }
+  };
   let faceJob: (ScanProgress & { state: "working" | "done" | "failed" | "stopped"; message?: string }) | null = null;
   function faceRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
     if (!path.startsWith("faces")) return undefined;
@@ -483,8 +497,17 @@ export function createMuseumServer(opts: ServeOptions) {
         logged("faces-scan");
         void scanPhotographs(dir, () => desk.peekKey(token), engine, (p) => void (faceJob = { ...p, state: "working" }))
           .then((p) => void (faceJob = p.halted ? { ...p, state: "failed", message: p.halted } : { ...p, state: p.stopped ? "stopped" : "done" }))
-          .catch((e) => void (faceJob = { state: "failed", done: 0, total: 0, faces: 0, failed: 0, message: (e as Error).message }));
+          .catch((e) => void (faceJob = { state: "failed", done: 0, total: 0, faces: 0, failed: 0, message: `The scan stopped on an unexpected problem: ${(e as Error).message}`, summary: `The scan stopped on an unexpected problem: ${(e as Error).message}` }));
         return send(res, 200, { ok: true, summary: "Looking at your photographs. Nothing leaves this computer." });
+      }
+      if (path === "faces-diagnose" && method === "GET") {
+        return send(res, 200, { ok: true, report: diagnosticReport(dir, ((a) => ({ version: a ? `${a.version} (build ${a.build})` : "run from a terminal", packaged: !!a, synced: a?.move?.sync(), vaultKey: true }))(opts.app)) });
+      }
+      if (path === "faces-selftest" && method === "POST") {
+        const engine = faceEngine();
+        if (!engine) throw new DeskError(409, "This computer has no face reader, so there is nothing to test.");
+        const probes: ProbeResult[] = await selfTest(engine);
+        return send(res, 200, { ok: true, probes, summary: probes.every((x) => x.ok) ? `The face reader started and opened both test pictures (${probes.map((x) => `${x.name.split(" ")[0]} ${x.ms} ms`).join(", ")}).` : `The face reader has a problem: ${probes.filter((x) => !x.ok).map((x) => `${x.name}: ${x.reason}`).join("; ")}` });
       }
       try {
         if (path === "faces-name" && method === "POST") {
@@ -537,6 +560,13 @@ export function createMuseumServer(opts: ServeOptions) {
         for (const r of readMuseum(dir).records) {
           const hs = ((r as { source?: { bytes_hashes?: string[] } }).source?.bytes_hashes ?? []).map((h) => h.replace(/^sha256:/, ""));
           (r.media ?? []).forEach((m, i) => hs[i] && m.startsWith("private/media/") && where.set(hs[i], { record: r.id, media: `/desk/api/media?path=${encodeURIComponent(m)}` }));
+        }
+        // Plain pictures (a pulled page's images) are found by the hash of their file, remembered until the file changes.
+        const plain = candidates(dir).list.filter((c) => !c.sealed);
+        for (const c of plain) {
+          const rec = readMuseum(dir).records.find((r) => (r.media ?? []).includes(c.rel));
+          const h = plainHash(c.rel);
+          if (h && rec && !where.has(h)) where.set(h, { record: rec.id, media: `/desk/api/media?path=${encodeURIComponent(c.rel)}` });
         }
         const view = (f: F.Located) => ({ key: f.key, box: f.box, ...(where.get(f.hash) ?? { record: null, media: null }) });
         const live = fs.filter((f) => where.has(f.hash));
@@ -897,12 +927,12 @@ export function createMuseumServer(opts: ServeOptions) {
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
-      if (!/^private\/media\/[\w.-]+$/.test(p) || p.includes("..") || !existsSync(join(dir, p))) throw new DeskError(404, "No such photograph.");
+      if (!/^(private\/media|public\/images\/uploads)\/[\w.-]+$/.test(p) || p.includes("..") || !existsSync(join(dir, p))) throw new DeskError(404, "No such photograph.");
       const k = desk.key(token);
       if (!k) throw new DeskError(423, "Photographs open only for a signed-in owner or family member.");
       let bytes: Buffer;
       try {
-        bytes = openMedia(dir, k, readFileSync(join(dir, p)));
+        bytes = p.startsWith("public/") ? readFileSync(join(dir, p)) : openMedia(dir, k, readFileSync(join(dir, p)));
       } catch (e) {
         throw new DeskError(422, (e as Error).message);
       }

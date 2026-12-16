@@ -787,6 +787,13 @@ function peopleDesk() {
       job?.state === "done" && job.failed ? h("p", { class: "bad", id: "faces-some-failed" }, `${job.failed} photograph${job.failed === 1 ? "" : "s"} could not be read${job.lastProblem ? `: ${job.lastProblem}` : "."}`) : null,
       job?.state === "failed" ? h("p", { class: "bad", id: "faces-failed" }, job.message ?? "That didn't finish.") : null,
       job?.state === "stopped" ? h("p", { class: "meta" }, "Stopped when the desk locked. Sign in and look again; what was already read is kept.") : null,
+      job?.state === "working" && job.current ? h("p", { class: "meta", id: "faces-current" }, `Now: picture ${job.current.n} of ${job.total}, ${({ opening: "opening the file", looking: "the reader is looking", saving: "saving what it found" })[job.current.stage] ?? job.current.stage}.`) : null,
+      job && job.state !== "working" && job.summary ? h("p", { id: "faces-summary", "aria-live": "polite" }, job.summary) : null,
+      v.engine ? h("div", { class: "actions" },
+        h("button", { type: "button", id: "faces-selftest", onclick: async (e) => { const done = busy(e.currentTarget, "Testing…"); try { const r = await call("faces-selftest", {}, { timeoutMs: 150000 }); const el = document.getElementById("faces-selftest-result"); if (el) el.textContent = r.summary ?? r.refusal ?? "No answer."; } finally { done(); } } }, "Check the face reader"),
+        h("button", { type: "button", id: "faces-diagnose", onclick: async (e) => { const done = busy(e.currentTarget, "Making…"); try { const r = await call("faces-diagnose"); const el = document.getElementById("faces-report"); if (!el) return; el.value = r.report ?? r.refusal ?? "No report."; el.hidden = false; el.select(); try { await navigator.clipboard.writeText(el.value); say({ ok: true, summary: "Copied. Paste it into your message." }); } catch { say({ ok: true, summary: "Select the text below and copy it." }); } } finally { done(); } } }, "Copy diagnostic report")) : null,
+      h("p", { class: "meta", id: "faces-selftest-result", "aria-live": "polite" }),
+      h("textarea", { id: "faces-report", readonly: "", rows: "12", hidden: "", style: "width:100%;font-family:monospace;font-size:12px" }),
       v.engine && job?.state !== "working" ? h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "faces-scan", onclick: (e) => { const done = busy(e.currentTarget, "Starting…"); act("faces-scan", {}).finally(done); } }, v.scanned ? "Look at new photographs" : "Look at my photographs")) : null));
     clearTimeout(timer);
     if (job?.state === "working") timer = setTimeout(() => location.hash.startsWith("#/people") && draw(), 1500);
