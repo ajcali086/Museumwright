@@ -15,6 +15,9 @@ import { freshMuseum, MW, run, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
 const SECRETS = ["48000", "52000", "Fireproof safe", "Leave it to Anna", "Bought from Hal", "PSA-CERT-998877", "7321"];
+/** Long hex runs are hashes (audit hash/prev fields): a secret never sits inside one, but its digits can by chance. */
+const scrub = (t: string) => t.replace(/[0-9a-f]{32,}/gi, "");
+const leaks = (t: string) => SECRETS.filter((s) => scrub(t).includes(s));
 const fx = (n: string) => new Uint8Array(readFileSync(new URL(`./fixtures/angie/${n}`, import.meta.url)));
 const walk = (d: string): string[] => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)])) : []);
 
@@ -86,7 +89,7 @@ describe("the private register", () => {
       for (const f of new Set([...files, ...tracked])) {
         if (!existsSync(f) || /\.(jpe?g|png|webp)$/.test(f)) continue;
         const text = readFileSync(f, "utf8");
-        for (const s of SECRETS) if (text.includes(s)) found.push(`${f.replace(dir, "")} has ${s}`);
+        for (const s of SECRETS) if (scrub(text).includes(s)) found.push(`${f.replace(dir, "")} has ${s}`);
       }
       return found;
     };
@@ -105,7 +108,7 @@ describe("the private register", () => {
     for (const k of ["vault-created", "register-set", "register-add", "read-register"]) assert.ok(kinds.has(k), k);
     assert.ok(a.entries.every((e: { who: string; t: string; tier: string }) => e.who && e.t && e.tier));
     const raw = readFileSync(join(dir, "private/audit.log"), "utf8");
-    for (const s of SECRETS) assert.ok(!raw.includes(s), `the audit log has ${s}`);
+    for (const s of SECRETS) assert.ok(!scrub(raw).includes(s), `the audit log has ${s}`);
   });
 
   it("tiers: the operator never reaches values; the family reads and never writes, and sees the estate note only once released; the appraiser reaches nothing else", async () => {
@@ -165,7 +168,7 @@ describe("the private register", () => {
     const file = join(tmp("register-backup"), "mine.mwbackup");
     writeFileSync(file, Buffer.from(got.body as ArrayBuffer));
     const raw = readFileSync(file).toString("latin1");
-    for (const w of [...SECRETS, "purchase_price"]) assert.ok(!raw.includes(w), `the backup shows ${w}`);
+    for (const w of [...SECRETS, "purchase_price"]) assert.ok(!scrub(raw).includes(w), `the backup shows ${w}`);
     assert.equal((await client(b.url).req("backup")).status, 401);
     assert.equal((await (await as("family passcode ok")).x.req("backup")).status, 403);
 
@@ -226,5 +229,14 @@ describe("the private register", () => {
     } finally {
       b3.server.close();
     }
+  });
+});
+
+describe("the leak check itself", () => {
+  it("is not fooled by a hash that happens to contain a secret's digits, and still catches a real one", () => {
+    const line = JSON.stringify({ action: "read-register", hash: "ab7321" + "c".repeat(58), prev: "7321" + "0".repeat(60) });
+    assert.deepEqual(leaks(line), []);
+    assert.deepEqual(leaks('{"note":"price 7321"}'), ["7321"]);
+    assert.deepEqual(leaks(`${"a".repeat(40)} 48000`), ["48000"]);
   });
 });
