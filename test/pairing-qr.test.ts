@@ -110,7 +110,7 @@ describe("QR pairing and the unpaired-phone card, in Chromium", { skip: noBrowse
     await signIn(phone);
     await phone.locator("#unpaired-card").waitFor();
     assert.match(await phone.locator("#unpaired-card").innerText(), /This phone isn't paired yet/);
-    assert.match(await phone.locator("#unpaired-card").innerText(), /computer's name/);
+    assert.match(await phone.locator("#unpaired-card").innerText(), /name the laptop shows/);
     await phone.locator("#unpaired-code").fill("123456");
     await phone.locator("#unpaired-go").click();
     await phone.locator("#pair-intro").waitFor();

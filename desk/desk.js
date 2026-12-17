@@ -142,7 +142,7 @@ async function previewThenWrite(slot, path, body, button) {
     if (r.ok !== false) await refresh();
     else slot.append(h("div", { class: "refusal" }, r.refusal));
   } }, "Write it");
-  slot.append(h("p", { class: "meta" }, p.summary), ...diffView(p.diff), h("div", { class: "actions" }, write, h("button", { type: "button", onclick: () => slot.replaceChildren() }, "Cancel")));
+  slot.append(h("p", { class: "meta" }, p.summary), path === "apply" ? h("p", { class: "warn", id: "apply-warning" }, "This changes the record's own text. The old wording stays in the museum's history, and anything pushed to GitHub keeps both.") : null, ...diffView(p.diff), h("div", { class: "actions" }, write, h("button", { type: "button", onclick: () => slot.replaceChildren() }, "Cancel")));
 }
 
 /* ── the gate ─────────────────────────────────────────────────── */
@@ -251,6 +251,9 @@ function create() {
 
 /* ── the queue: the home screen ───────────────────────────────── */
 
+const KIND_WORDS = { text: "Wording fix", name: "Name", contradiction: "Disagreement", question: "Question", gap: "Gap", link: "Link", duplicate: "Possible duplicate" };
+const STATUS_WORDS = { proposed: "Waiting", accepted: "Kept", held: "Held back", rejected: "Rejected", applied: "Applied" };
+
 function queue() {
   // Waiting: undecided, and accepted text corrections not yet applied.
   const waiting = (q) => q.status === "proposed" || (q.status === "accepted" && ((q.kind ?? "text") === "text" || q.kind === "duplicate"));
@@ -261,20 +264,20 @@ function queue() {
       `${g === "proposed" ? "Waiting" : g === "held" ? "Held back" : "Decided"} (${S.queue.filter(groups[g]).length})`)));
   const bulkSlot = h("div");
   const selected = new Set();
-  const bulk = h("div", { class: "actions" },
-    h("button", { type: "button", onclick: (e) => selected.size && previewThenWrite(bulkSlot, "decide", { ids: [...selected], status: "held" }, e.currentTarget) }, "Hold back selected"),
-    h("button", { type: "button", class: "danger", onclick: (e) => selected.size && previewThenWrite(bulkSlot, "decide", { ids: [...selected], status: "rejected" }, e.currentTarget) }, "Reject selected"),
-  );
+  const holdBtn = h("button", { type: "button", id: "bulk-hold", disabled: true, onclick: (e) => selected.size && previewThenWrite(bulkSlot, "decide", { ids: [...selected], status: "held" }, e.currentTarget) }, "Hold back");
+  const rejectBtn = h("button", { type: "button", class: "danger", id: "bulk-reject", disabled: true, onclick: (e) => selected.size && previewThenWrite(bulkSlot, "decide", { ids: [...selected], status: "rejected" }, e.currentTarget) }, "Reject");
+  const syncBulk = () => { holdBtn.disabled = rejectBtn.disabled = !selected.size; holdBtn.textContent = selected.size ? `Hold back ${selected.size}` : "Hold back"; rejectBtn.textContent = selected.size ? `Reject ${selected.size}` : "Reject"; };
+  const bulk = h("div", { class: "actions" }, holdBtn, rejectBtn);
   const list = rows.map((q) => {
     const slot = h("div");
-    const box = h("input", { type: "checkbox", "aria-label": `Select ${q.proposed_text}`, onchange: (e) => (e.target.checked ? selected.add(q.id) : selected.delete(q.id)) });
+    const box = h("input", { type: "checkbox", "aria-label": `Select ${q.proposed_text}`, onchange: (e) => { e.target.checked ? selected.add(q.id) : selected.delete(q.id); syncBulk(); } });
     const open = q.status === "proposed" || q.status === "held";
     const src = q.source ?? {};
     return h("article", { class: "row", id: q.id },
       open ? box : h("span"),
       h("div", {},
-        h("div", {}, h("span", { class: "name" }, q.proposed_text), q.entity_kind ? h("span", { class: "chip" }, q.entity_kind) : null, h("span", { class: "chip" }, q.kind ?? "text"),
-          h("span", { class: `chip${q.status === "accepted" ? " good" : q.status === "rejected" ? " bad" : ""}` }, q.status), h("span", { class: "meta" }, ` ${q.id}`)),
+        h("div", {}, h("span", { class: "name" }, q.proposed_text), q.entity_kind ? h("span", { class: "chip" }, q.entity_kind) : null, h("span", { class: "chip", "data-kind": q.kind ?? "text" }, KIND_WORDS[q.kind ?? "text"] ?? q.kind),
+          h("span", { class: `chip${q.status === "accepted" ? " good" : q.status === "rejected" ? " bad" : ""}`, "data-status": q.status }, STATUS_WORDS[q.status] ?? q.status)),
         NEW_KINDS.includes(q.kind)
           ? kindBody(q)
           : q.kind === "name"
@@ -283,12 +286,12 @@ function queue() {
              h("div", { class: "meta" }, q.status === "applied" ? "Reads now" : "Should read"), h("blockquote", { class: "span" }, q.proposed_text),
              h("div", { class: "meta" }, `Why: ${q.reason}`)],
         NEW_KINDS.includes(q.kind)
-          ? h("div", { class: "meta" }, `Noticed by ${q.proposed_by}${src.model ? ` with ${src.model}` : ""} on ${q.date}`, q.decided_by ? ` · ${q.status} by ${q.decided_by} on ${q.decided_on}` : "")
-          : h("div", { class: "meta" }, `${q.span.kind === "caption" ? "Caption of" : "Passage of"} `, h("a", { href: `#/records/${q.span.record}` }, q.span.recordTitle ?? q.span.record), ` (${q.span.key}) · noticed by ${q.proposed_by}${src.model ? ` with ${src.model}` : ""} on ${q.date}`,
+          ? h("div", { class: "meta" }, `${q.id} · Noticed by ${q.proposed_by}${src.model ? ` with ${src.model}` : ""} on ${q.date}`, q.decided_by ? ` · ${q.status} by ${q.decided_by} on ${q.decided_on}` : "")
+          : h("div", { class: "meta" }, `${q.span.kind === "caption" ? "Caption of" : "Passage of"} `, h("a", { href: `#/records/${q.span.record}` }, q.span.recordTitle ?? q.span.record), ` (${q.span.key}) · ${q.id} · noticed by ${q.proposed_by}${src.model ? ` with ${src.model}` : ""} on ${q.date}`,
           q.decided_by ? ` · ${q.status} by ${q.decided_by} on ${q.decided_on}` : ""),
-        NEW_KINDS.includes(q.kind) && !q.holds ? h("div", { class: "refusal" }, "The span rule: a citation isn't in its span, word for word, so it can't be kept.") : null,
+        NEW_KINDS.includes(q.kind) && !q.holds ? h("div", { class: "refusal" }, "A quotation here isn't in the passage it cites, word for word, so this can't be kept.") : null,
         NEW_KINDS.includes(q.kind) ? kindActions(q, slot, open) : null,
-        q.kind === "name" && !q.holds ? h("div", { class: "refusal" }, `The span rule: ${q.span.key} doesn't contain “${q.proposed_text}”, so it can't be kept.`) : null,
+        q.kind === "name" && !q.holds ? h("div", { class: "refusal" }, `This name isn't spelled exactly this way in the passage (${q.span.key}), so it can't be kept. Edit it to match, or reject it.`) : null,
         (q.kind ?? "text") === "text" && (open || q.status === "accepted")
           ? h("div", { class: "actions" },
               q.status === "accepted"
@@ -553,7 +556,7 @@ function itemCard(r, items) {
 function backupBanner() {
   const v = S.vault ?? {};
   if (S.tier !== "owner" && S.tier !== "operator") return null;
-  if (v.lastBackup) return h("p", { class: "banner ok" }, `Last encrypted backup: ${v.lastBackup.slice(0, 10)}.`);
+  if (v.lastBackup) return h("p", { class: "banner ok" }, `Last sealed backup: ${v.lastBackup.slice(0, 10)}.`);
   return h("p", { class: "banner" }, "Photographs and private details are on this computer only until encrypted backup is set up. ",
     S.tier === "owner" ? h("a", { href: "#/register" }, v.present ? "Make a backup" : "Turn on the private register") : "Ask the owner to set it up.");
 }
@@ -777,9 +780,9 @@ function countingCard(v) {
       h("h3", {}, `1. In the group (${r.sheet.grouped.length}). Tap the ones that are not them.`),
       h("div", { style: "display:flex;flex-wrap:wrap;gap:10px" }, ...r.sheet.grouped.map((g) => h("div", {}, boxedPhoto(g.media, [g.box], g.n),
         h("button", { type: "button", "data-notthem": g.hash, class: g.notThem ? "primary" : "", "aria-pressed": g.notThem ? "true" : "false", onclick: tap("faces-count-mark", { hash: g.hash, kind: "notThem", on: !g.notThem }) }, g.notThem ? "Marked: not them" : "Not them")))),
-      h("h3", {}, `2. Other photographs with a face (${r.sheet.others.length}). Tap the ones he is in.`),
+      h("h3", {}, `2. Other photographs with a face (${r.sheet.others.length}). Tap the ones they are in.`),
       h("div", { style: "display:flex;flex-wrap:wrap;gap:10px" }, ...r.sheet.others.map((o) => h("div", {}, boxedPhoto(o.media, o.boxes, o.n),
-        h("button", { type: "button", "data-missed": o.hash, class: o.missed ? "primary" : "", "aria-pressed": o.missed ? "true" : "false", onclick: tap("faces-count-mark", { hash: o.hash, kind: "missed", on: !o.missed }) }, o.missed ? "Marked: he's in this one" : "He's in this one")))),
+        h("button", { type: "button", "data-missed": o.hash, class: o.missed ? "primary" : "", "aria-pressed": o.missed ? "true" : "false", onclick: tap("faces-count-mark", { hash: o.hash, kind: "missed", on: !o.missed }) }, o.missed ? `Marked: ${r.sheet.person.name} is in this one` : `${r.sheet.person.name} is in this one`)))),
       r.sheet.clusters.length ? h("div", {}, h("h3", {}, "3. Unnamed groups of two or more. Are they the same person as each other?"),
         ...r.sheet.clusters.map((c) => h("div", {}, h("div", { style: "display:flex;gap:10px" }, ...c.photographs.map((p, i) => boxedPhoto(p.media, [p.box], i + 1, 110))),
           h("div", { class: "actions" }, h("button", { type: "button", "data-same": c.key, "aria-pressed": c.same === true ? "true" : "false", onclick: tap("faces-count-cluster", { key: c.key, same: c.same === true ? null : true }) }, c.same === true ? "Yes (marked)" : "Yes"),
@@ -841,12 +844,15 @@ function peopleDesk() {
       job?.state === "stopped" ? h("p", { class: "meta" }, "Stopped when the desk locked. Sign in and look again; what was already read is kept.") : null,
       job?.state === "working" && job.current ? h("p", { class: "meta", id: "faces-current" }, `Now: picture ${job.current.n} of ${job.total}, ${({ opening: "opening the file", looking: "the reader is looking", saving: "saving what it found" })[job.current.stage] ?? job.current.stage}.`) : null,
       job && job.state !== "working" && job.summary ? h("p", { id: "faces-summary", "aria-live": "polite" }, job.summary) : null,
+      v.engine && job?.state !== "working" ? h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "faces-scan", onclick: (e) => { const done = busy(e.currentTarget, "Starting…"); act("faces-scan", {}).finally(done); } }, v.scanned ? "Look at new photographs" : "Look at my photographs")) : null,
+      h("details", { id: "faces-trouble" }, h("summary", {}, "Having trouble?"),
       v.engine ? h("div", { class: "actions" },
         h("button", { type: "button", id: "faces-selftest", onclick: async (e) => { const done = busy(e.currentTarget, "Testing…"); try { const r = await call("faces-selftest", {}, { timeoutMs: 150000 }); const el = document.getElementById("faces-selftest-result"); if (el) el.textContent = r.summary ?? r.refusal ?? "No answer."; } finally { done(); } } }, "Check the face reader"),
         h("button", { type: "button", id: "faces-diagnose", onclick: async (e) => { const done = busy(e.currentTarget, "Making…"); try { const r = await call("faces-diagnose"); const el = document.getElementById("faces-report"); if (!el) return; el.value = r.report ?? r.refusal ?? "No report."; el.hidden = false; el.select(); try { await navigator.clipboard.writeText(el.value); say({ ok: true, summary: "Copied. Paste it into your message." }); } catch { say({ ok: true, summary: "Select the text below and copy it." }); } } finally { done(); } } }, "Copy diagnostic report")) : null,
       h("p", { class: "meta", id: "faces-selftest-result", "aria-live": "polite" }),
-      h("textarea", { id: "faces-report", readonly: "", rows: "12", hidden: "", style: "width:100%;font-family:monospace;font-size:12px" }),
-      v.engine && job?.state !== "working" ? h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "faces-scan", onclick: (e) => { const done = busy(e.currentTarget, "Starting…"); act("faces-scan", {}).finally(done); } }, v.scanned ? "Look at new photographs" : "Look at my photographs")) : null));
+      h("textarea", { id: "faces-report", readonly: "", rows: "12", hidden: "", style: "width:100%;font-family:monospace;font-size:12px" })
+      )));
+    if (v.people.length) parts.push(countingCard(v));
     clearTimeout(timer);
     if (job?.state === "working") timer = setTimeout(() => location.hash.startsWith("#/people") && draw(), 1500);
     const cluster = v.proposals.filter((p) => p.kind === "cluster");
@@ -890,8 +896,7 @@ function peopleDesk() {
             act("faces-forget", { id: p.id, embeddings: data });
           } }, "Forget"))));
     }
-    if (v.people.length) parts.push(countingCard(v));
-    parts.push(h("p", { class: "meta" }, `Matching strictness: ${v.threshold} (kept between ${v.bounds[0]} and ${v.bounds[1]}; it adjusts slowly from your answers). `, v.cutoffChanges.length ? h("button", { type: "button", class: "link", id: "faces-revert", onclick: () => act("faces-revert", {}) }, "Undo the last change") : null));
+    parts.push(h("p", { class: "meta" }, "It gets stricter or looser slowly as you answer. ", h("details", { id: "faces-strictness" }, h("summary", {}, "Show the number"), `Matching strictness: ${v.threshold} (kept between ${v.bounds[0]} and ${v.bounds[1]}). `, v.cutoffChanges.length ? h("button", { type: "button", class: "link", id: "faces-revert", onclick: () => act("faces-revert", {}) }, "Undo the last change") : null)));
     body.replaceChildren(...parts.flat());
   };
   draw();
@@ -913,9 +918,11 @@ function phonesDesk() {
     for (const dev of d.devices) list.append(deviceRow(dev, draw));
     return d;
   };
+  const needsAccess = !!APP && !APP.phone;
   const add = h("div", { class: "card" }, h("h2", {}, "Add a phone"),
+    needsAccess ? h("p", { class: "bad", id: "add-phone-blocked" }, "Turn on phone access above first. A phone can only reach this computer once it is on.") : null,
     h("p", { class: "meta" }, "Pair your own phone so you can photograph things straight into the collection and sign in with your fingerprint. The code works once and lasts five minutes."),
-    h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "add-phone", onclick: async (e) => {
+    h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "add-phone", disabled: needsAccess, onclick: async (e) => {
       const done = busy(e.target, "Opening…");
       const r = await call("pair-open", {});
       done();
@@ -934,10 +941,10 @@ function phonesDesk() {
         }
       }, 1500);
     } }, "Add a phone")));
-  out.push(h("p", { class: "meta", id: "phones-asleep" }, "Your phone can only reach the archive while this laptop is on, awake and running Museumwright. If it is asleep or closed, the phone shows its own “can't reach” message: open the program on the laptop and try again."));
+  const asleep = (h("p", { class: "meta", id: "phones-asleep" }, "Your phone can only reach the archive while this laptop is on, awake and running Museumwright. If it is asleep or closed, the phone shows its own “can't reach” message: open the program on the laptop and try again."));
   const pa = S.pairingAttempts;
-  if (pa) out.push(h("p", { class: "meta", id: "pair-attempts" }, `Pairing codes tried since this program started: ${pa.tried} (${pa.claimed} accepted, ${pa.refused} refused, ${pa.closedByTries} window${pa.closedByTries === 1 ? "" : "s"} closed by wrong tries).`));
-  out.push(add, panel, list);
+  const attemptsLine = pa && pa.tried ? h("p", { class: "meta", id: "pair-attempts" }, `Since Museumwright opened: ${pa.claimed} pairing${pa.claimed === 1 ? "" : "s"} worked${pa.refused ? `, ${pa.refused} code${pa.refused === 1 ? " was" : "s were"} refused` : ""}${pa.closedByTries ? `; ${pa.closedByTries} code window${pa.closedByTries === 1 ? " was" : "s were"} closed after wrong tries` : ""}.`) : null;
+  out.push(...(APP && !APP.phone ? [phoneCard(APP)] : []), add, panel, list, asleep, attemptsLine);
   draw().then((d) => {
     if (d && !d.secure) add.after(h("div", { class: "card" }, h("h2", {}, "This desk isn't on a secure address yet"),
       ...(APP
@@ -1084,12 +1091,12 @@ async function phoneSignIn() {
 function pairScreen(arg) {
   const f = h("form", { class: "card" }, h("h1", {}, "Pair this phone"),
     h("p", { class: "meta", id: "pair-intro" }, arg ? "The code came with the picture you scanned. Tap the button, then use your fingerprint, face or screen lock." : "Type the six digits the desk is showing.", " It works once. Then your phone will ask for your fingerprint, face or screen lock: that is how this phone will sign in from now on. Your passcode still works too."),
-    h("label", { class: "field", hidden: !!arg }, h("span", {}, "Pairing code (six digits)"), h("input", { type: "text", name: "code", inputmode: "numeric", autocomplete: "off", autocapitalize: "characters", required: true, value: arg ?? "", id: "pair-code-input" })),
+    h("label", { class: "field", hidden: !!arg }, h("span", {}, "Pairing code (six digits)"), h("input", { type: "text", name: "code", inputmode: "numeric", autocomplete: "off", required: true, value: arg ?? "", id: "pair-code-input" })),
     h("label", { class: "field" }, h("span", {}, "What to call this phone"), h("input", { type: "text", name: "name", required: true, value: "My phone" })),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Pair this phone")));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!window.PublicKeyCredential || !window.isSecureContext) return say({ ok: false, refusal: "This page isn't on a secure address, so the phone can't make a passkey. Open the desk by its name over https, after trusting the certificate." });
+    if (!window.PublicKeyCredential || !window.isSecureContext) return say({ ok: false, refusal: "This phone can't use its fingerprint here yet. Open the desk by its name, like mill.local, then try again." });
     const claim = await call("pair-claim", Object.fromEntries(new FormData(f)));
     if (claim.ok === false) return say(claim);
     let made;
@@ -1147,7 +1154,7 @@ function registerDesk() {
         a.remove();
         say({ ok: true, summary: "Backup downloaded. Keep a copy off this computer." });
         await refresh(false);
-      } }, "Download an encrypted backup")));
+      } }, "Download a sealed backup")));
   const tiers = h("div", { class: "card" }, h("h2", {}, "Who may come in"),
     h("p", { class: "meta" }, "Each way in has its own passcode. Family or executor can read the register. An appraiser gets the insurance report and nothing else. An operator runs the archive and never sees values."));
   for (const [tier, label] of [["family", "Family or executor"], ["appraiser", "Appraiser"], ["operator", "Operator"]]) {
@@ -1288,7 +1295,7 @@ function add() {
     h("p", { class: "meta" }, "The page's text becomes a document record, each image a plate with its caption as written (or none), all unverified. Needs the web."),
     h("label", { class: "field" }, h("span", {}, "Page address"), h("input", { type: "url", name: "url", required: true, placeholder: "https://…" })),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "propose", checked: true }), "Suggest names in the page (found by pattern; a connected local model, if any, reads more of them)"),
-    h("label", { class: "field" }, h("span", {}, "Local model (llama.cpp server)"), h("input", { type: "text", name: "modelUrl", value: S.modelUrl })),
+    h("details", {}, h("summary", {}, "Advanced"), h("label", { class: "field" }, h("span", {}, "Local model (llama.cpp server)"), h("input", { type: "text", name: "modelUrl", value: S.modelUrl }))),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Pull it in")),
   );
   pull.addEventListener("submit", async (e) => {
@@ -1308,16 +1315,17 @@ function add() {
   const chosen = () => [...files.files, ...camera.files];
   const listPicked = () => picked.replaceChildren(...chosen().map((f) =>
     h("li", {}, h("span", { class: "mono" }, `${f.name} (${Math.ceil(f.size / 1024)} KB)`),
-      h("input", { type: "text", placeholder: "What this is (a dated note on its record, not a caption)", value: notes.get(f.name) ?? "", oninput: (e) => notes.set(f.name, e.target.value) }))));
+      h("input", { type: "text", placeholder: "Note (optional)", value: notes.get(f.name) ?? "", oninput: (e) => notes.set(f.name, e.target.value) }))));
   files.addEventListener("change", listPicked);
   camera.addEventListener("change", listPicked);
   const proposeFiles = h("input", { type: "checkbox", name: "propose" });
   const upload = h("form", { class: "card" },
     h("h2", {}, "Add files, or capture with a phone"),
-    h("p", { class: "meta" }, "Images become plates; a PDF's text layer becomes passages and its scanned pages plates, never guessed at; text files become documents. Works offline. On a phone, “Take a photo” opens the camera."),
+    h("p", { class: "meta" }, "Photos and scans become pictures with their captions. A PDF's typed text becomes searchable passages. Text files become documents. Works without the internet. On a phone, “Take a photo” opens the camera."),
     h("label", { class: "field" }, h("span", {}, "Files"), files),
     h("label", { class: "field" }, h("span", {}, "Take a photo"), camera),
     picked,
+    h("p", { class: "meta" }, "A note is saved, dated, on the record it belongs to. It is not the caption."),
     h("label", { class: "check" }, proposeFiles, "Suggest names in their text (by pattern; a connected local model reads more)"),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Take them in")),
   );
@@ -1346,7 +1354,7 @@ function add() {
       await refresh(false);
     }
   });
-  return [h("h1", {}, "Add to the archive"), h("div", { class: "grid2" }, pull, upload), log];
+  return [h("h1", {}, "Add to the archive"), h("div", { class: "grid2" }, upload, pull), log];
 }
 
 /* ── records ──────────────────────────────────────────────────── */
@@ -1811,7 +1819,7 @@ function render() {
   const nodes = (S.tier === "appraiser" ? appraiserDesk : screens[tab] ?? (S.collector ? collection : queue))(arg);
   view.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
   unpairedCard(tab);
-  document.title = `${tab[0].toUpperCase()}${tab.slice(1)} · ${S.museum.title} · Desk`;
+  document.title = `${({ "both-stand": "Both Stand", ids: "IDs & export", sync: "GitHub", people: "People", queue: "Queue", status: "Status", phones: "Phones" })[tab] ?? `${tab[0].toUpperCase()}${tab.slice(1)}`} · ${S.museum.title} · Desk`;
 }
 
 /** MW-OVS-005: a phone signed in with the passcode is not paired, and nothing said so. Shown to the owner on a phone that holds no saved key; never on the laptop or on a paired phone. */
@@ -1824,7 +1832,7 @@ function unpairedCard(tab) {
     view.prepend(h("div", { class: "card", id: "unpaired-card" },
       h("strong", {}, "This phone isn't paired yet."),
       h("p", { class: "meta" }, "Pairing lets it sign in with your fingerprint or face and open private details. On the laptop, open Phones, then Add a phone, and scan the picture with this phone's camera, or type the six digits here."),
-      h("p", { class: "meta" }, "Open the desk by the computer's name (like mill.local), not by a number, or the fingerprint will not be tied to it."),
+      h("p", { class: "meta" }, "Open the desk with the name the laptop shows, like mill.local. A number address won't keep your fingerprint."),
       h("div", { class: "actions" }, input, h("button", { type: "button", id: "unpaired-go", onclick: go }, "Pair this phone"))));
   }).catch(() => {});
 }
@@ -2092,6 +2100,28 @@ function oldFolderCard(m) {
     h("p", {}, `Museumwright is running from ${m.to}. The old copy at ${m.oldFolder} was left untouched. Look through your collection; when you're happy it is all here, delete the old one so it isn't kept (and synced) twice. Type your owner passcode to confirm.`), h("div", { class: "actions" }, pass, b));
 }
 
+const badge = (t) => h("span", { class: `chip${t === "On" ? " good" : ""}`, style: "margin-right:6px" }, t);
+
+/** The phone-access switch, shown on Status and on Phones so the owner turns it on where the phone is paired. */
+function phoneCard(a, withLink = false) {
+  const pass = h("input", { type: "password", id: "phone-pass", autocomplete: "current-password" });
+  return (h("div", { class: "card", id: "phone-card" }, h("h2", {}, "Phone access"),
+    a.phone
+      ? [h("p", { id: "phone-state" }, badge("On"), " Anyone on this Wi-Fi network can reach the sign-in page."), h("p", {}, "Your phone opens: "), h("p", { class: "mono" }, `https://${a.name}:${a.port}/desk/`), (a.addresses ?? []).length ? h("details", {}, h("summary", {}, "Other addresses"), (a.addresses ?? []).map((u) => h("p", { class: "mono" }, u)), h("p", { class: "meta" }, "A phone keeps its fingerprint sign-in only for the name above, not for a number.")) : null,
+         h("div", { class: "actions" }, h("button", { id: "phone-off", onclick: async (e) => {
+           const done = busy(e.currentTarget, "Turning off…");
+           const r = await call("app-phone", { on: false });
+           done(); say(r);
+           setTimeout(() => (location.href = `http://localhost:${a.port}/desk/#/status`), 1500);
+         } }, "Turn phone access off")),
+         h("p", { class: "meta" }, "Turning it off returns to this computer only, closes any pairing code, and signs everyone out. Paired phones stay paired.")]
+      : [h("p", { id: "phone-state" }, badge("Off"), " The archive is reachable from this computer only."),
+         a.phoneProblem ? h("p", { class: "bad", id: "phone-problem" }, `Phone access did not turn on. ${a.phoneProblem}`) : null,
+         h("p", { class: "meta" }, "Turning it on opens the sign-in page to everyone on this Wi-Fi network (use a network you trust). Windows will ask about its firewall: choose Private networks only. It switches itself off each time Museumwright starts."),
+         h("label", { class: "field" }, h("span", {}, "Owner passcode, to confirm"), pass),
+         h("div", { class: "actions" }, h("button", { class: "primary", id: "phone-on", onclick: (e) => turnOnPhone(e.currentTarget, pass.value, "#/phones") }, "Turn on phone access"))]));
+}
+
 function statusScreen() {
   if (!APP) return [h("h1", {}, "Status"), h("p", { class: "meta" }, "This desk isn't running inside the Museumwright app. Run `mw desk` from a terminal and watch its window.")];
   const a = APP;
@@ -2103,28 +2133,14 @@ function statusScreen() {
   const oldCopy = a.move?.state === "done" && a.move.startedOnNew && a.move.oldFolder ? a.move : null;
   if (oldCopy) out.push(oldFolderCard(oldCopy));
 
-  const pass = h("input", { type: "password", id: "phone-pass", autocomplete: "current-password" });
-  out.push(h("div", { class: "card", id: "phone-card" }, h("h2", {}, "Phone access"),
-    a.phone
-      ? [h("p", { id: "phone-state" }, "ON. Anyone on this Wi-Fi network can reach the sign-in page."), h("p", {}, "Your phone opens: "), (a.addresses ?? []).map((u) => h("p", { class: "mono" }, u)), h("p", { class: "mono" }, `https://${a.name}:${a.port}/desk/`),
-         h("div", { class: "actions" }, h("button", { id: "phone-off", onclick: async (e) => {
-           const done = busy(e.currentTarget, "Turning off…");
-           const r = await call("app-phone", { on: false });
-           done(); say(r);
-           setTimeout(() => (location.href = `http://localhost:${a.port}/desk/#/status`), 1500);
-         } }, "Turn phone access off")),
-         h("p", { class: "meta" }, "Turning it off returns to this computer only, closes any pairing code, and signs everyone out. Paired phones stay paired.")]
-      : [h("p", { id: "phone-state" }, "OFF. The archive is reachable from this computer only."),
-         a.phoneProblem ? h("p", { class: "bad", id: "phone-problem" }, `Phone access did not turn on. ${a.phoneProblem}`) : null,
-         h("p", { class: "meta" }, "Turning it on opens the sign-in page to everyone on this Wi-Fi network (use a network you trust). Windows will ask about its firewall: choose Private networks only. It switches itself off each time Museumwright starts."),
-         h("label", { class: "field" }, h("span", {}, "Owner passcode, to confirm"), pass),
-         h("div", { class: "actions" }, h("button", { class: "primary", id: "phone-on", onclick: (e) => turnOnPhone(e.currentTarget, pass.value, "#/phones") }, "Turn on phone access"))]));
+  out.push(phoneCard(a, true));
+  out.push(h("p", { class: "meta" }, "To pair a phone, use ", h("a", { href: "#/phones" }, "the Phones page"), "."));
 
   out.push(h("div", { class: "card" }, h("h2", {}, "Open"), h("div", { class: "actions" },
-    h("a", { href: "#/collection" }, h("button", { type: "button" }, "Open the desk")),
+    h("a", { href: S.collector ? "#/collection" : "#/queue" }, h("button", { type: "button" }, "Open the desk")),
     h("a", { href: "/", target: "_blank", rel: "noopener" }, h("button", { type: "button" }, "Open the collection site ↗")))));
 
-  out.push(h("div", { class: "card" }, h("h2", {}, "Backup"), h("p", { class: "meta" }, "A sealed file of every photograph, the words read off them, and every private detail. It opens only with your passcode or recovery code."),
+  out.push(h("div", { class: "card" }, h("h2", {}, "Sealed backup"), h("p", { class: "meta" }, "A sealed file of every photograph, the words read off them, and every private detail. It opens only with your passcode or recovery code. This button saves it on this computer, in the folder shown below; the Register page offers the same file as a download."),
     h("div", { class: "actions" }, h("button", { class: "primary", id: "backup-now", onclick: async (e) => {
       const btn = e.currentTarget;
       const done = busy(btn, "Sealing…");
@@ -2132,7 +2148,7 @@ function statusScreen() {
       done(); say(r);
       document.getElementById("backup-file")?.remove();
       if (r.file) btn.parentElement.after(h("p", { class: "mono", id: "backup-file" }, r.file));
-    } }, "Back up now"))));
+    } }, "Sealed backup now"))));
 
   out.push(h("div", { class: "card" }, h("h2", {}, "Where things are"),
     h("p", {}, "Your collection (back this whole folder up):"), h("p", { class: "mono", id: "data-dir" }, a.dataDir ?? ""),
