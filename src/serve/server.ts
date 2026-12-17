@@ -47,7 +47,7 @@ import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
-import { bothStandNotes, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
+import { agenda, bothStandNotes, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
 import * as FC from "../faces-count.ts";
@@ -461,7 +461,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (tier === "owner") return true;
     if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
     if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
-    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-migrate|tools-update)/.test(path);
+    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-migrate|tools-update|both-stand-agenda)/.test(path);
   }
 
 
@@ -993,6 +993,12 @@ export function createMuseumServer(opts: ServeOptions) {
     const reg = registerRoutes(req, res, path, method, token!, who, tier);
     if (reg) return reg;
 
+    if (path === "both-stand-agenda" && method === "GET") {
+      needMuseum();
+      if (tier !== "owner" || desk.deviceOf(token)) throw new DeskError(403, "The list of disagreements is the owner's, at the desk.");
+      const m = readMuseum(dir);
+      return send(res, 200, { ok: true, ...agenda(readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }) });
+    }
     if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(clientOf(req)), pack: packFor(dir), vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.

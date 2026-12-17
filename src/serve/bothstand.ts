@@ -134,10 +134,9 @@ const places = (n: number) => `${n} other record${n === 1 ? "" : "s"}`;
  * that exact span. Counts are of distinct records. A sealed side is not
  * counted here at all.
  */
-export function weightWords(b: Pair, side: "a" | "b", evidence: EvidenceRow[], textOf: (record: string) => string = () => ""): string {
+export function weightCounts(b: Pair, side: "a" | "b", evidence: EvidenceRow[], textOf: (record: string) => string = () => ""): { agree: number; against: number; copies: number } | null {
   const c = side === "a" ? b.claim_a : b.claim_b;
-  const name = side === "a" ? "First side" : "Second side";
-  if (String(c.span).startsWith("sealed:")) return `${name}: sealed with the register, so it is not counted here.`;
+  if (String(c.span).startsWith("sealed:")) return null;
   const own = c.span.startsWith("plate:") ? c.span.slice(6) : c.span.split("#")[0];
   const on = evidence.filter((e) => e.claim.span === c.span && e.record !== own);
   // Dependence is marked only for identical words (the same text twice is one source) or, later, an owner's declaration. Anything else is "may be dependent" territory and is never decided here.
@@ -158,8 +157,33 @@ export function weightWords(b: Pair, side: "a" | "b", evidence: EvidenceRow[], t
   };
   const agree = distinct("supports");
   const against = distinct("contradicts");
-  const copies = agree.same + against.same;
-  return `${name}: its own record${agree.n ? ` and ${places(agree.n)} agree with it` : " only"}${against.n ? `; ${places(against.n)} disagree` : ""}${copies ? ` (${copies} more ${copies === 1 ? "has" : "have"} identical words, counted once)` : ""}.`;
+  return { agree: agree.n, against: against.n, copies: agree.same + against.same };
+}
+
+export function weightWords(b: Pair, side: "a" | "b", evidence: EvidenceRow[], textOf: (record: string) => string = () => ""): string {
+  const name = side === "a" ? "First side" : "Second side";
+  const w = weightCounts(b, side, evidence, textOf);
+  if (!w) return `${name}: sealed with the register, so it is not counted here.`;
+  return `${name}: its own record${w.agree ? ` and ${places(w.agree)} agree with it` : " only"}${w.against ? `; ${places(w.against)} disagree` : ""}${w.copies ? ` (${w.copies} more ${w.copies === 1 ? "has" : "have"} identical words, counted once)` : ""}.`;
+}
+
+/**
+ * "Where do we disagree with ourselves?": every pair still standing, the most
+ * evidenced first and, among equals, the oldest first. It is a research
+ * agenda for the owner, labelled "where to look next", never "what is true":
+ * the order is shown by position only (no score, no number, no leaning) and
+ * a pair is never settled or changed from here. Owner-only, at the desk;
+ * a pair with a sealed side is listed with that side unread.
+ */
+export function agenda(pairs: Pair[], evidence: EvidenceRow[], textOf: (record: string) => string, now: Date = new Date()) {
+  const placesOf = (b: Pair) => (["a", "b"] as const).reduce((n, s) => { const w = weightCounts(b, s, evidence, textOf); return n + (w ? w.agree + w.against : 0); }, 0);
+  const days = (b: Pair) => Math.max(0, Math.floor((now.getTime() - new Date(String(b.opened_on)).getTime()) / 86_400_000));
+  const rows = pairs.filter((b) => b.status !== "settled").map((b) => ({ b, n: placesOf(b), age: days(b) }));
+  rows.sort((x, y) => y.n - x.n || y.age - x.age || x.b.id.localeCompare(y.b.id));
+  return {
+    label: "Where to look next. This order is a place to start reading, not a statement of what is true.",
+    pairs: rows.map(({ b, age }) => ({ id: b.id, title: b.title, ageDays: age, opened_on: b.opened_on, sealed: isSealed(b), first: weightWords(b, "a", evidence, textOf), second: weightWords(b, "b", evidence, textOf), released: b.released === true })),
+  };
 }
 
 /** Records the museum keeps private, so the list can say whether a pair is public today. */

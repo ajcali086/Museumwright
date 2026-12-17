@@ -119,7 +119,7 @@ describe("the private register", () => {
     assert.equal(op.r.status, 200);
     assert.equal((await op.x.req("state")).status, 200);
     for (const p of ["register?id=r-0001", "locations", "audit", "backup", "vault"]) assert.equal((await op.x.req(p)).status, 403, `operator ${p}`);
-    for (const p of ["both-stand-release", "both-stand-migrate", "tools-update"]) assert.equal((await op.x.req(p, { id: "x", released: true })).status, 403, `the operator may not publish or change tools: ${p}`);
+    for (const p of ["both-stand-release", "both-stand-migrate", "tools-update", "both-stand-agenda"]) assert.equal((await op.x.req(p, { id: "x", released: true })).status, 403, `the operator may not publish or change tools: ${p}`);
     assert.equal((await op.x.req("register-set", { id: "r-0001", name: "purchase_price", value: "1" })).status, 403);
     assert.equal((await op.x.req("keep-confirmed", {})).status !== 403, true, "the operator still does the archive's work");
 

@@ -152,6 +152,23 @@ describe("Both Stand v2: at the desk", () => {
     assert.match(w.note, /not a verdict/);
   });
 
+  it("the agenda lists standing pairs, most evidence first then oldest, as a place to look and never a verdict; owner at the desk only (a ranking read as truth)", async () => {
+    const r = (await c.req("both-stand-agenda")).body;
+    assert.match(r.label, /not a statement of what is true/);
+    assert.deepEqual(r.pairs.map((p: { id: string }) => p.id), ["old-one", "old-two"], "old-one has two other records agreeing, old-two none");
+    assert.doesNotMatch(JSON.stringify(r), /verified|score|rank|\d+%/i);
+    assert.equal(r.pairs[0].released, true);
+    write(dir, "src/model/both-stand/old-two.json", { ...pair("old-two"), opened_on: "2026-01-02" });
+    write(dir, "src/model/both-stand/old-one.json", { ...pair("old-one"), status: "settled", settled_note: "x" });
+    commit("settle one");
+    const r2 = (await c.req("both-stand-agenda")).body;
+    assert.deepEqual(r2.pairs.map((p: { id: string }) => p.id), ["old-two"], "a settled pair leaves the list");
+    assert.ok(r2.pairs[0].ageDays > 300, "age is from the date it was opened");
+    assert.equal((await client(b.url).req("both-stand-agenda")).status >= 400, true, "signed out sees nothing");
+    write(dir, "src/model/both-stand/old-one.json", { ...pair("old-one"), status: "standing" });
+    commit("restore");
+  });
+
   it("settling is the owner's decision unless the closing evidence is cited, is reversible, and keeps its history", async () => {
     assert.equal((await c.req("settle", { id: "old-one", note: "x", resolution: "evidence", cites: [] })).status, 400, "evidence needs cites");
     const bad = await c.req("settle", { id: "old-one", note: "x", resolution: "evidence", cites: [{ span: "r-0001#p1", quote: "not in the words" }] });
