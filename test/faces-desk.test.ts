@@ -74,6 +74,9 @@ describe("people in photographs, in Chromium", { skip: noBrowser }, () => {
     await page.locator("[data-person] button", { hasText: "Not them" }).first().click();
     await page.getByText("2 photographs").waitFor();
     await page.locator("[data-forget]").click();
+    assert.match(await page.locator("[data-forget-dialog]").innerText(), /This cannot be undone: there is no undo window/);
+    assert.match(await page.locator("[data-forget-dialog]").innerText(), /2 photographs/);
+    await page.locator("[data-forget-data]").click();
     await page.getByText("No one yet.").waitFor();
     assert.deepEqual(errors, []);
     await page.close();

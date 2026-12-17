@@ -104,4 +104,39 @@ describe("move my collection, and the owner's nav, in Chromium", { skip: noBrows
     assert.equal(existsSync(join(root, "Collection")), false, "deleted only after the owner confirms");
     await page.close();
   });
+  it("the guided move is always on offer, not only when a sync service is found; dismissing it hides it for the session; This computer groups Status and Phones", async () => {
+    const plain = tmp("mvd-plain");
+    const mover = new Mover({ current: () => plain, isSynced: () => undefined, pause: async () => undefined, resume: async () => undefined, remember: () => undefined });
+    const hooks: AppHooks = {
+      version: "9.9.9", build: "abc", dataDir: plain, logFile: "/tmp/x.log", boxName: "mill.local", setBoxName() {}, port: () => 8787, phone: () => false, addresses: () => [], ocr: () => true, git: () => true,
+      warnings: () => [], update: () => null, stop() {}, setPhone: async () => undefined, backupsDir: join(plain, "Backups"), startAtLogin: () => false, setStartAtLogin() {},
+      move: { sync: () => undefined, blocked: () => undefined, suggest: () => join(tmp("mvd-sg"), "Museumwright Collection"), check: (d) => mover.check(d), start: (d, k) => mover.start(d, k, 10), status: () => mover.status(), deleteOld: () => mover.deleteOld() },
+    };
+    const b2 = await box(freshMuseum("mvd2"), tmp("mvd2-state"), { app: hooks });
+    try {
+      const o = client(b2.url);
+      await o.req("setup", { code: b2.setupCode, passcode: PASS, name: "Owner" });
+      const page = await browser.newPage({ viewport: { width: 1000, height: 1200 } });
+      await page.goto(`${b2.url}/desk/`);
+      await page.getByLabel("Passcode").fill(PASS);
+      await page.getByLabel(/Your name/).fill("Owner");
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await page.goto(`${b2.url}/desk/#/status`);
+      await page.locator("#move-offer").waitFor();
+      assert.match(await page.locator("#move-open").innerText(), /Move my collection to another folder/);
+      assert.doesNotMatch(await page.locator("#data-dir").locator("xpath=..").innerText(), /shortcut|Target/, "no shortcut-editing instructions");
+      const group = await page.locator("#nav .stage", { hasText: "This computer" }).innerText();
+      assert.match(group, /Status/);
+      assert.match(group, /Phones/);
+      await page.locator("#move-dismiss").click();
+      assert.equal(await page.locator("#move-offer").count(), 0);
+      await page.goto(`${b2.url}/desk/#/queue`);
+      await page.goto(`${b2.url}/desk/#/status`);
+      await page.locator("#running").waitFor();
+      assert.equal(await page.locator("#move-offer").count(), 0, "not shown a second time this session");
+      await page.close();
+    } finally {
+      b2.server.close();
+    }
+  });
 });
