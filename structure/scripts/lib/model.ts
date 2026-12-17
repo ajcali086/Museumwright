@@ -168,6 +168,9 @@ export type BothStand = {
    */
   resolution?: "evidence" | "decision";
   resolution_cites?: Cite[];
+  /** The time layer: when each side was believed, as the owner wrote it (never rewritten). See lib/when.ts. */
+  believed_a?: string;
+  believed_b?: string;
   /** Owner-set only: which side the owner reads as heavier, still open. The machine never sets it. */
   leaning?: "a" | "b";
   /** Public only when the owner releases it. Missing means not released. */

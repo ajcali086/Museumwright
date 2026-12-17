@@ -63,7 +63,7 @@ export function publicSlice(base: URL) {
   const sealedPair = (b: Row) => (Array.isArray(b.sealed_sides) && b.sealed_sides.length > 0) || [b.claim_a, b.claim_b].some((c) => String((c as { span?: string } | undefined)?.span ?? "").startsWith("sealed:"));
   const bothStand = allBothStand
     .filter((b) => b.released === true && !sealedPair(b) && !cites(b.claim_a) && !cites(b.claim_b))
-    .map(({ history: _h, leaning: _l, sealed_sides: _s, released: _r, ...b }) => b);
+    .map(({ history: _h, leaning: _l, sealed_sides: _s, released: _r, believed_a: _ba, believed_b: _bb, ...b }) => b);
   const links = ((allLinks as Row[] | null) ?? []).filter((l) => !out(l.from) && !out(l.to));
   const asked = questions.map((q) => ({
     ...q,
