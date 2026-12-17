@@ -24,6 +24,8 @@ import { fileURLToPath } from "node:url";
 import { ocrAvailable } from "./ocr.ts";
 import { createMuseumServer } from "./serve/server.ts";
 import { localTls, isPrivateIp } from "./serve/tls.ts";
+import { createBootstrap, privateOnly } from "./serve/bootstrap.ts";
+import { X509Certificate } from "node:crypto";
 import type { AppHooks } from "./serve/appinfo.ts";
 import { isMuseum } from "./serve/museum.ts";
 
@@ -507,14 +509,25 @@ export async function runApp(argv: string[]): Promise<number> {
     deleteOld: () => mover.deleteOld(),
   };
 
+  let bootstrap: { server: import("node:http").Server; port: number; fingerprint: string; https: string } | undefined;
   const closeServer = () =>
     new Promise<void>((done) => {
+      const b = bootstrap;
+      bootstrap = undefined;
+      b?.server.closeAllConnections?.();
+      b?.server.close();
       if (!server) return done();
       server.closeAllConnections?.();
       server.close(() => done());
       server = undefined;
     });
 
+  // The certificate is made at first run, so turning phone access on later is a switch and not a build.
+  try {
+    localTls(stateDir, [boxName], lanIps());
+  } catch (e) {
+    log("tls-first-run-failed", codeOf(e) ?? "unknown");
+  }
   let listenCa: string | undefined;
   const healthCheck = () => askBox(port, boxName, listenCa);
 
@@ -530,8 +543,26 @@ export async function runApp(argv: string[]): Promise<number> {
       publicUrl: phone ? `https://${boxName}:${port}` : undefined,
       quiet: false,
       app: hooks,
+      bootstrap: () => {
+        const ip = lanIps()[0];
+        return bootstrap && ip ? { url: `http://${ip}:${bootstrap.port}`, fingerprint: bootstrap.fingerprint, https: bootstrap.https } : undefined;
+      },
     });
     server = created.server;
+    privateOnly(created.server); // a connection from outside the private network is dropped before anything is read
+    bootstrap = undefined;
+    if (phone && tls) {
+      // The phone setup page: plain HTTP, the page and the public certificate only. If it cannot start, phone access still works; the pairing picture then falls back to the older two-step flow.
+      const b = createBootstrap({ ca: tls.ca });
+      const bport = await new Promise<number>((ok) => {
+        const tryPort = (p: number) => {
+          b.once("error", () => (p === 0 ? ok(-1) : tryPort(0)));
+          b.listen(p, "0.0.0.0", () => ok((b.address() as { port: number }).port));
+        };
+        tryPort(port + 1);
+      });
+      if (bport > 0) bootstrap = { server: b, port: bport, fingerprint: new X509Certificate(tls.ca).fingerprint256.replace(/:/g, "").toLowerCase(), https: `https://${boxName}:${port}` };
+    }
     await new Promise<void>((ok, fail) => {
       created.server.once("error", fail);
       // Loopback unless the owner turned phone access on: packaging never widens the default.

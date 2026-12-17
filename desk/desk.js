@@ -988,6 +988,20 @@ function pairingPanel(r, cancel) {
   const qr2 = qrCanvas(r.url);
   if (qr1) qr1.id = "pair-qr-ca";
   if (qr2) qr2.id = "pair-qr";
+  const qr0 = r.setupUrl ? qrCanvas(r.setupUrl) : null;
+  if (qr0) qr0.id = "pair-qr-setup";
+  if (qr0) {
+    return h("div", { class: "card pairing" }, h("h2", {}, "On your phone"),
+      h("p", {}, h("strong", {}, "Scan this with your phone's camera. "), "Your phone will ask once to trust this box. After that, fingerprint only."),
+      qr0,
+      h("p", { class: "meta" }, "The page it opens checks that the certificate is the one this computer made before it asks you to install anything. If the check fails it says so and installs nothing."),
+      h("details", {}, h("summary", {}, "Another way, or if the picture will not scan"),
+        h("p", { class: "meta" }, "Open this address on the phone and type the six digits, once the phone trusts this box:"),
+        h("p", { class: "mono" }, r.url.replace(/#.*/, "")),
+        h("p", { class: "mono big-code", id: "pair-code" }, r.code),
+        qr1 ?? null, qr2 ?? null),
+      h("div", { class: "actions" }, left, h("button", { type: "button", onclick: cancel }, "Cancel")));
+  }
   return h("div", { class: "card pairing" }, h("h2", {}, "On your phone"),
     r.caUrl ? h("div", {}, h("p", {}, h("strong", {}, "1. Trust this computer, once. "), "Your phone will ask once to trust this box. After that, fingerprint only. Point the phone's camera at this, open the link, and install the certificate:"),
       qr1 ?? null,
