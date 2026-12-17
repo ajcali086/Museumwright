@@ -17,6 +17,7 @@ import {
 } from "./model.ts";
 import { metadataIn } from "./media-check.ts";
 import { loadPack, packProblems } from "./pack.ts";
+import { readWhen } from "./when.ts";
 import { PUBLIC_FILES, PUBLIC_FOLDERS, publicSlice } from "./public.ts";
 
 const iso = /^\d{4}-\d{2}-\d{2}$/;
@@ -388,6 +389,7 @@ export const checks: Check[] = [
         ...fail(["standing", "settled"].includes(b.status), `${b.id}: status ${b.status}`),
         ...(b.status === "settled" ? fail(!!b.settled_note?.trim(), `${b.id}: settled, with no note saying how`) : []),
         ...fail(b.resolution === undefined || ["evidence", "decision"].includes(b.resolution), `${b.id}: resolution ${b.resolution}`),
+        ...(["believed_a", "believed_b"] as const).flatMap((k) => (b[k] === undefined ? [] : fail(readWhen(b[k]!).ok, `${b.id}: ${k} "${b[k]}" is not a date form the museum reads`))),
         ...(b.resolution === "evidence" ? fail(b.status === "settled" && !!b.resolution_cites?.length && b.resolution_cites.every((c) => text.get(c?.span) !== undefined && !!c.quote && text.get(c.span)!.includes(c.quote)), `${b.id}: resolved by evidence needs the closing evidence cited word for word`) : []),
         ...fail(b.leaning === undefined || ["a", "b"].includes(b.leaning), `${b.id}: leaning ${b.leaning}`),
         ...fail(!(b.released === true && (b.sealed_sides?.length ?? 0) > 0), `${b.id}: released, but a side is sealed: a pair with a sealed side is never public`),

@@ -23,6 +23,7 @@ import { join, relative, sep } from "node:path";
 import { DeskError } from "./auth.ts";
 import { body, today, type Plan, type Write } from "./actions.ts";
 import { STRUCTURE } from "../init.ts";
+import { earliestOf, readWhen } from "../when.ts";
 
 export type Pair = { id: string; title: string; status: string; claim_a: { span: string; quote?: string }; claim_b: { span: string; quote?: string }; released?: boolean; sealed_sides?: string[]; history?: { on: string; by: string; change: string; note?: string }[]; [k: string]: unknown };
 
@@ -86,6 +87,23 @@ export function planLeaning(pairs: Pair[], id: string, side: "a" | "b" | null, w
   const b = find(pairs, id);
   const { leaning: _l, ...rest } = b as Pair & { leaning?: string };
   return { summary: side ? `Lean ${id} toward the ${side === "a" ? "first" : "second"} side (still open)` : `Clear the leaning on ${id}`, writes: [put({ ...rest, ...(side ? { leaning: side } : {}), history: [...(b.history ?? []), row(who, side ? `leaning set to ${side}` : "leaning cleared")] } as Pair)] };
+}
+
+/**
+ * The time layer: when a side was believed, kept exactly as the owner wrote it.
+ * Empty clears it. Refused (never guessed at) when it isn't a form we read.
+ */
+export function planBelieved(pairs: Pair[], id: string, side: "a" | "b", when: string, who: string): Plan {
+  const b = find(pairs, id);
+  const key = side === "a" ? "believed_a" : "believed_b";
+  const { [key]: _old, ...rest } = b as Pair & Record<string, unknown>;
+  const clear = !when.trim();
+  if (!clear) {
+    const r = readWhen(when);
+    if (!r.ok) throw new DeskError(422, r.why);
+  }
+  const which = side === "a" ? "first" : "second";
+  return { summary: clear ? `Clear the date believed for the ${which} side of ${id}` : `Record that the ${which} side of ${id} was believed as of “${when}”`, writes: [put({ ...rest, ...(clear ? {} : { [key]: when }), history: [...(b.history ?? []), row(who, clear ? `date believed cleared (${which} side)` : `date believed set for the ${which} side: ${when}`)] } as Pair)] };
 }
 
 /** Pairs that were public before the release rule: no `released` field, no sealed side. Listed, never changed silently. */
@@ -182,7 +200,7 @@ export function agenda(pairs: Pair[], evidence: EvidenceRow[], textOf: (record: 
   rows.sort((x, y) => y.n - x.n || y.age - x.age || x.b.id.localeCompare(y.b.id));
   return {
     label: "Where to look next. This order is a place to start reading, not a statement of what is true.",
-    pairs: rows.map(({ b, age }) => ({ id: b.id, title: b.title, ageDays: age, opened_on: b.opened_on, sealed: isSealed(b), first: weightWords(b, "a", evidence, textOf), second: weightWords(b, "b", evidence, textOf), released: b.released === true })),
+    pairs: rows.map(({ b, age }) => ({ believed: { a: typeof b.believed_a === "string" ? b.believed_a : null, b: typeof b.believed_b === "string" ? b.believed_b : null, earliest: [b.believed_a, b.believed_b].filter((x): x is string => typeof x === "string").map(earliestOf).sort()[0] ?? null }, id: b.id, title: b.title, ageDays: age, opened_on: b.opened_on, sealed: isSealed(b), first: weightWords(b, "a", evidence, textOf), second: weightWords(b, "b", evidence, textOf), released: b.released === true })),
   };
 }
 

@@ -1242,8 +1242,16 @@ function agendaCard() {
   const box = h("section", { class: "panel", id: "bs-agenda" }, h("h2", {}, "Where do we disagree with ourselves?"), h("p", { class: "quiet" }, "Loading…"));
   call("both-stand-agenda").then((r) => {
     if (r.ok === false) return box.replaceChildren(h("h2", {}, "Where do we disagree with ourselves?"), h("p", { class: "bad" }, r.refusal));
-    box.replaceChildren(h("h2", {}, "Where do we disagree with ourselves?"), h("p", { class: "meta" }, r.label),
-      h("ol", {}, ...r.pairs.map((p) => h("li", { "data-agenda": p.id }, h("a", { href: `#${p.id}`, onclick: (e) => { e.preventDefault(); document.getElementById(p.id)?.scrollIntoView(); } }, p.title), ` (open ${p.ageDays} day${p.ageDays === 1 ? "" : "s"}). ${p.first} ${p.second}`))));
+    const list = h("ol", {});
+    const order = h("select", { id: "bs-agenda-order", "aria-label": "Order" }, h("option", { value: "evidence" }, "Most evidence first"), h("option", { value: "date" }, "Earliest date believed first"));
+    const believedWords = (p) => [p.believed.a ? `first side believed ${p.believed.a}` : "", p.believed.b ? `second side believed ${p.believed.b}` : ""].filter(Boolean).join("; ");
+    const draw = () => {
+      const rows = order.value === "date" ? [...r.pairs].sort((x, y) => (x.believed.earliest ?? "9999").localeCompare(y.believed.earliest ?? "9999") || x.id.localeCompare(y.id)) : r.pairs;
+      list.replaceChildren(...rows.map((p) => h("li", { "data-agenda": p.id }, h("a", { href: `#${p.id}`, onclick: (e) => { e.preventDefault(); document.getElementById(p.id)?.scrollIntoView(); } }, p.title), ` (open ${p.ageDays} day${p.ageDays === 1 ? "" : "s"}). ${p.first} ${p.second}`, believedWords(p) ? h("span", { class: "meta" }, ` Dates, as you wrote them: ${believedWords(p)}.`) : null)));
+    };
+    order.addEventListener("change", draw);
+    draw();
+    box.replaceChildren(h("h2", {}, "Where do we disagree with ourselves?"), h("p", { class: "meta" }, r.label), h("label", { class: "field" }, h("span", {}, "Order"), order), list);
   });
   return box;
 }
@@ -1293,6 +1301,14 @@ function bothStand() {
           h("span", { class: `chip${b.status === "settled" ? " good" : ""}` }, b.status === "settled" ? (b.resolution === "evidence" ? "resolved by evidence" : "resolved by owner decision") : b.leaning ? `still open, you lean to the ${b.leaning === "a" ? "first" : "second"} side` : "standing"),
           h("span", { class: "chip", "data-release": sealed ? "sealed" : released ? "public" : "private" }, sealed ? "never public" : released ? "public" : "private")),
         h("div", { class: "grid2" }, claim(b.claim_a, "a"), claim(b.claim_b, "b")),
+        h("div", { class: "grid2" }, ...["a", "b"].map((side) => {
+          const key = `believed_${side}`;
+          const words = b[key];
+          const input = h("input", { type: "text", name: key, value: words ?? "", placeholder: "e.g. about 1890, May 1890, 1890-1895", "aria-label": `When the ${side === "a" ? "first" : "second"} side was believed`, autocomplete: "off" });
+          return h("div", { "data-believed": side },
+            h("span", { class: "meta" }, words ? `Believed as of: ${words}` : `When was the ${side === "a" ? "first" : "second"} side believed? (optional)`),
+            h("div", { class: "row-inline" }, input, h("button", { type: "button", class: "quiet", onclick: (e) => previewThenWrite(slot, "both-stand-believed", { id: b.id, side, when: input.value }, e.currentTarget) }, "Save date…")));
+        })),
         notes.weights?.[b.id] ? h("p", { class: "meta", "data-weight": b.id }, `${notes.weights[b.id].a} ${notes.weights[b.id].b} ${notes.weights[b.id].note}`) : null,
         h("div", { class: "meta" }, `Opened by ${b.opened_by} on ${b.opened_on}${b.from_proposal ? `, from ${b.from_proposal}` : ""}`),
         b.status === "settled" ? h("p", {}, h("strong", {}, b.resolution === "evidence" ? "Settled by evidence: " : "Settled by decision: "), b.settled_note) : settle,

@@ -47,7 +47,7 @@ import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
-import { agenda, bothStandNotes, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
+import { agenda, bothStandNotes, planBelieved, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
 import * as FC from "../faces-count.ts";
@@ -1211,6 +1211,9 @@ export function createMuseumServer(opts: ServeOptions) {
           case "both-stand-leaning":
             needMuseum();
             return planned(planLeaning(readBothStand(dir) as unknown as Pair[], str(b.id, "the entry"), b.side === "a" || b.side === "b" ? b.side : null, who), preview, who);
+          case "both-stand-believed":
+            needMuseum();
+            return planned(planBelieved(readBothStand(dir) as unknown as Pair[], str(b.id, "the entry"), b.side === "b" ? "b" : "a", typeof b.when === "string" ? b.when : "", who), preview, who);
           case "both-stand-migrate":
             needMuseum();
             return planned(planMigration(dir, readBothStand(dir) as unknown as Pair[], Array.isArray(b.keepPublic) ? (b.keepPublic as string[]) : [], who), preview, who);
