@@ -65,6 +65,19 @@ describe("turning phone access on, at the desk, in Chromium", { skip: noBrowser 
     model?.server.close();
     delete process.env.MW_MODEL_URL;
   });
+  it("the Phones page carries the switch above Add a phone, and Add a phone waits with one plain line (a code shown to a phone that cannot reach the desk)", async () => {
+    const owner = await ownerSession(b, PASS);
+    const page = await browser.newPage({ viewport: { width: 520, height: 1400 } });
+    await owner(page);
+    await page.goto(`${b.url}/desk/#/phones`);
+    await page.locator("#phone-card").waitFor();
+    assert.equal(await page.locator("#add-phone").isDisabled(), true);
+    assert.match(await page.locator("#add-phone-blocked").innerText(), /Turn on phone access above first/);
+    const order = await page.evaluate(() => ["phone-card", "add-phone", "phones-asleep"].map((id) => document.getElementById(id)!.compareDocumentPosition(document.getElementById("phones-asleep")!) & Node.DOCUMENT_POSITION_FOLLOWING || id === "phones-asleep"));
+    assert.deepEqual(order.map(Boolean), [true, true, true], "the switch and Add a phone come before the asleep note");
+    assert.ok((await page.locator("#phone-card").boundingBox())!.y < (await page.locator("#add-phone").boundingBox())!.y, "the switch is above Add a phone");
+    await page.close();
+  });
   it("when the switch cannot happen, the desk says why and gives the button back (it does not sit at Turning on…)", async () => {
     const owner = await ownerSession(b, PASS);
     const page = await browser.newPage({ viewport: { width: 520, height: 1100 } });

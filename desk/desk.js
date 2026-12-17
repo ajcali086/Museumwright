@@ -553,7 +553,7 @@ function itemCard(r, items) {
 function backupBanner() {
   const v = S.vault ?? {};
   if (S.tier !== "owner" && S.tier !== "operator") return null;
-  if (v.lastBackup) return h("p", { class: "banner ok" }, `Last encrypted backup: ${v.lastBackup.slice(0, 10)}.`);
+  if (v.lastBackup) return h("p", { class: "banner ok" }, `Last sealed backup: ${v.lastBackup.slice(0, 10)}.`);
   return h("p", { class: "banner" }, "Photographs and private details are on this computer only until encrypted backup is set up. ",
     S.tier === "owner" ? h("a", { href: "#/register" }, v.present ? "Make a backup" : "Turn on the private register") : "Ask the owner to set it up.");
 }
@@ -913,9 +913,11 @@ function phonesDesk() {
     for (const dev of d.devices) list.append(deviceRow(dev, draw));
     return d;
   };
+  const needsAccess = !!APP && !APP.phone;
   const add = h("div", { class: "card" }, h("h2", {}, "Add a phone"),
+    needsAccess ? h("p", { class: "bad", id: "add-phone-blocked" }, "Turn on phone access above first. A phone can only reach this computer once it is on.") : null,
     h("p", { class: "meta" }, "Pair your own phone so you can photograph things straight into the collection and sign in with your fingerprint. The code works once and lasts five minutes."),
-    h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "add-phone", onclick: async (e) => {
+    h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "add-phone", disabled: needsAccess, onclick: async (e) => {
       const done = busy(e.target, "Opening…");
       const r = await call("pair-open", {});
       done();
@@ -934,10 +936,10 @@ function phonesDesk() {
         }
       }, 1500);
     } }, "Add a phone")));
-  out.push(h("p", { class: "meta", id: "phones-asleep" }, "Your phone can only reach the archive while this laptop is on, awake and running Museumwright. If it is asleep or closed, the phone shows its own “can't reach” message: open the program on the laptop and try again."));
+  const asleep = (h("p", { class: "meta", id: "phones-asleep" }, "Your phone can only reach the archive while this laptop is on, awake and running Museumwright. If it is asleep or closed, the phone shows its own “can't reach” message: open the program on the laptop and try again."));
   const pa = S.pairingAttempts;
-  if (pa) out.push(h("p", { class: "meta", id: "pair-attempts" }, `Pairing codes tried since this program started: ${pa.tried} (${pa.claimed} accepted, ${pa.refused} refused, ${pa.closedByTries} window${pa.closedByTries === 1 ? "" : "s"} closed by wrong tries).`));
-  out.push(add, panel, list);
+  const attemptsLine = pa && pa.tried ? h("p", { class: "meta", id: "pair-attempts" }, `Since Museumwright opened: ${pa.claimed} pairing${pa.claimed === 1 ? "" : "s"} worked${pa.refused ? `, ${pa.refused} code${pa.refused === 1 ? " was" : "s were"} refused` : ""}${pa.closedByTries ? `; ${pa.closedByTries} code window${pa.closedByTries === 1 ? " was" : "s were"} closed after wrong tries` : ""}.`) : null;
+  out.push(...(APP && !APP.phone ? [phoneCard(APP)] : []), add, panel, list, asleep, attemptsLine);
   draw().then((d) => {
     if (d && !d.secure) add.after(h("div", { class: "card" }, h("h2", {}, "This desk isn't on a secure address yet"),
       ...(APP
@@ -1084,12 +1086,12 @@ async function phoneSignIn() {
 function pairScreen(arg) {
   const f = h("form", { class: "card" }, h("h1", {}, "Pair this phone"),
     h("p", { class: "meta", id: "pair-intro" }, arg ? "The code came with the picture you scanned. Tap the button, then use your fingerprint, face or screen lock." : "Type the six digits the desk is showing.", " It works once. Then your phone will ask for your fingerprint, face or screen lock: that is how this phone will sign in from now on. Your passcode still works too."),
-    h("label", { class: "field", hidden: !!arg }, h("span", {}, "Pairing code (six digits)"), h("input", { type: "text", name: "code", inputmode: "numeric", autocomplete: "off", autocapitalize: "characters", required: true, value: arg ?? "", id: "pair-code-input" })),
+    h("label", { class: "field", hidden: !!arg }, h("span", {}, "Pairing code (six digits)"), h("input", { type: "text", name: "code", inputmode: "numeric", autocomplete: "off", required: true, value: arg ?? "", id: "pair-code-input" })),
     h("label", { class: "field" }, h("span", {}, "What to call this phone"), h("input", { type: "text", name: "name", required: true, value: "My phone" })),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Pair this phone")));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!window.PublicKeyCredential || !window.isSecureContext) return say({ ok: false, refusal: "This page isn't on a secure address, so the phone can't make a passkey. Open the desk by its name over https, after trusting the certificate." });
+    if (!window.PublicKeyCredential || !window.isSecureContext) return say({ ok: false, refusal: "This phone can't use its fingerprint here yet. Open the desk by its name, like mill.local, then try again." });
     const claim = await call("pair-claim", Object.fromEntries(new FormData(f)));
     if (claim.ok === false) return say(claim);
     let made;
@@ -1147,7 +1149,7 @@ function registerDesk() {
         a.remove();
         say({ ok: true, summary: "Backup downloaded. Keep a copy off this computer." });
         await refresh(false);
-      } }, "Download an encrypted backup")));
+      } }, "Download a sealed backup")));
   const tiers = h("div", { class: "card" }, h("h2", {}, "Who may come in"),
     h("p", { class: "meta" }, "Each way in has its own passcode. Family or executor can read the register. An appraiser gets the insurance report and nothing else. An operator runs the archive and never sees values."));
   for (const [tier, label] of [["family", "Family or executor"], ["appraiser", "Appraiser"], ["operator", "Operator"]]) {
@@ -1811,7 +1813,7 @@ function render() {
   const nodes = (S.tier === "appraiser" ? appraiserDesk : screens[tab] ?? (S.collector ? collection : queue))(arg);
   view.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
   unpairedCard(tab);
-  document.title = `${tab[0].toUpperCase()}${tab.slice(1)} · ${S.museum.title} · Desk`;
+  document.title = `${({ "both-stand": "Both Stand", ids: "IDs & export", sync: "GitHub", people: "People", queue: "Queue", status: "Status", phones: "Phones" })[tab] ?? `${tab[0].toUpperCase()}${tab.slice(1)}`} · ${S.museum.title} · Desk`;
 }
 
 /** MW-OVS-005: a phone signed in with the passcode is not paired, and nothing said so. Shown to the owner on a phone that holds no saved key; never on the laptop or on a paired phone. */
@@ -1824,7 +1826,7 @@ function unpairedCard(tab) {
     view.prepend(h("div", { class: "card", id: "unpaired-card" },
       h("strong", {}, "This phone isn't paired yet."),
       h("p", { class: "meta" }, "Pairing lets it sign in with your fingerprint or face and open private details. On the laptop, open Phones, then Add a phone, and scan the picture with this phone's camera, or type the six digits here."),
-      h("p", { class: "meta" }, "Open the desk by the computer's name (like mill.local), not by a number, or the fingerprint will not be tied to it."),
+      h("p", { class: "meta" }, "Open the desk with the name the laptop shows, like mill.local. A number address won't keep your fingerprint."),
       h("div", { class: "actions" }, input, h("button", { type: "button", id: "unpaired-go", onclick: go }, "Pair this phone"))));
   }).catch(() => {});
 }
@@ -2092,6 +2094,28 @@ function oldFolderCard(m) {
     h("p", {}, `Museumwright is running from ${m.to}. The old copy at ${m.oldFolder} was left untouched. Look through your collection; when you're happy it is all here, delete the old one so it isn't kept (and synced) twice. Type your owner passcode to confirm.`), h("div", { class: "actions" }, pass, b));
 }
 
+const badge = (t) => h("span", { class: `chip${t === "On" ? " good" : ""}`, style: "margin-right:6px" }, t);
+
+/** The phone-access switch, shown on Status and on Phones so the owner turns it on where the phone is paired. */
+function phoneCard(a, withLink = false) {
+  const pass = h("input", { type: "password", id: "phone-pass", autocomplete: "current-password" });
+  return (h("div", { class: "card", id: "phone-card" }, h("h2", {}, "Phone access"),
+    a.phone
+      ? [h("p", { id: "phone-state" }, badge("On"), " Anyone on this Wi-Fi network can reach the sign-in page."), h("p", {}, "Your phone opens: "), h("p", { class: "mono" }, `https://${a.name}:${a.port}/desk/`), (a.addresses ?? []).length ? h("details", {}, h("summary", {}, "Other addresses"), (a.addresses ?? []).map((u) => h("p", { class: "mono" }, u)), h("p", { class: "meta" }, "A phone keeps its fingerprint sign-in only for the name above, not for a number.")) : null,
+         h("div", { class: "actions" }, h("button", { id: "phone-off", onclick: async (e) => {
+           const done = busy(e.currentTarget, "Turning off…");
+           const r = await call("app-phone", { on: false });
+           done(); say(r);
+           setTimeout(() => (location.href = `http://localhost:${a.port}/desk/#/status`), 1500);
+         } }, "Turn phone access off")),
+         h("p", { class: "meta" }, "Turning it off returns to this computer only, closes any pairing code, and signs everyone out. Paired phones stay paired.")]
+      : [h("p", { id: "phone-state" }, badge("Off"), " The archive is reachable from this computer only."),
+         a.phoneProblem ? h("p", { class: "bad", id: "phone-problem" }, `Phone access did not turn on. ${a.phoneProblem}`) : null,
+         h("p", { class: "meta" }, "Turning it on opens the sign-in page to everyone on this Wi-Fi network (use a network you trust). Windows will ask about its firewall: choose Private networks only. It switches itself off each time Museumwright starts."),
+         h("label", { class: "field" }, h("span", {}, "Owner passcode, to confirm"), pass),
+         h("div", { class: "actions" }, h("button", { class: "primary", id: "phone-on", onclick: (e) => turnOnPhone(e.currentTarget, pass.value, "#/phones") }, "Turn on phone access"))]));
+}
+
 function statusScreen() {
   if (!APP) return [h("h1", {}, "Status"), h("p", { class: "meta" }, "This desk isn't running inside the Museumwright app. Run `mw desk` from a terminal and watch its window.")];
   const a = APP;
@@ -2103,28 +2127,14 @@ function statusScreen() {
   const oldCopy = a.move?.state === "done" && a.move.startedOnNew && a.move.oldFolder ? a.move : null;
   if (oldCopy) out.push(oldFolderCard(oldCopy));
 
-  const pass = h("input", { type: "password", id: "phone-pass", autocomplete: "current-password" });
-  out.push(h("div", { class: "card", id: "phone-card" }, h("h2", {}, "Phone access"),
-    a.phone
-      ? [h("p", { id: "phone-state" }, "ON. Anyone on this Wi-Fi network can reach the sign-in page."), h("p", {}, "Your phone opens: "), (a.addresses ?? []).map((u) => h("p", { class: "mono" }, u)), h("p", { class: "mono" }, `https://${a.name}:${a.port}/desk/`),
-         h("div", { class: "actions" }, h("button", { id: "phone-off", onclick: async (e) => {
-           const done = busy(e.currentTarget, "Turning off…");
-           const r = await call("app-phone", { on: false });
-           done(); say(r);
-           setTimeout(() => (location.href = `http://localhost:${a.port}/desk/#/status`), 1500);
-         } }, "Turn phone access off")),
-         h("p", { class: "meta" }, "Turning it off returns to this computer only, closes any pairing code, and signs everyone out. Paired phones stay paired.")]
-      : [h("p", { id: "phone-state" }, "OFF. The archive is reachable from this computer only."),
-         a.phoneProblem ? h("p", { class: "bad", id: "phone-problem" }, `Phone access did not turn on. ${a.phoneProblem}`) : null,
-         h("p", { class: "meta" }, "Turning it on opens the sign-in page to everyone on this Wi-Fi network (use a network you trust). Windows will ask about its firewall: choose Private networks only. It switches itself off each time Museumwright starts."),
-         h("label", { class: "field" }, h("span", {}, "Owner passcode, to confirm"), pass),
-         h("div", { class: "actions" }, h("button", { class: "primary", id: "phone-on", onclick: (e) => turnOnPhone(e.currentTarget, pass.value, "#/phones") }, "Turn on phone access"))]));
+  out.push(phoneCard(a, true));
+  out.push(h("p", { class: "meta" }, "To pair a phone, use ", h("a", { href: "#/phones" }, "the Phones page"), "."));
 
   out.push(h("div", { class: "card" }, h("h2", {}, "Open"), h("div", { class: "actions" },
-    h("a", { href: "#/collection" }, h("button", { type: "button" }, "Open the desk")),
+    h("a", { href: S.collector ? "#/collection" : "#/queue" }, h("button", { type: "button" }, "Open the desk")),
     h("a", { href: "/", target: "_blank", rel: "noopener" }, h("button", { type: "button" }, "Open the collection site ↗")))));
 
-  out.push(h("div", { class: "card" }, h("h2", {}, "Backup"), h("p", { class: "meta" }, "A sealed file of every photograph, the words read off them, and every private detail. It opens only with your passcode or recovery code."),
+  out.push(h("div", { class: "card" }, h("h2", {}, "Sealed backup"), h("p", { class: "meta" }, "A sealed file of every photograph, the words read off them, and every private detail. It opens only with your passcode or recovery code. This button saves it on this computer, in the folder shown below; the Register page offers the same file as a download."),
     h("div", { class: "actions" }, h("button", { class: "primary", id: "backup-now", onclick: async (e) => {
       const btn = e.currentTarget;
       const done = busy(btn, "Sealing…");
@@ -2132,7 +2142,7 @@ function statusScreen() {
       done(); say(r);
       document.getElementById("backup-file")?.remove();
       if (r.file) btn.parentElement.after(h("p", { class: "mono", id: "backup-file" }, r.file));
-    } }, "Back up now"))));
+    } }, "Sealed backup now"))));
 
   out.push(h("div", { class: "card" }, h("h2", {}, "Where things are"),
     h("p", {}, "Your collection (back this whole folder up):"), h("p", { class: "mono", id: "data-dir" }, a.dataDir ?? ""),

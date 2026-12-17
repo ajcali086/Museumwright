@@ -142,7 +142,7 @@ describe("the first-run wizard and the status screen, in Chromium", { skip: noBr
     assert.match(all, /Version 9\.9\.10 is available/);
     assert.match(all, /Nothing was downloaded or installed/);
     assert.match(all, /inside OneDrive/);
-    assert.match(all, /OFF\. The archive is reachable from this computer only/);
+    assert.match(all, /Off\s+The archive is reachable from this computer only/);
     assert.match(all, /Private networks only/);
     assert.equal(await page.locator("#ver").innerText(), "Museumwright 9.9.9", "the version is in the desk's bar too");
     assert.equal((await page.locator("#data-dir").innerText()).trim(), "/home/angie/Documents/Museumwright Collection");
