@@ -8,13 +8,15 @@ The terminal step (`mw desk --https --host 0.0.0.0`) disappears for owners. Firs
 
 ## What already exists (checked in the code, 0.1.12)
 
-- **No terminal in the packaged program.** Phone access is a button on the Desk (`app-phone`); the `mw desk --https` text appears only for the command-line desk.
+- **Phone access is a button on the Desk** (`app-phone`) in the packaged program.
 - **The certificate is made by the program**, no outside tool (`src/serve/tls.ts`): a local authority limited by name constraints to the box's own names and private addresses, and a leaf for the box's names; its key never leaves the state folder.
 - **HTTPS when phone access is on**, listener rebuilt (`switchPhone`), rolled back with a plain reason if it fails.
 - **Off by default and off at restart** (the state is not saved; the app starts on this computer only).
 - **QR pairing and the six-digit fallback** (0.1.12).
 
 ## What is missing
+
+0. **The terminal text still shows in the packaged program.** The Phones tab (and the pairing panel) tell an owner whose phone access is off to restart the desk with `mw desk --https --host 0.0.0.0` (`desk/desk.js`). In the packaged program that line must be a button, "Turn on phone access", that does it. Small fix; part of this work.
 
 1. The certificate is made on the first turn-on of phone access, not at first run (small; can make it at first run).
 2. **The phone must trust the authority before it will open the secure address.** Today the owner is sent to download and install the certificate, and the first visit to the HTTPS address shows a browser warning. This is the hard part (below).
