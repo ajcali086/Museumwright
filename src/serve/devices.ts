@@ -8,6 +8,9 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { randomCode } from "../codes.ts";
 
+/** Six digits, typed from a screen when the picture cannot be scanned. Three wrong tries close the window, and it works once, for five minutes. */
+const DIGITS = "0123456789";
+
 export type Device = { id: string; name: string; created: string; last?: string; cred?: { id: string; pub: string; counter: number } };
 
 export const WINDOW_MS = 5 * 60_000;
@@ -21,9 +24,9 @@ export class Pairing {
 
   /** One window at a time: opening another closes the first. The code is shown to the owner and never stored. */
   start(opener: string, token: string, ms = WINDOW_MS) {
-    const code = randomCode(8);
+    const code = randomCode(6, DIGITS);
     this.open = { code, until: this.now() + ms, opener, token, tries: 0 };
-    return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expires: new Date(this.open.until).toISOString() };
+    return { code: `${code.slice(0, 3)}-${code.slice(3)}`, expires: new Date(this.open.until).toISOString() };
   }
   stop() {
     this.open = undefined;
@@ -40,7 +43,7 @@ export class Pairing {
     const w = this.open;
     if (!w || w.until <= this.now()) return undefined;
     const want = Buffer.from(w.code);
-    const got = Buffer.from(code.toUpperCase().replace(/[^A-Z0-9]/g, "").padEnd(w.code.length, "-").slice(0, w.code.length));
+    const got = Buffer.from(code.toUpperCase().replace(/[^A-Z0-9]/g, "")); // exactly as long as the code: a longer entry is not "close enough"
     if (got.length === want.length && timingSafeEqual(got, want)) {
       this.open = undefined;
       return { opener: w.opener, token: w.token };
