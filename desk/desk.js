@@ -1248,6 +1248,7 @@ function bothStand() {
           h("span", { class: `chip${b.status === "settled" ? " good" : ""}` }, b.status === "settled" ? (b.resolution === "evidence" ? "resolved by evidence" : "resolved by owner decision") : b.leaning ? `still open, you lean to the ${b.leaning === "a" ? "first" : "second"} side` : "standing"),
           h("span", { class: "chip", "data-release": sealed ? "sealed" : released ? "public" : "private" }, sealed ? "never public" : released ? "public" : "private")),
         h("div", { class: "grid2" }, claim(b.claim_a, "a"), claim(b.claim_b, "b")),
+        notes.weights?.[b.id] ? h("p", { class: "meta", "data-weight": b.id }, `${notes.weights[b.id].a} ${notes.weights[b.id].b} ${notes.weights[b.id].note}`) : null,
         h("div", { class: "meta" }, `Opened by ${b.opened_by} on ${b.opened_on}${b.from_proposal ? `, from ${b.from_proposal}` : ""}`),
         b.status === "settled" ? h("p", {}, h("strong", {}, b.resolution === "evidence" ? "Settled by evidence: " : "Settled by decision: "), b.settled_note) : settle,
         h("div", { class: "actions" },
