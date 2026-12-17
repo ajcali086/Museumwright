@@ -53,3 +53,14 @@ Samuel plates: name Samuel once; count caption proposals generated, correct, fal
 4. What should a **dismissal** change: only "do not propose this again for this photograph", or a visible per-cluster weight?
 5. Which **model of data** for the layer: a new correction kind inside the existing corrections folder (smallest change), or a separate record? (Owner approval needed: data-model change.)
 6. Acceptance: confirm the baseline (text-only decisions per photograph on the Samuel plates) and who counts it.
+
+## Designer ruling (relayed with the owner's go-ahead, 2026-12-16 late)
+
+1. **Fixed phrase list first, no model dependency.** (The list itself is still to be agreed; the proposal above stands as the starting point.)
+2. **Positional phrases only on a clear face-position match; ambiguous means ask, not propose.**
+3. **The corrected-reading layer is private by default, and publishing a person must not publish those layers.**
+4. **A dismissal loses weight for that phrase and cluster pairing, and is recorded.** Engineer note, to build against: the weight change is shown to the owner and can be undone, like the cutoff's (the workflow rule that nothing silently rewrites).
+5. **The data-model shape still needs the owner's approval before any build.** Not built until then.
+6. **Acceptance baseline: the Samuel plates.** Name Samuel once; count proposals correct, false and missed; compare with the text-only decisions per photograph. Real numbers only.
+
+Open: the phrase list; the shape of the layer (item 5); who counts the baseline.
