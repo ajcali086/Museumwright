@@ -9,6 +9,7 @@ import { createHash, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import type { Server } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { after, before, describe, it } from "node:test";
 import { chromium, type Browser } from "playwright-core";
 import { executablePath, noBrowser } from "./admin/browser.ts";
@@ -94,8 +95,8 @@ describe("the setup page checks the certificate against the fingerprint on the c
     await browser?.close();
     server.close();
   });
-  const open = async (hash: string, ua?: string) => {
-    const ctx = await browser.newContext(ua ? { userAgent: ua } : {});
+  const open = async (hash: string, ua?: string, trusting = false) => {
+    const ctx = await browser.newContext({ ...(ua ? { userAgent: ua } : {}), ...(trusting ? { ignoreHTTPSErrors: true } : {}) });
     const page = await ctx.newPage();
     await page.goto(`${url}/setup${hash}`);
     return page;
@@ -137,6 +138,33 @@ describe("the setup page checks the certificate against the fingerprint on the c
     await page.waitForFunction(() => /doesn't trust it yet/.test(document.getElementById("msg")?.textContent ?? ""));
     assert.match(page.url(), /\/setup$/);
     await page.close();
+  });
+});
+
+describe("the setup page tells a name it can't find from a certificate it doesn't trust", () => {
+  it("trusts the certificate but can't resolve the box's name: says so, not 'doesn't trust it' (the real-phone failure of 2026-12-17)", { skip: noBrowser }, async () => {
+    const tls = localTls(tmp("ps-ca4"), ["mill.local"], ["127.0.0.1"]);
+    const https = createHttpsServer({ cert: tls.cert, key: tls.key }, (_q, r) => { r.writeHead(200, { "access-control-allow-origin": "*" }); r.end("{}"); });
+    await new Promise<void>((ok) => https.listen(0, "127.0.0.1", ok));
+    const port = (https.address() as { port: number }).port;
+    const boot = createBootstrap({ ca: tls.ca });
+    await new Promise<void>((ok) => boot.listen(0, "127.0.0.1", ok));
+    const browser = await chromium.launch({ executablePath });
+    try {
+      const fp = new X509Certificate(tls.ca).fingerprint256.replace(/:/g, "").toLowerCase();
+      const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${(boot.address() as { port: number }).port}/setup#c=123456&f=${fp}&to=${encodeURIComponent(`https://mill.local:${port}`)}`);
+      await page.waitForFunction(() => document.querySelector("#steps button"));
+      await page.locator("#steps button").click();
+      await page.waitForFunction(() => /can't find this computer by its name/.test(document.getElementById("msg")?.textContent ?? ""));
+      assert.match(await page.locator("#msg").innerText(), /mill\.local/);
+      assert.doesNotMatch(await page.locator("#msg").innerText(), /doesn't trust/);
+    } finally {
+      await browser.close();
+      https.close();
+      boot.close();
+    }
   });
 });
 
