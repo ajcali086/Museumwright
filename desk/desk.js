@@ -834,11 +834,38 @@ function facesNote() {
     card.append(box);
   }
 
+/** Captions that could name a person you have named: suggestions only; the caption is never changed and what is kept is sealed. */
+function captionsCard() {
+  const box = h("section", { class: "card", id: "caption-suggestions" });
+  const load = async () => {
+    const v = await call("faces-captions");
+    if (v.ok === false) return box.replaceChildren(h("p", { class: "bad" }, v.refusal ?? "Not available."));
+    if (!v.suggestions.length && !v.asks.length && !v.dismissed.length && !v.stopped.length && !v.kept.length) return box.replaceChildren();
+    const go = async (path, body, e) => { const done = busy(e.currentTarget, "Working…"); const r = await call(path, body); done(); say(r); if (r.ok !== false) load(); };
+    box.replaceChildren(
+      h("h2", {}, `Captions that could name someone (${v.suggestions.length})`),
+      h("p", { class: "meta" }, "A caption says \"a man\" and the face in that photograph is one you have named. These are suggestions only. The caption itself is never changed. If you keep one, it is stored sealed beside the caption, and it is never public."),
+      v.suggestions.length ? null : h("p", { class: "quiet" }, "Nothing to suggest right now."),
+      ...v.suggestions.map((s) => h("div", { class: "card", "data-caption-suggestion": s.id },
+        h("div", { style: "display:flex;gap:12px;align-items:center" }, s.media ? h("img", { src: s.media, alt: "", style: "width:72px;height:72px;object-fit:cover;border-radius:6px" }) : null,
+          h("div", {}, h("p", {}, "The caption says: ", h("em", {}, s.quote)), h("p", {}, "With the name in: ", h("strong", {}, s.reading)), h("p", { class: "meta" }, `From ${s.record}. One named face in the right place.`))),
+        h("div", { class: "actions" },
+          h("button", { type: "button", class: "primary", "data-keep": s.id, onclick: (e) => go("faces-caption-keep", { id: s.id }, e) }, "Keep it beside the caption"),
+          h("button", { type: "button", "data-dismiss": s.id, onclick: (e) => go("faces-caption-dismiss", { id: s.id }, e) }, "Not this one")))),
+      v.asks.length ? h("details", { id: "caption-asks" }, h("summary", {}, `Needs your eye (${v.asks.length})`), h("p", { class: "meta" }, "These captions might mean a face you have named, but it can't tell which. Nothing is suggested."), h("ul", {}, ...v.asks.map((a) => h("li", {}, `${a.record}: “${a.quote}”. ${a.why}`)))) : null,
+      v.kept.length ? h("details", {}, h("summary", {}, `Kept readings (${v.kept.length})`), h("ul", {}, ...v.kept.map((k) => h("li", {}, `${k.record}: ${k.text}`)))) : null,
+      v.dismissed.length ? h("details", { id: "caption-dismissed" }, h("summary", {}, `Dismissed (${v.dismissed.length})`), h("ul", {}, ...v.dismissed.map((d) => h("li", {}, `${d.record}: “${d.phrase}” as ${d.name}. `, h("button", { type: "button", class: "link", "data-undo": d.id, onclick: (e) => go("faces-caption-undo", { id: d.id }, e) }, "Bring it back"))))) : null,
+      v.stopped.length ? h("div", { id: "caption-stopped" }, h("p", { class: "meta" }, "Because you dismissed these on more than one photograph, they are no longer suggested:"), h("ul", {}, ...v.stopped.map((s) => h("li", {}, `“${s.phrase}” as ${s.name} (${s.photographs} photographs). `, h("button", { type: "button", class: "link", "data-restore": s.phrase, onclick: (e) => go("faces-caption-restore", { phrase: s.phrase, person: s.person }, e) }, "Suggest again"))))) : null);
+  };
+  load();
+  return box;
+}
+
 function peopleDesk() {
   const out = [h("h1", {}, "People in photographs")];
   if (S.tier !== "owner") return [h("p", { class: "quiet" }, "People in photographs are the owner's, at the desk.")];
   const body = h("div", { id: "people" }, h("p", { class: "meta" }, "Loading…"));
-  out.push(h("p", { class: "meta" }, "Museumwright groups faces that look alike and asks you who it is. It never names anyone itself, never looks anything up, and nothing leaves this computer. What it keeps about faces is sealed with your private register."), body);
+  out.push(h("p", { class: "meta" }, "Museumwright groups faces that look alike and asks you who it is. It never names anyone itself, never looks anything up, and nothing leaves this computer. What it keeps about faces is sealed with your private register."), body, captionsCard());
   const act = async (path, payload, then) => {
     const r = await call(path, payload);
     say(r);
