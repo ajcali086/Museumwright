@@ -69,6 +69,7 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
   it("pulls a page with names proposed, and the queue shows each in its span", async () => {
     await nav(/Add/).click();
     await page.getByLabel("Page address").fill(`${site.url}/post/angie`);
+    await page.getByText("Advanced", { exact: true }).click();
     await page.getByLabel(/Local model/).fill(model.url);
     await page.getByRole("button", { name: "Pull it in" }).click();
     await page.locator("#notice.ok").waitFor({ timeout: 60_000 });
@@ -114,7 +115,7 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
     await nav(/Add/).click();
     await page.getByRole("heading", { name: "Add to the archive" }).waitFor();
     await page.getByLabel("Take a photo").setInputFiles(fileURLToPath(new URL("./fixtures/angie/plate-07.jpg", import.meta.url)));
-    await page.getByPlaceholder(/What this is/).fill("The garden, from the porch.");
+    await page.getByPlaceholder("Note (optional)").fill("The garden, from the porch.");
     await page.getByRole("button", { name: "Take them in" }).click();
     await page.locator("#notice.ok").waitFor({ timeout: 30_000 });
     await nav(/Records/).click();
