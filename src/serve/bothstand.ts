@@ -124,6 +124,44 @@ export function planToolsUpdate(dir: string): Plan {
   return { summary: `Update the museum's tools (${files.length} file${files.length === 1 ? "" : "s"})`, writes: files.map((f) => ({ path: f, after: readFileSync(join(STRUCTURE, f), "utf8") })) };
 }
 
+type EvidenceRow = { claim: { span: string }; record: string; type: string };
+const places = (n: number) => `${n} other record${n === 1 ? "" : "s"}`;
+
+/**
+ * Evidence weight, in words and per side, never one score and never a verdict
+ * ("agrees in N places", never "verified"). The side's own record is named
+ * first; then the other records whose evidence links support or contradict
+ * that exact span. Counts are of distinct records. A sealed side is not
+ * counted here at all.
+ */
+export function weightWords(b: Pair, side: "a" | "b", evidence: EvidenceRow[], textOf: (record: string) => string = () => ""): string {
+  const c = side === "a" ? b.claim_a : b.claim_b;
+  const name = side === "a" ? "First side" : "Second side";
+  if (String(c.span).startsWith("sealed:")) return `${name}: sealed with the register, so it is not counted here.`;
+  const own = c.span.startsWith("plate:") ? c.span.slice(6) : c.span.split("#")[0];
+  const on = evidence.filter((e) => e.claim.span === c.span && e.record !== own);
+  // Dependence is marked only for identical words (the same text twice is one source) or, later, an owner's declaration. Anything else is "may be dependent" territory and is never decided here.
+  const distinct = (type: string) => {
+    const recs = [...new Set(on.filter((e) => e.type === type).map((e) => e.record))];
+    const seen = new Set<string>([textOf(own).trim()].filter(Boolean));
+    let same = 0;
+    let n = 0;
+    for (const r of recs) {
+      const t = textOf(r).trim();
+      if (t && seen.has(t)) same++;
+      else {
+        n++;
+        if (t) seen.add(t);
+      }
+    }
+    return { n, same };
+  };
+  const agree = distinct("supports");
+  const against = distinct("contradicts");
+  const copies = agree.same + against.same;
+  return `${name}: its own record${agree.n ? ` and ${places(agree.n)} agree with it` : " only"}${against.n ? `; ${places(against.n)} disagree` : ""}${copies ? ` (${copies} more ${copies === 1 ? "has" : "have"} identical words, counted once)` : ""}.`;
+}
+
 /** Records the museum keeps private, so the list can say whether a pair is public today. */
 function hiddenRecords(dir: string): Set<string> {
   const f = join(dir, "src/model/records");
@@ -136,10 +174,11 @@ function hiddenRecords(dir: string): Set<string> {
  * choice. The list's columns are the designer's: pair id, title, what it
  * cites, public today yes/no, new state "hidden until released".
  */
-export function bothStandNotes(dir: string, pairs: Pair[]) {
+export function bothStandNotes(dir: string, pairs: Pair[], evidence: EvidenceRow[] = [], textOf: (record: string) => string = () => "") {
   const hidden = hiddenRecords(dir);
   const rec = (span: string) => (span.startsWith("plate:") ? span.slice(6) : span.split("#")[0]);
   return {
+    weights: Object.fromEntries(pairs.map((b) => [b.id, { a: weightWords(b, "a", evidence, textOf), b: weightWords(b, "b", evidence, textOf), note: "These counts are for reading. They are not a verdict, and nothing here settles a pair." }])),
     toolsCurrent: toolsCurrent(dir),
     toolFiles: toolsCurrent(dir) ? [] : toolDiffs(dir),
     waiting: legacyPairs(pairs).map((b) => ({ id: b.id, title: b.title, cites: [b.claim_a.span, b.claim_b.span], publicToday: ![b.claim_a.span, b.claim_b.span].some((x) => hidden.has(rec(x))), newState: "hidden until released" })),

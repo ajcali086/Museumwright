@@ -259,7 +259,7 @@ export function createMuseumServer(opts: ServeOptions) {
       questions: m.questions,
       pairingAttempts: pairing.stats(),
       bothStand: readBothStand(dir),
-      bothStandNotes: bothStandNotes(dir, readBothStand(dir) as unknown as Pair[]),
+      bothStandNotes: bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
       links: readLinks(dir),
       evidence: m.evidence,
       site: site(),

@@ -133,6 +133,25 @@ describe("Both Stand v2: at the desk", () => {
     assert.ok(pub.includes("Old pair one") && !pub.includes("Old pair two"));
   });
 
+  it("evidence weight is counts per side in words: no score, no verdict, sealed sides not counted (a combined score)", async () => {
+    write(dir, "src/model/evidence.json", [
+      { id: "ev-001", claim: { span: "r-0001#p1", quote: "Chemnitz" }, record: "r-0002", type: "supports", curator: "A", date: "2026-12-16" },
+      { id: "ev-002", claim: { span: "r-0001#p1", quote: "Chemnitz" }, record: "r-0002", type: "supports", curator: "A", date: "2026-12-16" },
+    ]);
+    commit("evidence");
+    const w = (await c.req("state")).body.bothStandNotes.weights["old-one"];
+    assert.equal(w.a, "First side: its own record and 1 other record agree with it.", "two links from one record count once");
+    assert.equal(w.b, "Second side: its own record only.");
+    write(dir, "src/model/records/r-0003.json", { id: "r-0003", kind: "document", title: "Copy", held: true, status: "verified", passages: [{ id: "p1", text: A }] });
+    write(dir, "src/model/records/r-0004.json", { id: "r-0004", kind: "document", title: "Other", held: true, status: "verified", passages: [{ id: "p1", text: "A different account that also names Chemnitz." }] });
+    write(dir, "src/model/evidence.json", ["r-0002", "r-0003", "r-0004"].map((r, n) => ({ id: `ev-00${n + 1}`, claim: { span: "r-0001#p1", quote: "Chemnitz" }, record: r, type: "supports", curator: "A", date: "2026-12-16" })));
+    commit("copies");
+    const w2 = (await c.req("state")).body.bothStandNotes.weights["old-one"];
+    assert.equal(w2.a, "First side: its own record and 2 other records agree with it (1 more has identical words, counted once).", "a copy of the source's own words is counted once, not as agreement");
+    assert.doesNotMatch(JSON.stringify(w), /verified|\d+(\.\d+)?%|score/i);
+    assert.match(w.note, /not a verdict/);
+  });
+
   it("settling is the owner's decision unless the closing evidence is cited, is reversible, and keeps its history", async () => {
     assert.equal((await c.req("settle", { id: "old-one", note: "x", resolution: "evidence", cites: [] })).status, 400, "evidence needs cites");
     const bad = await c.req("settle", { id: "old-one", note: "x", resolution: "evidence", cites: [{ span: "r-0001#p1", quote: "not in the words" }] });
