@@ -1,6 +1,6 @@
 # Both Stand v2 (SPEC, with engineer review; not built)
 
-Status: designer spec of 2026-12-16, approved by the owner (Andrew) 22:53 PST; received by the engineer 2026-12-17 with the engineer's review added. Companion: `docs/face-to-caption-spec.md`. **Nothing here is built.** It changes the data model, so the owner approves the shapes before any build.
+Status: designer spec of 2026-12-16, approved by the owner (Andrew) 22:53 PST; received by the engineer 2026-12-17 with the engineer's review added. Companion: `docs/face-to-caption-spec.md`. **Build status (2026-12-17): step 1, the security base, is built (release flag, resolution states with history, sealed-side rule, listed migration, tool update). Steps 2–6 are not.** Shuck holds owner approvals for shapes from 2026-12-16 23:59 (owner direction).
 
 ## Core (unchanged)
 

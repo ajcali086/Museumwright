@@ -22,6 +22,7 @@ import { slipOf, teach } from "./lexhooks.ts";
 import type { Learn } from "../lexicon.ts";
 import { slugify } from "../util.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { needCurrentTools, opened, planSettleV2 } from "./bothstand.ts";
 import { join } from "node:path";
 
 type Cite = { span: string; quote: string };
@@ -75,13 +76,14 @@ export function planKeepContradiction(dir: string, id: string, title: string, wh
   const m = readMuseum(dir);
   const c = proposal(m, id, "contradiction");
   guard(m, c);
+  needCurrentTools(dir);
   const t = title.trim() || c.proposed_text;
   const taken = new Set(readBothStand(dir).map((b) => b.id));
   const base = slugify(t).slice(0, 60).replace(/-+$/, "") || "both-stand";
   let bid = base;
   for (let i = 2; taken.has(bid); i++) bid = `${base}-${i}`;
   const [a, b] = c.cites!;
-  const entry = { id: bid, title: t, claim_a: a, claim_b: b, status: "standing", opened_by: who, opened_on: today(), from_proposal: c.id };
+  const entry = opened({ id: bid, title: t, claim_a: a, claim_b: b, status: "standing", opened_by: who, opened_on: today(), from_proposal: c.id }, who, `Kept from ${c.id}; private until you release it.`);
   return { summary: `Both stand: ${t} (from ${c.id})`, writes: [{ path: `src/model/both-stand/${bid}.json`, after: body(entry) }, accepted(c, who)] };
 }
 
@@ -165,13 +167,9 @@ export function planMerge(dir: string, id: string, keep: string, who: string): P
   };
 }
 
-/** Settle a Both Stand entry: only with a note saying how. */
-export function planSettle(dir: string, bid: string, note: string): Plan {
-  const entry = readBothStand(dir).find((b) => b.id === bid);
-  if (!entry) throw new DeskError(404, `No Both Stand entry ${bid}.`);
-  if (!note.trim()) throw new DeskError(400, "A Both Stand entry is settled only with a note saying how.");
-  if (entry.status === "settled") throw new DeskError(409, `${bid} is already settled.`);
-  return { summary: `Settle ${bid}`, writes: [{ path: `src/model/both-stand/${bid}.json`, after: body({ ...entry, status: "settled", settled_note: note.trim() }) }] };
+/** Settle a Both Stand entry: only with a note saying how; the owner's decision unless closing evidence is cited. */
+export function planSettle(dir: string, bid: string, note: string, who = "owner", resolution: "evidence" | "decision" = "decision", cites: Cite[] = []): Plan {
+  return planSettleV2(readBothStand(dir) as never, bid, note, who, resolution, cites);
 }
 
 /** A field proposal's value, as the pack types it; a refusal if it does not fit. */

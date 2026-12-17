@@ -1,0 +1,147 @@
+/**
+ * Both Stand v2, the security base (docs/both-stand-v2-spec.md).
+ *
+ * Rules, each held by a test that names the leak it guards:
+ *  - A pair is private until the owner releases it. Missing `released` means
+ *    not released, so a pair is never public by default.
+ *  - A pair with a sealed side is never public, whatever its flag says: its
+ *    words live in the sealed register, the file keeps only an opaque
+ *    reference, and the pair's title is withheld with it.
+ *  - Every change of state is a history row (who, when, what): append-only,
+ *    never public.
+ *  - A settled pair is the owner's decision unless the owner cites the closing
+ *    evidence word for word. The machine never sets "leaning".
+ *  - Pairs that were public before this rule (no `released` field) are listed
+ *    once; nothing is hidden or shown without the owner's confirmation, and
+ *    nothing is written until they confirm.
+ *  - A museum's own tool files are older than the desk's; until the owner
+ *    updates them (a listed, confirmed step), the desk writes no new pair, so
+ *    an older publishing tool cannot publish what the new rule hides.
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { DeskError } from "./auth.ts";
+import { body, today, type Plan, type Write } from "./actions.ts";
+import { STRUCTURE } from "../init.ts";
+
+export type Pair = { id: string; title: string; status: string; claim_a: { span: string; quote?: string }; claim_b: { span: string; quote?: string }; released?: boolean; sealed_sides?: string[]; history?: { on: string; by: string; change: string; note?: string }[]; [k: string]: unknown };
+
+const RULE = "BOTH_STAND_RELEASE_RULE";
+
+/** The museum's publishing tool knows the release rule. */
+export function toolsCurrent(dir: string): boolean {
+  const f = join(dir, "scripts/lib/public.ts");
+  return existsSync(f) && readFileSync(f, "utf8").includes(RULE);
+}
+
+export function needCurrentTools(dir: string) {
+  if (!toolsCurrent(dir)) throw new DeskError(409, "This museum's publishing tools are older than the desk's. Update them first (Both Stand, then “Update the museum's tools”): nothing is written until you confirm the list of files.");
+}
+
+export const isSealed = (b: Pair) => (b.sealed_sides?.length ?? 0) > 0 || [b.claim_a, b.claim_b].some((c) => String(c?.span ?? "").startsWith("sealed:"));
+
+const row = (by: string, change: string, note?: string) => ({ on: today(), by, change, ...(note?.trim() ? { note: note.trim() } : {}) });
+const put = (b: Pair): Write => ({ path: `src/model/both-stand/${b.id}.json`, after: body(b) });
+
+function find(pairs: Pair[], id: string): Pair {
+  const b = pairs.find((x) => x.id === id);
+  if (!b) throw new DeskError(404, `No Both Stand entry ${id}.`);
+  return b;
+}
+
+/** A new pair: private, with the first history row. */
+export function opened(entry: Record<string, unknown>, who: string, note: string): Record<string, unknown> {
+  return { ...entry, released: false, history: [row(who, "opened", note)] };
+}
+
+/** Release or withdraw: the owner's act only, and never for a pair with a sealed side. */
+export function planRelease(dir: string, pairs: Pair[], id: string, released: boolean, who: string): Plan {
+  needCurrentTools(dir);
+  const b = find(pairs, id);
+  if (released && isSealed(b)) throw new DeskError(409, `${id} has a side sealed with the register, so it is never public.`);
+  if ((b.released === true) === released) throw new DeskError(409, `${id} is already ${released ? "released" : "private"}.`);
+  return { summary: `${released ? "Release" : "Take back"} ${id}${released ? " (visitors will see it)" : " (private again)"}`, writes: [put({ ...b, released, history: [...(b.history ?? []), row(who, released ? "released" : "taken back")] })] };
+}
+
+/** Settle: a note saying how; "evidence" only with the closing evidence cited word for word. */
+export function planSettleV2(pairs: Pair[], id: string, note: string, who: string, resolution: "evidence" | "decision", cites: { span: string; quote: string }[]): Plan {
+  const b = find(pairs, id);
+  if (!note.trim()) throw new DeskError(400, "A Both Stand entry is settled only with a note saying how.");
+  if (b.status === "settled") throw new DeskError(409, `${id} is already settled.`);
+  if (resolution === "evidence" && !cites.length) throw new DeskError(400, "Resolved by evidence needs the closing evidence cited word for word.");
+  const settled = { ...b, status: "settled", settled_note: note.trim(), resolution, ...(resolution === "evidence" ? { resolution_cites: cites } : {}), history: [...(b.history ?? []), row(who, resolution === "evidence" ? "settled by evidence" : "settled by the owner's decision", note)] };
+  return { summary: `Settle ${id}`, writes: [put(settled as Pair)] };
+}
+
+/** Every settle is reversible; the history keeps both. */
+export function planReopen(pairs: Pair[], id: string, who: string, note: string): Plan {
+  const b = find(pairs, id);
+  if (b.status !== "settled") throw new DeskError(409, `${id} is not settled.`);
+  const { settled_note: _n, resolution: _r, resolution_cites: _c, ...rest } = b as Pair & { settled_note?: string; resolution?: string; resolution_cites?: unknown };
+  return { summary: `Reopen ${id}`, writes: [put({ ...rest, status: "standing", history: [...(b.history ?? []), row(who, "reopened", note || `Was settled: ${String(b.settled_note ?? "").slice(0, 200)}`)] } as Pair)] };
+}
+
+/** The owner's reading of which side is heavier; clears with null. Never set by the machine. */
+export function planLeaning(pairs: Pair[], id: string, side: "a" | "b" | null, who: string): Plan {
+  const b = find(pairs, id);
+  const { leaning: _l, ...rest } = b as Pair & { leaning?: string };
+  return { summary: side ? `Lean ${id} toward the ${side === "a" ? "first" : "second"} side (still open)` : `Clear the leaning on ${id}`, writes: [put({ ...rest, ...(side ? { leaning: side } : {}), history: [...(b.history ?? []), row(who, side ? `leaning set to ${side}` : "leaning cleared")] } as Pair)] };
+}
+
+/** Pairs that were public before the release rule: no `released` field, no sealed side. Listed, never changed silently. */
+export function legacyPairs(pairs: Pair[]): Pair[] {
+  return pairs.filter((b) => b.released === undefined && !isSealed(b));
+}
+
+/** The one-time, owner-confirmed migration: each listed pair is released or made private, as the owner says. */
+export function planMigration(dir: string, pairs: Pair[], keepPublic: string[], who: string): Plan {
+  needCurrentTools(dir);
+  const old = legacyPairs(pairs);
+  if (!old.length) throw new DeskError(409, "No Both Stand entry is waiting for the release choice.");
+  const unknown = keepPublic.filter((id) => !old.some((b) => b.id === id));
+  if (unknown.length) throw new DeskError(400, `Not on the list: ${unknown.join(", ")}.`);
+  return {
+    summary: `Both Stand: ${keepPublic.length} stay public, ${old.length - keepPublic.length} become private`,
+    writes: old.map((b) => put({ ...b, released: keepPublic.includes(b.id), history: [...(b.history ?? []), row(who, keepPublic.includes(b.id) ? "released (listed migration)" : "kept private (listed migration)")] })),
+  };
+}
+
+const toolFiles = (root: string): string[] => {
+  const base = join(root, "scripts");
+  const walk = (d: string): string[] => readdirSync(d).sort().flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [relative(root, join(d, f)).split(sep).join("/")]));
+  return existsSync(base) ? walk(base) : [];
+};
+
+/** Tool files of the museum that differ from the desk's own copy, or are missing. */
+export function toolDiffs(dir: string): string[] {
+  return toolFiles(STRUCTURE).filter((f) => !existsSync(join(dir, f)) || readFileSync(join(dir, f), "utf8") !== readFileSync(join(STRUCTURE, f), "utf8"));
+}
+
+/** Replace exactly the listed tool files with the desk's; the diff is the confirmation. */
+export function planToolsUpdate(dir: string): Plan {
+  const files = toolDiffs(dir);
+  if (!files.length) throw new DeskError(409, "The museum's tools are already the desk's.");
+  return { summary: `Update the museum's tools (${files.length} file${files.length === 1 ? "" : "s"})`, writes: files.map((f) => ({ path: f, after: readFileSync(join(STRUCTURE, f), "utf8") })) };
+}
+
+/** Records the museum keeps private, so the list can say whether a pair is public today. */
+function hiddenRecords(dir: string): Set<string> {
+  const f = join(dir, "src/model/records");
+  if (!existsSync(f)) return new Set();
+  return new Set(readdirSync(f).filter((n) => n.endsWith(".json")).flatMap((n) => { try { const r = JSON.parse(readFileSync(join(f, n), "utf8")); return r.visibility === "private" ? [String(r.id)] : []; } catch { return []; } }));
+}
+
+/**
+ * What the desk shows: the release state of each pair and what waits for a
+ * choice. The list's columns are the designer's: pair id, title, what it
+ * cites, public today yes/no, new state "hidden until released".
+ */
+export function bothStandNotes(dir: string, pairs: Pair[]) {
+  const hidden = hiddenRecords(dir);
+  const rec = (span: string) => (span.startsWith("plate:") ? span.slice(6) : span.split("#")[0]);
+  return {
+    toolsCurrent: toolsCurrent(dir),
+    toolFiles: toolsCurrent(dir) ? [] : toolDiffs(dir),
+    waiting: legacyPairs(pairs).map((b) => ({ id: b.id, title: b.title, cites: [b.claim_a.span, b.claim_b.span], publicToday: ![b.claim_a.span, b.claim_b.span].some((x) => hidden.has(rec(x))), newState: "hidden until released" })),
+  };
+}

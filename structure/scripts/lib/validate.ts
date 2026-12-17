@@ -379,11 +379,20 @@ export const checks: Check[] = [
         ...fail(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(b.id ?? ""), `${b.id}: malformed`),
         ...fail(!!b.title?.trim(), `${b.id}: no title`),
         ...[b.claim_a, b.claim_b].flatMap((x, i) => {
+          const side = i ? "b" : "a";
+          if (String(x?.span ?? "").startsWith("sealed:")) return fail(!!b.sealed_sides?.includes(side) && /^sealed:[a-z0-9-]{6,}$/.test(x.span) && !x.quote, `${b.id}: claim ${side} is a sealed reference, so it is listed in sealed_sides, has a plain reference and carries no words`);
+          if (b.sealed_sides?.includes(side)) return [`${b.id}: claim ${side} is listed as sealed but is not a sealed reference`];
           const words = text.get(x?.span);
-          return words === undefined ? [`${b.id}: claim ${i ? "b" : "a"} cites ${x?.span}, no such span`] : fail(!!x.quote && words.includes(x.quote), `${b.id}: ${x.span} doesn't contain "${x.quote}"`);
+          return words === undefined ? [`${b.id}: claim ${side} cites ${x?.span}, no such span`] : fail(!!x.quote && words.includes(x.quote), `${b.id}: ${x.span} doesn't contain "${x.quote}"`);
         }),
         ...fail(["standing", "settled"].includes(b.status), `${b.id}: status ${b.status}`),
         ...(b.status === "settled" ? fail(!!b.settled_note?.trim(), `${b.id}: settled, with no note saying how`) : []),
+        ...fail(b.resolution === undefined || ["evidence", "decision"].includes(b.resolution), `${b.id}: resolution ${b.resolution}`),
+        ...(b.resolution === "evidence" ? fail(b.status === "settled" && !!b.resolution_cites?.length && b.resolution_cites.every((c) => text.get(c?.span) !== undefined && !!c.quote && text.get(c.span)!.includes(c.quote)), `${b.id}: resolved by evidence needs the closing evidence cited word for word`) : []),
+        ...fail(b.leaning === undefined || ["a", "b"].includes(b.leaning), `${b.id}: leaning ${b.leaning}`),
+        ...fail(!(b.released === true && (b.sealed_sides?.length ?? 0) > 0), `${b.id}: released, but a side is sealed: a pair with a sealed side is never public`),
+        ...fail(b.released === undefined || typeof b.released === "boolean", `${b.id}: released is true or false`),
+        ...fail(b.history === undefined || (Array.isArray(b.history) && b.history.every((h) => !!h?.by && iso.test(h.on ?? "") && !!h.change)), `${b.id}: history rows need who, when and what changed`),
         ...fail(!!b.opened_by?.trim() && iso.test(b.opened_on ?? ""), `${b.id}: who opened it and when`),
         ...(b.from_proposal ? fail(ids.has(b.from_proposal), `${b.id}: from ${b.from_proposal}, no such proposal`) : []),
       ]);

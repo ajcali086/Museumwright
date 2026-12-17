@@ -1148,20 +1148,58 @@ function spanText(key) {
 
 function bothStand() {
   const entries = S.bothStand ?? [];
+  const notes = S.bothStandNotes ?? { toolsCurrent: true, toolFiles: [], waiting: [] };
+  const panels = [];
+  if (!notes.toolsCurrent) {
+    const slot = h("div");
+    panels.push(h("section", { class: "panel", id: "bs-tools" },
+      h("h2", {}, "Update the museum's tools"),
+      h("p", {}, `This museum's publishing tools are older than the desk's (${notes.toolFiles.length} file${notes.toolFiles.length === 1 ? "" : "s"} differ). Until they are updated, no new Both Stand entry can be written, because an older tool would publish it. Nothing changes until you confirm the list.`),
+      h("div", { class: "actions" }, h("button", { type: "button", id: "bs-tools-go", onclick: (e) => previewThenWrite(slot, "tools-update", {}, e.currentTarget) }, "Show the files…")), slot));
+  }
+  if (notes.waiting.length && notes.toolsCurrent) {
+    const slot = h("div");
+    const boxes = notes.waiting.map((w) => h("label", { class: "check" }, h("input", { type: "checkbox", name: "keep", value: w.id }), `${w.title} (${w.id})`));
+    const form = h("form", { class: "panel", id: "bs-migrate" },
+      h("h2", {}, `${notes.waiting.length} entr${notes.waiting.length === 1 ? "y is" : "ies are"} public today`),
+      h("p", {}, "From now on a Both Stand entry is public only when you release it. These were public before. Tick the ones that stay public; the rest become private. Nothing changes until you confirm."),
+      ...boxes, h("div", { class: "actions" }, h("button", { type: "submit" }, "Show the change…")), slot);
+    form.addEventListener("submit", (e) => { e.preventDefault(); previewThenWrite(slot, "both-stand-migrate", { keepPublic: new FormData(form).getAll("keep") }, e.submitter); });
+    panels.push(form);
+  }
   return [
     h("h1", {}, `Both Stand (${entries.length})`),
-    h("p", { class: "quiet" }, "Disagreements the museum lets stand: two claims, each cited in its own words, neither resolved. One is settled only with a note saying how."),
+    h("p", { class: "quiet" }, "Disagreements the museum lets stand: two claims, each cited in its own words, neither resolved. An entry is private until you release it. One is settled only with a note saying how, and it can be reopened."),
+    ...panels,
     entries.length ? entries.map((b) => {
+      const sealed = (b.sealed_sides ?? []).length > 0;
       const slot = h("div");
+      const how = h("select", { name: "resolution" }, h("option", { value: "decision" }, "My decision"), h("option", { value: "evidence" }, "The closing evidence (cited below)"));
+      const cspan = h("input", { type: "text", name: "cspan", placeholder: "record#passage", hidden: true });
+      const cquote = h("input", { type: "text", name: "cquote", placeholder: "the closing words, exactly", hidden: true });
+      how.addEventListener("change", () => { cspan.hidden = cquote.hidden = how.value !== "evidence"; });
       const settle = h("form", { class: "panel" }, h("label", { class: "field" }, h("span", {}, "How it was settled (the record found, the reading that explains it)"), h("textarea", { name: "note", required: true })),
+        h("label", { class: "field" }, h("span", {}, "Settled as"), how), cspan, cquote,
         h("div", { class: "actions" }, h("button", { type: "submit" }, "Settle it…")), slot);
-      settle.addEventListener("submit", (e) => { e.preventDefault(); previewThenWrite(slot, "settle", { id: b.id, note: new FormData(settle).get("note") }, e.submitter); });
-      const claim = (c) => cited({ ...c, text: spanText(c.span), record: c.span.startsWith("plate:") ? c.span.slice(6) : c.span.split("#")[0], recordTitle: null });
+      settle.addEventListener("submit", (e) => { e.preventDefault(); const f = new FormData(settle); previewThenWrite(slot, "settle", { id: b.id, note: f.get("note"), resolution: f.get("resolution"), cites: f.get("resolution") === "evidence" ? [{ span: f.get("cspan"), quote: f.get("cquote") }] : [] }, e.submitter); });
+      const act = (name, path, body, label) => h("button", { type: "button", class: "quiet", name, onclick: (e) => previewThenWrite(slot, path, { id: b.id, ...body }, e.currentTarget) }, label);
+      const claim = (c, side) => (sealed && c.span.startsWith("sealed:") ? h("div", { class: "card quiet" }, "This side is sealed with the register. It is never public.") : cited({ ...c, text: spanText(c.span), record: c.span.startsWith("plate:") ? c.span.slice(6) : c.span.split("#")[0], recordTitle: null }));
+      const released = b.released === true;
       return h("article", { class: "card", id: b.id },
-        h("div", { class: "head-row" }, h("h2", {}, b.title), h("span", { class: `chip${b.status === "settled" ? " good" : ""}` }, b.status)),
-        h("div", { class: "grid2" }, claim(b.claim_a), claim(b.claim_b)),
+        h("div", { class: "head-row" }, h("h2", {}, b.title),
+          h("span", { class: `chip${b.status === "settled" ? " good" : ""}` }, b.status === "settled" ? (b.resolution === "evidence" ? "resolved by evidence" : "resolved by owner decision") : b.leaning ? `still open, you lean to the ${b.leaning === "a" ? "first" : "second"} side` : "standing"),
+          h("span", { class: "chip", "data-release": sealed ? "sealed" : released ? "public" : "private" }, sealed ? "never public" : released ? "public" : "private")),
+        h("div", { class: "grid2" }, claim(b.claim_a, "a"), claim(b.claim_b, "b")),
         h("div", { class: "meta" }, `Opened by ${b.opened_by} on ${b.opened_on}${b.from_proposal ? `, from ${b.from_proposal}` : ""}`),
-        b.status === "settled" ? h("p", {}, h("strong", {}, "Settled: "), b.settled_note) : settle);
+        b.status === "settled" ? h("p", {}, h("strong", {}, b.resolution === "evidence" ? "Settled by evidence: " : "Settled by decision: "), b.settled_note) : settle,
+        h("div", { class: "actions" },
+          sealed ? null : act("release", "both-stand-release", { released: !released }, released ? "Take it back (private)…" : "Release to visitors…"),
+          b.status === "settled" ? act("reopen", "both-stand-reopen", {}, "Reopen…") : null,
+          b.status !== "settled" ? act("lean-a", "both-stand-leaning", { side: "a" }, "I lean to the first side…") : null,
+          b.status !== "settled" ? act("lean-b", "both-stand-leaning", { side: "b" }, "I lean to the second side…") : null,
+          b.leaning ? act("lean-clear", "both-stand-leaning", { side: null }, "Clear my leaning…") : null),
+        slot,
+        (b.history ?? []).length ? h("details", {}, h("summary", {}, `History (${b.history.length})`), h("ul", {}, ...b.history.map((r) => h("li", {}, `${r.on}: ${r.change} (${r.by})${r.note ? `, ${r.note}` : ""}`)))) : null);
     }) : h("p", { class: "quiet" }, "None yet. A contradiction kept from the queue opens one."),
   ];
 }

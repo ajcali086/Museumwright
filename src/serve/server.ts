@@ -47,6 +47,7 @@ import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
+import { bothStandNotes, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
 import { candidates, diagnosticReport, faceEngine, scanPhotographs, selfTest, type ProbeResult, type ScanProgress } from "../facescan.ts";
@@ -256,6 +257,7 @@ export function createMuseumServer(opts: ServeOptions) {
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
       bothStand: readBothStand(dir),
+      bothStandNotes: bothStandNotes(dir, readBothStand(dir) as unknown as Pair[]),
       links: readLinks(dir),
       evidence: m.evidence,
       site: site(),
@@ -457,7 +459,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (tier === "owner") return true;
     if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
     if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
-    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces)/.test(path);
+    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-migrate|tools-update)/.test(path);
   }
 
 
@@ -1126,7 +1128,22 @@ export function createMuseumServer(opts: ServeOptions) {
             return planned(planMerge(dir, str(b.id, "the proposal"), str(b.keep, "the record to keep"), who), preview, who);
           case "settle":
             needMuseum();
-            return planned(planSettle(dir, str(b.id, "the entry"), str(b.note, "a note")), preview, who);
+            return planned(planSettle(dir, str(b.id, "the entry"), str(b.note, "a note"), who, b.resolution === "evidence" ? "evidence" : "decision", Array.isArray(b.cites) ? (b.cites as { span: string; quote: string }[]) : []), preview, who);
+          case "both-stand-release":
+            needMuseum();
+            return planned(planRelease(dir, readBothStand(dir) as unknown as Pair[], str(b.id, "the entry"), b.released === true, who), preview, who);
+          case "both-stand-reopen":
+            needMuseum();
+            return planned(planReopen(readBothStand(dir) as unknown as Pair[], str(b.id, "the entry"), who, typeof b.note === "string" ? b.note : ""), preview, who);
+          case "both-stand-leaning":
+            needMuseum();
+            return planned(planLeaning(readBothStand(dir) as unknown as Pair[], str(b.id, "the entry"), b.side === "a" || b.side === "b" ? b.side : null, who), preview, who);
+          case "both-stand-migrate":
+            needMuseum();
+            return planned(planMigration(dir, readBothStand(dir) as unknown as Pair[], Array.isArray(b.keepPublic) ? (b.keepPublic as string[]) : [], who), preview, who);
+          case "tools-update":
+            needMuseum();
+            return planned(planToolsUpdate(dir), preview, who);
           case "decide": {
             needMuseum();
             const ids = Array.isArray(b.ids) ? (b.ids as string[]) : [];

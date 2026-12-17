@@ -160,6 +160,22 @@ export type BothStand = {
   opened_on: string;
   /** The contradiction proposal it was kept from, if any. */
   from_proposal?: string;
+  /**
+   * Both Stand v2. How a settled pair was closed: "evidence" cites the closing
+   * evidence (resolution_cites); "decision" is the owner's call and is labelled
+   * so. A settled pair with neither is shown as the owner's decision, never as
+   * evidence, until the owner says otherwise.
+   */
+  resolution?: "evidence" | "decision";
+  resolution_cites?: Cite[];
+  /** Owner-set only: which side the owner reads as heavier, still open. The machine never sets it. */
+  leaning?: "a" | "b";
+  /** Public only when the owner releases it. Missing means not released. */
+  released?: boolean;
+  /** Sides whose words are sealed with the register; the file keeps only a sealed reference (span "sealed:<ref>", no quote). A pair with a sealed side is never public. */
+  sealed_sides?: ("a" | "b")[];
+  /** Append-only: each change of state, who made it, when. Never public. */
+  history?: { on: string; by: string; change: string; note?: string }[];
 };
 
 /** A quiet door between two records ("Also"), its basis cited on both sides. */
