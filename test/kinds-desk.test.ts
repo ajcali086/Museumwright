@@ -63,9 +63,16 @@ describe("proposal kinds at the desk", () => {
     assert.equal(k.body.ok, true, JSON.stringify(k.body));
     const entry = json(join(b.dir, "src/model/both-stand/born-in-1917-or-1919.json"));
     assert.deepEqual([entry.status, entry.claim_a.quote, entry.claim_b.quote, entry.from_proposal], ["standing", "born on July 21, 1917", "listing her as age 1", q.id]);
+    assert.equal(entry.released, false, "a kept pair is private until the owner releases it");
+    assert.equal(entry.history[0].change, "opened");
+    const before = await (await fetch(`${b.url}/data/museum.json`)).text();
+    assert.ok(!before.includes("Born in 1917, or 1919?"), "an unreleased pair is not in the public slice");
+    const rel = await c.req("both-stand-release", { id: "born-in-1917-or-1919", released: true });
+    assert.equal(rel.body.ok, true, JSON.stringify(rel.body));
     const slice = await (await fetch(`${b.url}/data/museum.json`)).text();
     assert.match(slice, /"title": "Born in 1917, or 1919\?"/);
     assert.ok(!slice.includes(q.id), "the public entry carries no proposal ID");
+    assert.ok(!/"history"|opened"|released/.test(slice.slice(slice.indexOf("Born in 1917"))), "history and the release flag stay off the public slice");
   });
 
   it("settles a Both Stand entry only with a note", async () => {
@@ -190,6 +197,13 @@ describe("proposal kinds at the desk, in Chromium", { skip: noBrowser }, () => {
     await page.getByRole("heading", { name: "Born in 1917, or 1919?" }).waitFor();
     const visitor = await browser.newPage();
     await visitor.goto(`${b.url}/#/both-stand`);
+    assert.ok(!(await visitor.locator("main").innerText()).includes("Born in 1917, or 1919?"), "private until released");
+    const card = page.locator("article.card", { hasText: "Born in 1917, or 1919?" });
+    await card.locator("[data-release=private]").waitFor();
+    await card.getByRole("button", { name: /Release to visitors/ }).click();
+    await card.getByRole("button", { name: "Write it" }).click();
+    await page.locator("#notice.ok").waitFor();
+    await visitor.reload();
     await visitor.getByText("Born in 1917, or 1919?").waitFor();
     assert.match(await visitor.locator("main").innerText(), /“born on July 21, 1917”[\s\S]*“listing her as age 1”/);
     assert.deepEqual(errors, []);

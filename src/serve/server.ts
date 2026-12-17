@@ -47,8 +47,10 @@ import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
+import { bothStandNotes, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
+import * as FC from "../faces-count.ts";
 import { candidates, diagnosticReport, faceEngine, scanPhotographs, selfTest, type ProbeResult, type ScanProgress } from "../facescan.ts";
 import { isMuseum, readMuseum, spanRecord, spans, withOcr, type OcrAccess } from "./museum.ts";
 
@@ -255,7 +257,9 @@ export function createMuseumServer(opts: ServeOptions) {
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
+      pairingAttempts: pairing.stats(),
       bothStand: readBothStand(dir),
+      bothStandNotes: bothStandNotes(dir, readBothStand(dir) as unknown as Pair[]),
       links: readLinks(dir),
       evidence: m.evidence,
       site: site(),
@@ -457,7 +461,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (tier === "owner") return true;
     if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
     if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
-    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces)/.test(path);
+    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-migrate|tools-update)/.test(path);
   }
 
 
@@ -544,6 +548,64 @@ export function createMuseumServer(opts: ServeOptions) {
           logged(b.embeddings === true ? "faces-forgotten-with-data" : "faces-forgotten");
           return send(res, 200, { ok: true, summary: b.embeddings === true ? "Forgotten, and the face data of their photographs is deleted." : "Forgotten. The face data stays until you delete it." });
         }
+        if (path === "faces-count" && method === "GET") {
+          const st = fstate();
+          const person = new URL(req.url ?? "", "http://x").searchParams.get("person") ?? st.counting?.person ?? "";
+          const people = st.people.map((p) => ({ id: p.id, name: p.name }));
+          if (!st.counting || st.counting.person !== person) return send(res, 200, { ok: true, people, sheet: null });
+          const where = photoMap();
+          const live = all().filter((f) => where.has(f.hash));
+          const sh = FC.sheet(st, st.counting, live, F.group(live, st));
+          const show = (h: string) => where.get(h) ?? { record: null, media: null };
+          return send(res, 200, { ok: true, people, started: st.counting.started, sheet: {
+            person: sh.person,
+            grouped: sh.grouped.map((g, n) => ({ n: n + 1, hash: g.hash, box: g.face.box, ...show(g.hash), notThem: g.notThem })),
+            others: sh.others.map((o, n) => ({ n: n + 1, hash: o.hash, boxes: o.faces.map((f) => f.box), ...show(o.hash), missed: o.missed })),
+            clusters: sh.clusters.map((c) => ({ key: c.key, photographs: c.photographs.map((h) => ({ hash: h, ...show(h), box: c.faces.find((f) => f.hash === h)!.box })), same: c.same })),
+          }, footer: FC.footer(st.counting, { build: opts.app ? `${opts.app.version} (build ${opts.app.build})` : "development", cutoff: st.threshold, looked: F.scannedHashes(dir).length, date: new Date().toISOString().slice(0, 10) }) });
+        }
+        if (path === "faces-count-footer" && method === "GET") {
+          const st = fstate();
+          if (!st.counting) throw new DeskError(409, "Start a counting sheet first.");
+          const named = new URL(req.url ?? "", "http://x").searchParams.get("name") === "1";
+          const f = FC.footer(st.counting, { build: opts.app ? `${opts.app.version} (build ${opts.app.build})` : "development", cutoff: st.threshold, looked: F.scannedHashes(dir).length, date: new Date().toISOString().slice(0, 10), name: named ? st.people.find((p) => p.id === st.counting!.person)?.name : undefined });
+          logged("faces-counts-copied");
+          return send(res, 200, { ok: true, footer: f, text: FC.text(f) });
+        }
+        if (path === "faces-count-start" && method === "POST") {
+          const st = fstate();
+          const where = photoMap();
+          const live = all().filter((f) => where.has(f.hash));
+          try {
+            save({ ...st, counting: FC.begin(st, F.group(live, st), str(b.person, "the person")) });
+          } catch (e) {
+            throw new DeskError(404, (e as Error).message);
+          }
+          logged("faces-count-started");
+          return send(res, 200, { ok: true, summary: "Counting started. Taps here only count; nothing moves." });
+        }
+        if (path === "faces-count-mark" && method === "POST") {
+          const st = fstate();
+          if (!st.counting) throw new DeskError(409, "Start a counting sheet first.");
+          try {
+            save({ ...st, counting: FC.mark(st.counting, str(b.hash, "the photograph"), b.kind === "missed" ? "missed" : "notThem", b.on !== false) });
+          } catch (e) {
+            throw new DeskError(422, (e as Error).message);
+          }
+          return send(res, 200, { ok: true });
+        }
+        if (path === "faces-count-cluster" && method === "POST") {
+          const st = fstate();
+          if (!st.counting) throw new DeskError(409, "Start a counting sheet first.");
+          save({ ...st, counting: FC.markCluster(st.counting, str(b.key, "the cluster"), b.same === true ? true : b.same === false ? false : null) });
+          return send(res, 200, { ok: true });
+        }
+        if (path === "faces-count-clear" && method === "POST") {
+          const { counting: _c, ...rest } = fstate();
+          save(rest as F.FaceState);
+          logged("faces-count-cleared");
+          return send(res, 200, { ok: true, summary: "The counting sheet is cleared." });
+        }
         if (path === "faces-revert" && method === "POST") {
           save(F.revertThreshold(fstate()));
           logged("faces-cutoff-reverted");
@@ -555,10 +617,8 @@ export function createMuseumServer(opts: ServeOptions) {
       }
       throw new DeskError(404, "No such action.");
 
-      function facesView() {
-        const st = fstate();
-        const fs = all();
-        // A photograph's hash is in its item's record, in the order of its media: that is how a face finds its photograph without opening any.
+      /** Where each scanned photograph is, by hash: its record and a link to show it. */
+      function photoMap() {
         const where = new Map<string, { record: string; media: string }>();
         for (const r of readMuseum(dir).records) {
           const hs = ((r as { source?: { bytes_hashes?: string[] } }).source?.bytes_hashes ?? []).map((h) => h.replace(/^sha256:/, ""));
@@ -571,6 +631,13 @@ export function createMuseumServer(opts: ServeOptions) {
           const h = plainHash(c.rel);
           if (h && rec && !where.has(h)) where.set(h, { record: rec.id, media: `/desk/api/media?path=${encodeURIComponent(c.show ?? c.rel)}` });
         }
+        return where;
+      }
+      function facesView() {
+        const st = fstate();
+        const fs = all();
+        // A photograph's hash is in its item's record, in the order of its media: that is how a face finds its photograph without opening any.
+        const where = photoMap();
         const view = (f: F.Located) => ({ key: f.key, box: f.box, ...(where.get(f.hash) ?? { record: null, media: null }) });
         const live = fs.filter((f) => where.has(f.hash));
         const groups = F.group(live, st);
@@ -802,7 +869,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const b = await readJson(req);
       const w = where(req);
       const got = pairing.claim(str(b.code, "the pairing code"));
-      if (!got) throw new DeskError(403, "That code didn't work. It may have expired or been used: ask for a new one at the desk.");
+      if (!got) throw new DeskError(403, pairing.refusal(str(b.code, "the pairing code")));
       // The window is the opener's, and only while they are still signed in and unlocked.
       if (!desk.peekKey(got.token)) throw new DeskError(403, "The desk was locked while this phone was pairing. Open it again and ask for a new code.");
       const ticket = randomBytes(16).toString("base64url");
@@ -1126,7 +1193,22 @@ export function createMuseumServer(opts: ServeOptions) {
             return planned(planMerge(dir, str(b.id, "the proposal"), str(b.keep, "the record to keep"), who), preview, who);
           case "settle":
             needMuseum();
-            return planned(planSettle(dir, str(b.id, "the entry"), str(b.note, "a note")), preview, who);
+            return planned(planSettle(dir, str(b.id, "the entry"), str(b.note, "a note"), who, b.resolution === "evidence" ? "evidence" : "decision", Array.isArray(b.cites) ? (b.cites as { span: string; quote: string }[]) : []), preview, who);
+          case "both-stand-release":
+            needMuseum();
+            return planned(planRelease(dir, readBothStand(dir) as unknown as Pair[], str(b.id, "the entry"), b.released === true, who), preview, who);
+          case "both-stand-reopen":
+            needMuseum();
+            return planned(planReopen(readBothStand(dir) as unknown as Pair[], str(b.id, "the entry"), who, typeof b.note === "string" ? b.note : ""), preview, who);
+          case "both-stand-leaning":
+            needMuseum();
+            return planned(planLeaning(readBothStand(dir) as unknown as Pair[], str(b.id, "the entry"), b.side === "a" || b.side === "b" ? b.side : null, who), preview, who);
+          case "both-stand-migrate":
+            needMuseum();
+            return planned(planMigration(dir, readBothStand(dir) as unknown as Pair[], Array.isArray(b.keepPublic) ? (b.keepPublic as string[]) : [], who), preview, who);
+          case "tools-update":
+            needMuseum();
+            return planned(planToolsUpdate(dir), preview, who);
           case "decide": {
             needMuseum();
             const ids = Array.isArray(b.ids) ? (b.ids as string[]) : [];

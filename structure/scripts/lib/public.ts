@@ -59,7 +59,11 @@ export function publicSlice(base: URL) {
     return anchors.length && !kept.length ? [] : [{ ...e, ...(anchors.length ? { anchors: kept } : {}) }];
   });
   const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !out(e.record) && !cites(e.claim));
-  const bothStand = allBothStand.filter((b) => !cites(b.claim_a) && !cites(b.claim_b));
+  // BOTH_STAND_RELEASE_RULE: a pair is public only when the owner released it, never when a side is sealed, never when it rests on a withheld record.
+  const sealedPair = (b: Row) => (Array.isArray(b.sealed_sides) && b.sealed_sides.length > 0) || [b.claim_a, b.claim_b].some((c) => String((c as { span?: string } | undefined)?.span ?? "").startsWith("sealed:"));
+  const bothStand = allBothStand
+    .filter((b) => b.released === true && !sealedPair(b) && !cites(b.claim_a) && !cites(b.claim_b))
+    .map(({ history: _h, leaning: _l, sealed_sides: _s, released: _r, ...b }) => b);
   const links = ((allLinks as Row[] | null) ?? []).filter((l) => !out(l.from) && !out(l.to));
   const asked = questions.map((q) => ({
     ...q,

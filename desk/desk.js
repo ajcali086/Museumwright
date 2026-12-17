@@ -742,6 +742,58 @@ const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 
 /* ── people in photographs: grouped by the box, named by the owner ── */
 
 /** A face, cropped for display by the browser from the photograph the owner may already open. Nothing is cut or copied on disk. */
+/** A photograph with the face boxed, for the counting sheet. */
+function boxedPhoto(src, boxes, n, size = 150) {
+  const wrap = h("div", { class: "boxed", style: `position:relative;width:${size}px;height:${size}px;background:#ddd;border-radius:6px;overflow:hidden` });
+  wrap.append(h("img", { src, alt: `Photograph ${n}`, style: "width:100%;height:100%;object-fit:contain" }));
+  // The boxes are fractions of the whole picture; the picture is drawn contained, so the overlay is laid over the picture's own box once it has loaded.
+  const img = wrap.firstChild;
+  const lay = () => {
+    const r = Math.min(size / img.naturalWidth, size / img.naturalHeight), w = img.naturalWidth * r, hh = img.naturalHeight * r, ox = (size - w) / 2, oy = (size - hh) / 2;
+    wrap.querySelectorAll(".bx").forEach((e) => e.remove());
+    for (const [x, y, bw, bh] of boxes) wrap.append(h("div", { class: "bx", style: `position:absolute;border:2px solid #e8590c;left:${ox + x * w}px;top:${oy + y * hh}px;width:${bw * w}px;height:${bh * hh}px;box-sizing:border-box` }));
+  };
+  img.addEventListener("load", lay);
+  if (img.complete && img.naturalWidth) lay();
+  wrap.append(h("div", { style: "position:absolute;left:4px;top:2px;background:#000a;color:#fff;font-size:12px;padding:0 4px;border-radius:3px" }, String(n)));
+  return wrap;
+}
+
+/** The counting sheet: owner-only, counts only; a tap never moves a photograph. */
+function countingCard(v) {
+  const root = h("div", { class: "card", id: "counting" });
+  const draw = async () => {
+    const r = await call("faces-count");
+    if (r.ok === false) return root.replaceChildren(h("p", { class: "bad" }, r.refusal));
+    const pick = h("select", { id: "count-person", "aria-label": "Who to count" }, ...(r.people ?? []).map((p) => h("option", { value: p.id }, p.name)));
+    if (!r.sheet) {
+      return root.replaceChildren(h("h2", {}, "Count how well it grouped one person"),
+        h("p", { class: "meta" }, "For you, at this laptop, in a few minutes: tap the photographs that are wrong and the ones it missed. Taps here only count; nothing moves, and only the numbers ever leave this computer."),
+        r.people?.length ? h("div", { class: "actions" }, pick, h("button", { type: "button", id: "count-start", onclick: async () => { const x = await call("faces-count-start", { person: pick.value }); say(x); if (x.ok !== false) draw(); } }, "Start counting")) : h("p", { class: "quiet" }, "Name a person first."));
+    }
+    const tap = (path, body) => async () => { await call(path, body); draw(); };
+    const f = r.footer;
+    root.replaceChildren(h("h2", {}, `Counting: ${r.sheet.person.name}`),
+      h("h3", {}, `1. In the group (${r.sheet.grouped.length}). Tap the ones that are not them.`),
+      h("div", { style: "display:flex;flex-wrap:wrap;gap:10px" }, ...r.sheet.grouped.map((g) => h("div", {}, boxedPhoto(g.media, [g.box], g.n),
+        h("button", { type: "button", "data-notthem": g.hash, class: g.notThem ? "primary" : "", "aria-pressed": g.notThem ? "true" : "false", onclick: tap("faces-count-mark", { hash: g.hash, kind: "notThem", on: !g.notThem }) }, g.notThem ? "Marked: not them" : "Not them")))),
+      h("h3", {}, `2. Other photographs with a face (${r.sheet.others.length}). Tap the ones he is in.`),
+      h("div", { style: "display:flex;flex-wrap:wrap;gap:10px" }, ...r.sheet.others.map((o) => h("div", {}, boxedPhoto(o.media, o.boxes, o.n),
+        h("button", { type: "button", "data-missed": o.hash, class: o.missed ? "primary" : "", "aria-pressed": o.missed ? "true" : "false", onclick: tap("faces-count-mark", { hash: o.hash, kind: "missed", on: !o.missed }) }, o.missed ? "Marked: he's in this one" : "He's in this one")))),
+      r.sheet.clusters.length ? h("div", {}, h("h3", {}, "3. Unnamed groups of two or more. Are they the same person as each other?"),
+        ...r.sheet.clusters.map((c) => h("div", {}, h("div", { style: "display:flex;gap:10px" }, ...c.photographs.map((p, i) => boxedPhoto(p.media, [p.box], i + 1, 110))),
+          h("div", { class: "actions" }, h("button", { type: "button", "data-same": c.key, "aria-pressed": c.same === true ? "true" : "false", onclick: tap("faces-count-cluster", { key: c.key, same: c.same === true ? null : true }) }, c.same === true ? "Yes (marked)" : "Yes"),
+            h("button", { type: "button", "data-different": c.key, "aria-pressed": c.same === false ? "true" : "false", onclick: tap("faces-count-cluster", { key: c.key, same: c.same === false ? null : false }) }, c.same === false ? "No (marked)" : "No"))))) : null,
+      h("p", { id: "count-footer", class: "meta" }, `Grouped ${f.grouped}, wrong ${f.wrong}, missed ${f.missed}, right ${f.right}; share right ${f.shareRight ?? "n/a"}%, share found ${f.shareFound ?? "n/a"}%. Build ${f.build}, cutoff ${f.cutoff}, ${f.corpus}, ${f.date}. ${f.label}.`),
+      h("label", { class: "check" }, h("input", { type: "checkbox", id: "count-name" }), "Put the person's name in the numbers I copy"),
+      h("div", { class: "actions" },
+        h("button", { type: "button", id: "count-copy", onclick: async () => { const x = await call(`faces-count-footer?name=${document.getElementById("count-name").checked ? 1 : 0}`); if (x.ok === false) return say(x); try { await navigator.clipboard.writeText(x.text); say({ ok: true, summary: "Copied: only the numbers." }); } catch { prompt("Copy the numbers:", x.text); } } }, "Copy only the numbers"),
+        h("button", { type: "button", id: "count-clear", onclick: async () => { if (!confirm("Clear this counting sheet?")) return; const x = await call("faces-count-clear", {}); say(x); draw(); } }, "Clear the sheet")));
+  };
+  draw();
+  return root;
+}
+
 function faceCrop(f, size = 88) {
   const [x, y, w, hh] = f.box;
   const pad = 0.25;
@@ -838,6 +890,7 @@ function peopleDesk() {
             act("faces-forget", { id: p.id, embeddings: data });
           } }, "Forget"))));
     }
+    if (v.people.length) parts.push(countingCard(v));
     parts.push(h("p", { class: "meta" }, `Matching strictness: ${v.threshold} (kept between ${v.bounds[0]} and ${v.bounds[1]}; it adjusts slowly from your answers). `, v.cutoffChanges.length ? h("button", { type: "button", class: "link", id: "faces-revert", onclick: () => act("faces-revert", {}) }, "Undo the last change") : null));
     body.replaceChildren(...parts.flat());
   };
@@ -881,11 +934,16 @@ function phonesDesk() {
         }
       }, 1500);
     } }, "Add a phone")));
+  out.push(h("p", { class: "meta", id: "phones-asleep" }, "Your phone can only reach the archive while this laptop is on, awake and running Museumwright. If it is asleep or closed, the phone shows its own “can't reach” message: open the program on the laptop and try again."));
+  const pa = S.pairingAttempts;
+  if (pa) out.push(h("p", { class: "meta", id: "pair-attempts" }, `Pairing codes tried since this program started: ${pa.tried} (${pa.claimed} accepted, ${pa.refused} refused, ${pa.closedByTries} window${pa.closedByTries === 1 ? "" : "s"} closed by wrong tries).`));
   out.push(add, panel, list);
   draw().then((d) => {
     if (d && !d.secure) add.after(h("div", { class: "card" }, h("h2", {}, "This desk isn't on a secure address yet"),
-      h("p", {}, "A phone only allows fingerprint sign-in and the camera on a secure address. Restart the desk with:"), h("p", { class: "mono" }, "mw desk --https --host 0.0.0.0"),
-      h("p", { class: "meta" }, "That makes a certificate on this computer and serves the desk over it. Only do this on a network you trust.")));
+      ...(APP
+        ? [h("p", {}, "A phone only allows fingerprint sign-in and the camera on a secure address. Turn on phone access on the Status page; the program does the rest."), h("p", {}, h("a", { href: "#/status", id: "phones-to-status" }, "Open the Status page"))]
+        : [h("p", {}, "A phone only allows fingerprint sign-in and the camera on a secure address. Restart the desk with:"), h("p", { class: "mono" }, "mw desk --https --host 0.0.0.0"),
+           h("p", { class: "meta" }, "That makes a certificate on this computer and serves the desk over it. Only do this on a network you trust.")])));
   });
   return out;
 }
@@ -924,10 +982,10 @@ function pairingPanel(r, cancel) {
   if (qr1) qr1.id = "pair-qr-ca";
   if (qr2) qr2.id = "pair-qr";
   return h("div", { class: "card pairing" }, h("h2", {}, "On your phone"),
-    r.caUrl ? h("div", {}, h("p", {}, h("strong", {}, "1. Trust this computer, once. "), "Point the phone's camera at this, open the link, and install the certificate:"),
+    r.caUrl ? h("div", {}, h("p", {}, h("strong", {}, "1. Trust this computer, once. "), "Your phone will ask once to trust this box. After that, fingerprint only. Point the phone's camera at this, open the link, and install the certificate:"),
       qr1 ?? null,
       h("p", { class: "mono" }, r.caUrl),
-      h("p", { class: "meta" }, "This computer made that certificate itself. It only vouches for this computer's own address, so the phone will accept the desk as secure. Nothing leaves your network, and you can remove it in the phone's settings any time.")) : h("p", { class: "warn" }, "This desk isn't on a secure address, so a phone can't be paired safely yet. Restart it with  mw desk --https --host 0.0.0.0."),
+      h("p", { class: "meta" }, "This computer made that certificate itself. It only vouches for this computer's own address, so the phone will accept the desk as secure. Nothing leaves your network, and you can remove it in the phone's settings any time.")) : h("p", { class: "warn" }, `This desk isn't on a secure address, so a phone can't be paired safely yet. ${APP ? "Turn on phone access on the Status page." : "Restart it with  mw desk --https --host 0.0.0.0."}`),
     h("p", {}, h("strong", {}, r.caUrl ? "2. Then scan this. " : "Scan this. "), "The phone opens the desk, asks for your fingerprint, face or screen lock, and it is paired."),
     qr2 ?? null,
     h("p", { class: "meta" }, "If the picture will not scan, open this address on the phone and type the six digits:"),
@@ -1148,20 +1206,58 @@ function spanText(key) {
 
 function bothStand() {
   const entries = S.bothStand ?? [];
+  const notes = S.bothStandNotes ?? { toolsCurrent: true, toolFiles: [], waiting: [] };
+  const panels = [];
+  if (!notes.toolsCurrent) {
+    const slot = h("div");
+    panels.push(h("section", { class: "panel", id: "bs-tools" },
+      h("h2", {}, "Update the museum's tools"),
+      h("p", {}, `This museum's publishing tools are older than the desk's (${notes.toolFiles.length} file${notes.toolFiles.length === 1 ? "" : "s"} differ). Until they are updated, no new Both Stand entry can be written, because an older tool would publish it. Nothing changes until you confirm the list.`),
+      h("div", { class: "actions" }, h("button", { type: "button", id: "bs-tools-go", onclick: (e) => previewThenWrite(slot, "tools-update", {}, e.currentTarget) }, "Show the files…")), slot));
+  }
+  if (notes.waiting.length && notes.toolsCurrent) {
+    const slot = h("div");
+    const boxes = notes.waiting.map((w) => h("label", { class: "check" }, h("input", { type: "checkbox", name: "keep", value: w.id }), `${w.title} (${w.id})`));
+    const form = h("form", { class: "panel", id: "bs-migrate" },
+      h("h2", {}, `${notes.waiting.length} entr${notes.waiting.length === 1 ? "y is" : "ies are"} public today`),
+      h("p", {}, "From now on a Both Stand entry is public only when you release it. These were public before. Tick the ones that stay public; the rest become private. Nothing changes until you confirm."),
+      ...boxes, h("div", { class: "actions" }, h("button", { type: "submit" }, "Show the change…")), slot);
+    form.addEventListener("submit", (e) => { e.preventDefault(); previewThenWrite(slot, "both-stand-migrate", { keepPublic: new FormData(form).getAll("keep") }, e.submitter); });
+    panels.push(form);
+  }
   return [
     h("h1", {}, `Both Stand (${entries.length})`),
-    h("p", { class: "quiet" }, "Disagreements the museum lets stand: two claims, each cited in its own words, neither resolved. One is settled only with a note saying how."),
+    h("p", { class: "quiet" }, "Disagreements the museum lets stand: two claims, each cited in its own words, neither resolved. An entry is private until you release it. One is settled only with a note saying how, and it can be reopened."),
+    ...panels,
     entries.length ? entries.map((b) => {
+      const sealed = (b.sealed_sides ?? []).length > 0;
       const slot = h("div");
+      const how = h("select", { name: "resolution" }, h("option", { value: "decision" }, "My decision"), h("option", { value: "evidence" }, "The closing evidence (cited below)"));
+      const cspan = h("input", { type: "text", name: "cspan", placeholder: "record#passage", hidden: true });
+      const cquote = h("input", { type: "text", name: "cquote", placeholder: "the closing words, exactly", hidden: true });
+      how.addEventListener("change", () => { cspan.hidden = cquote.hidden = how.value !== "evidence"; });
       const settle = h("form", { class: "panel" }, h("label", { class: "field" }, h("span", {}, "How it was settled (the record found, the reading that explains it)"), h("textarea", { name: "note", required: true })),
+        h("label", { class: "field" }, h("span", {}, "Settled as"), how), cspan, cquote,
         h("div", { class: "actions" }, h("button", { type: "submit" }, "Settle it…")), slot);
-      settle.addEventListener("submit", (e) => { e.preventDefault(); previewThenWrite(slot, "settle", { id: b.id, note: new FormData(settle).get("note") }, e.submitter); });
-      const claim = (c) => cited({ ...c, text: spanText(c.span), record: c.span.startsWith("plate:") ? c.span.slice(6) : c.span.split("#")[0], recordTitle: null });
+      settle.addEventListener("submit", (e) => { e.preventDefault(); const f = new FormData(settle); previewThenWrite(slot, "settle", { id: b.id, note: f.get("note"), resolution: f.get("resolution"), cites: f.get("resolution") === "evidence" ? [{ span: f.get("cspan"), quote: f.get("cquote") }] : [] }, e.submitter); });
+      const act = (name, path, body, label) => h("button", { type: "button", class: "quiet", name, onclick: (e) => previewThenWrite(slot, path, { id: b.id, ...body }, e.currentTarget) }, label);
+      const claim = (c, side) => (sealed && c.span.startsWith("sealed:") ? h("div", { class: "card quiet" }, "This side is sealed with the register. It is never public.") : cited({ ...c, text: spanText(c.span), record: c.span.startsWith("plate:") ? c.span.slice(6) : c.span.split("#")[0], recordTitle: null }));
+      const released = b.released === true;
       return h("article", { class: "card", id: b.id },
-        h("div", { class: "head-row" }, h("h2", {}, b.title), h("span", { class: `chip${b.status === "settled" ? " good" : ""}` }, b.status)),
-        h("div", { class: "grid2" }, claim(b.claim_a), claim(b.claim_b)),
+        h("div", { class: "head-row" }, h("h2", {}, b.title),
+          h("span", { class: `chip${b.status === "settled" ? " good" : ""}` }, b.status === "settled" ? (b.resolution === "evidence" ? "resolved by evidence" : "resolved by owner decision") : b.leaning ? `still open, you lean to the ${b.leaning === "a" ? "first" : "second"} side` : "standing"),
+          h("span", { class: "chip", "data-release": sealed ? "sealed" : released ? "public" : "private" }, sealed ? "never public" : released ? "public" : "private")),
+        h("div", { class: "grid2" }, claim(b.claim_a, "a"), claim(b.claim_b, "b")),
         h("div", { class: "meta" }, `Opened by ${b.opened_by} on ${b.opened_on}${b.from_proposal ? `, from ${b.from_proposal}` : ""}`),
-        b.status === "settled" ? h("p", {}, h("strong", {}, "Settled: "), b.settled_note) : settle);
+        b.status === "settled" ? h("p", {}, h("strong", {}, b.resolution === "evidence" ? "Settled by evidence: " : "Settled by decision: "), b.settled_note) : settle,
+        h("div", { class: "actions" },
+          sealed ? null : act("release", "both-stand-release", { released: !released }, released ? "Take it back (private)…" : "Release to visitors…"),
+          b.status === "settled" ? act("reopen", "both-stand-reopen", {}, "Reopen…") : null,
+          b.status !== "settled" ? act("lean-a", "both-stand-leaning", { side: "a" }, "I lean to the first side…") : null,
+          b.status !== "settled" ? act("lean-b", "both-stand-leaning", { side: "b" }, "I lean to the second side…") : null,
+          b.leaning ? act("lean-clear", "both-stand-leaning", { side: null }, "Clear my leaning…") : null),
+        slot,
+        (b.history ?? []).length ? h("details", {}, h("summary", {}, `History (${b.history.length})`), h("ul", {}, ...b.history.map((r) => h("li", {}, `${r.on}: ${r.change} (${r.by})${r.note ? `, ${r.note}` : ""}`)))) : null);
     }) : h("p", { class: "quiet" }, "None yet. A contradiction kept from the queue opens one."),
   ];
 }
