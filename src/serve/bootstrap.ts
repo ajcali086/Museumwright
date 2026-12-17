@@ -109,7 +109,14 @@ const SCRIPT = String.raw`(function () {
       say("Checking…");
       fetch(P.to + "/desk/api/session", { mode: "no-cors", cache: "no-store" }).then(function () {
         location.href = P.to + "/desk/#/pair/" + encodeURIComponent(P.c);
-      }, function () { say("Your phone doesn't trust it yet. Go through the steps again, then tap I've done that.", "bad"); });
+      }, function () {
+        // Two different problems look the same from here, so tell them apart: the same secure address by number, which needs the certificate but no name lookup.
+        var u = new URL(P.to);
+        if (location.hostname === u.hostname) return say("Your phone doesn't trust it yet. Go through the steps again, then tap I've done that.", "bad");
+        fetch("https://" + location.hostname + (u.port ? ":" + u.port : "") + "/desk/api/session", { mode: "no-cors", cache: "no-store" }).then(function () {
+          say("Your phone trusts the certificate, but it can't find this computer by its name (" + u.hostname + "). Some phones can't look up names ending in .local. Nothing is wrong with the certificate.", "bad");
+        }, function () { say("Your phone doesn't trust it yet. Go through the steps again, then tap I've done that.", "bad"); });
+      });
     });
   }, function () { say("This page couldn't reach your computer. Is Museumwright open and phone access on?", "bad"); });
 })();`;
