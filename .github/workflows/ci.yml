@@ -160,6 +160,12 @@ jobs:
             echo
             echo "A black window opens and stays open while Museumwright runs. Closing it stops the archive (your collection, under Documents, is saved). Use Status → Stop server to stop cleanly."
             echo
+            echo "### New in this build"
+            echo "Pairing a phone: one picture on the laptop; the phone checks the certificate against the fingerprint the laptop shows before you install it (the phone's own install screen, once). Both Stand: pairs stay private until you release them, evidence is shown in words, and \"Where do we disagree with ourselves?\" lists where to look next. People: one Forget dialog that says what it deletes. Status: always offers to move your collection."
+            echo
+            echo "### Not yet accepted: pairing on a real phone"
+            echo "The pairing page is verified in this project's automated tests (Linux, Windows and macOS runners, a test browser). **It has not been run on a real Android phone with a real camera or through a real Windows install;** that run is the acceptance, and every tap the owner makes is counted."
+            echo
             echo "### Not yet accepted: looking for faces on the owner's laptop"
             echo "The face scan was rebuilt after it sat at zero on the owner's laptop (MW-DEFECT-001-C). It is verified only in this project's automated tests (Linux, Windows and macOS runners, test pictures). **Acceptance counts are not in:** until the owner's scan passes zero and finishes all 35 plates, or fails each one with a stated reason, this build is not claimed install-ready for faces. If it shows a problem, use People, Copy diagnostic report."
             echo
