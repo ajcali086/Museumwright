@@ -1204,6 +1204,17 @@ function spanText(key) {
   return pid ? (r.passages ?? []).find((p) => p.id === pid)?.text ?? null : r.caption ?? "";
 }
 
+/** "Where do we disagree with ourselves?": the owner's reading list, in order of most evidence then oldest. Never a verdict. */
+function agendaCard() {
+  const box = h("section", { class: "panel", id: "bs-agenda" }, h("h2", {}, "Where do we disagree with ourselves?"), h("p", { class: "quiet" }, "Loading…"));
+  call("both-stand-agenda").then((r) => {
+    if (r.ok === false) return box.replaceChildren(h("h2", {}, "Where do we disagree with ourselves?"), h("p", { class: "bad" }, r.refusal));
+    box.replaceChildren(h("h2", {}, "Where do we disagree with ourselves?"), h("p", { class: "meta" }, r.label),
+      h("ol", {}, ...r.pairs.map((p) => h("li", { "data-agenda": p.id }, h("a", { href: `#${p.id}`, onclick: (e) => { e.preventDefault(); document.getElementById(p.id)?.scrollIntoView(); } }, p.title), ` (open ${p.ageDays} day${p.ageDays === 1 ? "" : "s"}). ${p.first} ${p.second}`))));
+  });
+  return box;
+}
+
 function bothStand() {
   const entries = S.bothStand ?? [];
   const notes = S.bothStandNotes ?? { toolsCurrent: true, toolFiles: [], waiting: [] };
@@ -1229,6 +1240,7 @@ function bothStand() {
     h("h1", {}, `Both Stand (${entries.length})`),
     h("p", { class: "quiet" }, "Disagreements the museum lets stand: two claims, each cited in its own words, neither resolved. An entry is private until you release it. One is settled only with a note saying how, and it can be reopened."),
     ...panels,
+    S.tier === "owner" && !S.device && entries.some((b) => b.status !== "settled") ? agendaCard() : null,
     entries.length ? entries.map((b) => {
       const sealed = (b.sealed_sides ?? []).length > 0;
       const slot = h("div");
