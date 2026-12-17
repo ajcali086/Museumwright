@@ -90,6 +90,17 @@ export function planLeaning(pairs: Pair[], id: string, side: "a" | "b" | null, w
 }
 
 /**
+ * A kept face-to-caption suggestion: the caption's own words on one side, and
+ * on the other only an opaque reference to the sealed reading. Private, never
+ * public (a sealed side), and it names nobody: the name lives in the sealed
+ * face state, never here.
+ */
+export function planSealedReading(dir: string, e: { id: string; record: string; quote: string; ref: string }, who: string): Plan {
+  needCurrentTools(dir);
+  return { summary: `Keep a sealed reading of the caption of ${e.record} beside it`, writes: [put(opened({ id: e.id, title: `A caption of ${e.record} and a reading of it`, claim_a: { span: `plate:${e.record}`, quote: e.quote }, claim_b: { span: `sealed:${e.ref}` }, sealed_sides: ["b"], status: "standing", opened_by: who, opened_on: today() }, who, "a reading from a named face, kept by the owner") as Pair)] };
+}
+
+/**
  * The time layer: when a side was believed, kept exactly as the owner wrote it.
  * Empty clears it. Refused (never guessed at) when it isn't a form we read.
  */

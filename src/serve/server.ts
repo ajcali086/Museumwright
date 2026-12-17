@@ -47,9 +47,10 @@ import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
-import { agenda, bothStandNotes, planBelieved, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
+import { agenda, bothStandNotes, planBelieved, planSealedReading, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
+import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
 import { candidates, diagnosticReport, faceEngine, scanPhotographs, selfTest, type ProbeResult, type ScanProgress } from "../facescan.ts";
 import { isMuseum, readMuseum, spanRecord, spans, withOcr, type OcrAccess } from "./museum.ts";
@@ -548,6 +549,48 @@ export function createMuseumServer(opts: ServeOptions) {
           logged(b.embeddings === true ? "faces-forgotten-with-data" : "faces-forgotten");
           return send(res, 200, { ok: true, summary: b.embeddings === true ? "Forgotten, and the face data of their photographs is deleted." : "Forgotten. The face data stays until you delete it." });
         }
+        if (path === "faces-captions" && method === "GET") return send(res, 200, { ok: true, ...captionView() });
+        if (path === "faces-caption-keep" && method === "POST") {
+          const view = captionView();
+          const s = view.suggestions.find((x) => x.id === str(b.id, "the suggestion"));
+          if (!s) throw new DeskError(404, "That suggestion isn't there any more.");
+          const st = fstate();
+          const ref = FCAP.readingRef(s.id);
+          const plan = planSealedReading(dir, { id: s.id, record: s.record, quote: s.quote, ref }, who);
+          if (b.preview === true) return send(res, 200, { ok: true, ...(planned(plan, true, who) as object) });
+          const done = planned(plan, false, who) as { ok?: boolean };
+          const caps = st.captions ?? FCAP.emptyCaptions();
+          save({ ...st, captions: { ...caps, readings: [...caps.readings, { id: s.id, ref, at: new Date().toISOString(), record: s.record, quote: s.quote, person: s.person, text: s.reading, pair: s.id }] } });
+          logged("faces-caption-kept");
+          return send(res, 200, { ok: true, summary: "Kept beside the caption, sealed. The caption itself is unchanged and nothing is public.", ...(done as object) });
+        }
+        if (path === "faces-caption-dismiss" && method === "POST") {
+          const s = captionView().suggestions.find((x) => x.id === str(b.id, "the suggestion"));
+          if (!s) throw new DeskError(404, "That suggestion isn't there any more.");
+          const st = fstate();
+          const caps = st.captions ?? FCAP.emptyCaptions();
+          save({ ...st, captions: { ...caps, dismissals: [...caps.dismissals, { id: s.id, at: new Date().toISOString(), record: s.record, hash: s.hash, phrase: s.phrase, person: s.person }] } });
+          logged("faces-caption-dismissed");
+          return send(res, 200, { ok: true, summary: "Dismissed. It won't be suggested again for this photograph." });
+        }
+        if (path === "faces-caption-undo" && method === "POST") {
+          const st = fstate();
+          const caps = st.captions ?? FCAP.emptyCaptions();
+          const id = str(b.id, "the dismissal");
+          if (!caps.dismissals.some((d) => d.id === id)) throw new DeskError(404, "That dismissal isn't there.");
+          save({ ...st, captions: { ...caps, dismissals: caps.dismissals.filter((d) => d.id !== id) } });
+          logged("faces-caption-undone");
+          return send(res, 200, { ok: true, summary: "Brought back." });
+        }
+        if (path === "faces-caption-restore" && method === "POST") {
+          const st = fstate();
+          const caps = st.captions ?? FCAP.emptyCaptions();
+          const key = FCAP.pairKey(str(b.phrase, "the phrase"), str(b.person, "the person"));
+          if (!FCAP.stopped(caps).some((x) => FCAP.pairKey(x.phrase, x.person) === key)) throw new DeskError(404, "That pairing isn't stopped.");
+          save({ ...st, captions: { ...caps, restored: [...caps.restored, key] } });
+          logged("faces-caption-restored");
+          return send(res, 200, { ok: true, summary: "Suggested again." });
+        }
         if (path === "faces-count" && method === "GET") {
           const st = fstate();
           const person = new URL(req.url ?? "", "http://x").searchParams.get("person") ?? st.counting?.person ?? "";
@@ -632,6 +675,26 @@ export function createMuseumServer(opts: ServeOptions) {
           if (h && rec && !where.has(h)) where.set(h, { record: rec.id, media: `/desk/api/media?path=${encodeURIComponent(c.show ?? c.rel)}` });
         }
         return where;
+      }
+      /** Suggestions for captions from named faces; everything here is for the owner at the desk and nothing is stored in the clear. */
+      function captionView() {
+        const st = fstate();
+        const caps = st.captions ?? FCAP.emptyCaptions();
+        const where = photoMap();
+        const rs = readMuseum(dir).records;
+        const byHash = new Map<string, FCAP.OnPhoto[]>();
+        for (const f of all()) if (where.has(f.hash)) byHash.set(f.hash, [...(byHash.get(f.hash) ?? []), { key: f.key, box: f.box, ...(st.people.some((p) => p.id === st.assigned[f.key]) ? { person: st.assigned[f.key] } : {}) }]);
+        const photos: FCAP.Photo[] = [...byHash].map(([hash, faces]) => ({ hash, record: where.get(hash)!.record, caption: rs.find((r) => r.id === where.get(hash)!.record)?.caption ?? "", faces }));
+        const nameOf = (id: string) => st.people.find((p) => p.id === id)?.name;
+        const { suggestions, asks } = FCAP.suggest(photos, nameOf, caps);
+        return {
+          suggestions: suggestions.map((s) => ({ ...s, name: nameOf(s.person) ?? "", media: where.get(s.hash)?.media ?? null })),
+          asks: asks.map((a) => ({ ...a, media: where.get(a.hash)?.media ?? null })),
+          dismissed: caps.dismissals.map((d) => ({ id: d.id, record: d.record, phrase: d.phrase, name: nameOf(d.person) ?? "" })),
+          stopped: FCAP.stopped(caps).map((s) => ({ ...s, name: nameOf(s.person) ?? "" })),
+          kept: caps.readings.map((r) => ({ id: r.id, record: r.record, text: r.text, pair: r.pair })),
+          phrases: [...FCAP.PHRASES],
+        };
       }
       function facesView() {
         const st = fstate();
