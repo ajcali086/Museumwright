@@ -818,6 +818,22 @@ function facesNote() {
   return slot;
 }
 
+  // One dialog for Forget: the three choices, in words, with the counts of what each deletes. No undo window exists today and it says so.
+  function forgetDialog(p, card, act) {
+    card.querySelector("[data-forget-dialog]")?.remove();
+    const n = p.photographs, f = p.faces.length;
+    const photos = `${n} photograph${n === 1 ? "" : "s"}`;
+    const box = h("div", { class: "card", "data-forget-dialog": p.id, role: "alertdialog", "aria-label": `Forget ${p.name}` },
+      h("strong", {}, `Forget ${p.name}?`),
+      h("p", {}, `Forgetting removes the name ${p.name} and the grouping of ${photos}. The photographs themselves stay in your collection.`),
+      h("p", {}, `You can also delete the face data kept for those photographs (${f} face${f === 1 ? "" : "s"} in ${photos}). It is rescanned only if you ask. This cannot be undone: there is no undo window for either choice.`),
+      h("div", { class: "actions" },
+        h("button", { type: "button", class: "danger", "data-forget-name": p.id, onclick: () => act("faces-forget", { id: p.id, embeddings: false }) }, "Forget the name only"),
+        h("button", { type: "button", class: "danger", "data-forget-data": p.id, onclick: () => act("faces-forget", { id: p.id, embeddings: true }) }, `Forget the name and delete ${f} face${f === 1 ? "" : "s"} of face data`),
+        h("button", { type: "button", "data-forget-cancel": p.id, onclick: () => box.remove() }, "Cancel")));
+    card.append(box);
+  }
+
 function peopleDesk() {
   const out = [h("h1", {}, "People in photographs")];
   if (S.tier !== "owner") return [h("p", { class: "quiet" }, "People in photographs are the owner's, at the desk.")];
@@ -890,11 +906,7 @@ function peopleDesk() {
           merge,
           merge ? h("button", { type: "button", onclick: () => merge.value && confirm(`Treat ${p.name} and the person you picked as one?`) && act("faces-merge", { keep: merge.value, gone: p.id }) }, "Merge") : null,
           h("button", { type: "button", onclick: () => { const n = prompt("Their name", p.name); if (n) act("faces-rename", { id: p.id, name: n }); } }, "Rename"),
-          h("button", { type: "button", class: "danger", "data-forget": p.id, onclick: () => {
-            if (!confirm(`Forget ${p.name}?\n\nTheir name is removed. Their photographs stay.`)) return;
-            const data = confirm("Also delete the face data kept for their photographs?\n\nOK deletes it. Cancel keeps it (you can look again later).");
-            act("faces-forget", { id: p.id, embeddings: data });
-          } }, "Forget"))));
+          h("button", { type: "button", class: "danger", "data-forget": p.id, onclick: (e) => forgetDialog(p, e.target.closest(".card"), act) }, "Forget"))));
     }
     parts.push(h("p", { class: "meta" }, "It gets stricter or looser slowly as you answer. ", h("details", { id: "faces-strictness" }, h("summary", {}, "Show the number"), `Matching strictness: ${v.threshold} (kept between ${v.bounds[0]} and ${v.bounds[1]}). `, v.cutoffChanges.length ? h("button", { type: "button", class: "link", id: "faces-revert", onclick: () => act("faces-revert", {}) }, "Undo the last change") : null)));
     body.replaceChildren(...parts.flat());
@@ -2034,7 +2046,7 @@ async function turnOnPhone(btn, passcode, afterHash) {
 /** "Move my collection out of OneDrive": pick a place, see it pass its checks, and let Museumwright do the rest. */
 function moveCard(a) {
   const box = h("div", { id: "move-card" });
-  const open = h("button", { type: "button", class: "primary", id: "move-open" }, `Move my collection out of ${a.sync}`);
+  const open = h("button", { type: "button", class: "primary", id: "move-open" }, a.sync ? `Move my collection out of ${a.sync}` : "Move my collection to another folder");
   if (a.move.blocked) return h("p", { class: "meta" }, a.move.blocked);
   const dest = h("input", { id: "move-dest", value: a.move.suggest ?? "", autocomplete: "off" });
   const pass = h("input", { type: "password", id: "move-pass", autocomplete: "current-password" });
@@ -2147,6 +2159,16 @@ function statusScreen() {
   const oldCopy = a.move?.state === "done" && a.move.startedOnNew && a.move.oldFolder ? a.move : null;
   if (oldCopy) out.push(oldFolderCard(oldCopy));
 
+  // The guided move is always on offer to the owner, not only when a sync service is spotted. Dismissing it hides it for this browser session; it is never shown a second time.
+  const dismissed = (() => { try { return sessionStorage.getItem("mw-move-offer") === "no"; } catch { return false; } })();
+  if (!a.warnings?.length && !oldCopy && a.move && !a.move.blocked && S.tier === "owner" && !dismissed) {
+    const offer = h("div", { class: "card", id: "move-offer" }, h("h2", {}, "Keep your collection somewhere else?"),
+      h("p", { class: "meta" }, "Museumwright can move your whole collection to a folder you choose, check it arrived whole, and only then offer to delete the old copy. Nothing changes unless you do this."),
+      moveCard(a),
+      h("div", { class: "actions" }, h("button", { type: "button", class: "quiet", id: "move-dismiss", onclick: () => { try { sessionStorage.setItem("mw-move-offer", "no"); } catch {} offer.remove(); } }, "Not now")));
+    out.push(offer);
+  }
+
   out.push(phoneCard(a, true));
   out.push(h("p", { class: "meta" }, "To pair a phone, use ", h("a", { href: "#/phones" }, "the Phones page"), "."));
 
@@ -2166,7 +2188,7 @@ function statusScreen() {
 
   out.push(h("div", { class: "card" }, h("h2", {}, "Where things are"),
     h("p", {}, "Your collection (back this whole folder up):"), h("p", { class: "mono", id: "data-dir" }, a.dataDir ?? ""),
-    h("p", { class: "meta" }, "Uninstalling Museumwright (deleting the program) never touches this folder. To move it: stop the server, move the whole folder, then start Museumwright from a shortcut whose Target ends with  --data \"<the new folder>\"  . It remembers the new place."),
+    h("p", { class: "meta" }, "Uninstalling Museumwright (deleting the program) never touches this folder. To move it, use the Move button above: Museumwright copies it, checks it, and remembers the new place."),
     h("p", { class: "meta" }, "Log of what the app did (no collection text, values or passcodes):"), h("p", { class: "mono" }, a.logFile ?? "")));
 
   const login = h("input", { type: "checkbox", id: "login-item", checked: !!a.startAtLogin, onchange: async () => { const r = await call("app-login-item", { on: login.checked }); login.checked = !!r.startAtLogin; } });
