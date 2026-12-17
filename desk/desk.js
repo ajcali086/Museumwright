@@ -742,6 +742,58 @@ const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 
 /* ── people in photographs: grouped by the box, named by the owner ── */
 
 /** A face, cropped for display by the browser from the photograph the owner may already open. Nothing is cut or copied on disk. */
+/** A photograph with the face boxed, for the counting sheet. */
+function boxedPhoto(src, boxes, n, size = 150) {
+  const wrap = h("div", { class: "boxed", style: `position:relative;width:${size}px;height:${size}px;background:#ddd;border-radius:6px;overflow:hidden` });
+  wrap.append(h("img", { src, alt: `Photograph ${n}`, style: "width:100%;height:100%;object-fit:contain" }));
+  // The boxes are fractions of the whole picture; the picture is drawn contained, so the overlay is laid over the picture's own box once it has loaded.
+  const img = wrap.firstChild;
+  const lay = () => {
+    const r = Math.min(size / img.naturalWidth, size / img.naturalHeight), w = img.naturalWidth * r, hh = img.naturalHeight * r, ox = (size - w) / 2, oy = (size - hh) / 2;
+    wrap.querySelectorAll(".bx").forEach((e) => e.remove());
+    for (const [x, y, bw, bh] of boxes) wrap.append(h("div", { class: "bx", style: `position:absolute;border:2px solid #e8590c;left:${ox + x * w}px;top:${oy + y * hh}px;width:${bw * w}px;height:${bh * hh}px;box-sizing:border-box` }));
+  };
+  img.addEventListener("load", lay);
+  if (img.complete && img.naturalWidth) lay();
+  wrap.append(h("div", { style: "position:absolute;left:4px;top:2px;background:#000a;color:#fff;font-size:12px;padding:0 4px;border-radius:3px" }, String(n)));
+  return wrap;
+}
+
+/** The counting sheet: owner-only, counts only; a tap never moves a photograph. */
+function countingCard(v) {
+  const root = h("div", { class: "card", id: "counting" });
+  const draw = async () => {
+    const r = await call("faces-count");
+    if (r.ok === false) return root.replaceChildren(h("p", { class: "bad" }, r.refusal));
+    const pick = h("select", { id: "count-person", "aria-label": "Who to count" }, ...(r.people ?? []).map((p) => h("option", { value: p.id }, p.name)));
+    if (!r.sheet) {
+      return root.replaceChildren(h("h2", {}, "Count how well it grouped one person"),
+        h("p", { class: "meta" }, "For you, at this laptop, in a few minutes: tap the photographs that are wrong and the ones it missed. Taps here only count; nothing moves, and only the numbers ever leave this computer."),
+        r.people?.length ? h("div", { class: "actions" }, pick, h("button", { type: "button", id: "count-start", onclick: async () => { const x = await call("faces-count-start", { person: pick.value }); say(x); if (x.ok !== false) draw(); } }, "Start counting")) : h("p", { class: "quiet" }, "Name a person first."));
+    }
+    const tap = (path, body) => async () => { await call(path, body); draw(); };
+    const f = r.footer;
+    root.replaceChildren(h("h2", {}, `Counting: ${r.sheet.person.name}`),
+      h("h3", {}, `1. In the group (${r.sheet.grouped.length}). Tap the ones that are not them.`),
+      h("div", { style: "display:flex;flex-wrap:wrap;gap:10px" }, ...r.sheet.grouped.map((g) => h("div", {}, boxedPhoto(g.media, [g.box], g.n),
+        h("button", { type: "button", "data-notthem": g.hash, class: g.notThem ? "primary" : "", "aria-pressed": g.notThem ? "true" : "false", onclick: tap("faces-count-mark", { hash: g.hash, kind: "notThem", on: !g.notThem }) }, g.notThem ? "Marked: not them" : "Not them")))),
+      h("h3", {}, `2. Other photographs with a face (${r.sheet.others.length}). Tap the ones he is in.`),
+      h("div", { style: "display:flex;flex-wrap:wrap;gap:10px" }, ...r.sheet.others.map((o) => h("div", {}, boxedPhoto(o.media, o.boxes, o.n),
+        h("button", { type: "button", "data-missed": o.hash, class: o.missed ? "primary" : "", "aria-pressed": o.missed ? "true" : "false", onclick: tap("faces-count-mark", { hash: o.hash, kind: "missed", on: !o.missed }) }, o.missed ? "Marked: he's in this one" : "He's in this one")))),
+      r.sheet.clusters.length ? h("div", {}, h("h3", {}, "3. Unnamed groups of two or more. Are they the same person as each other?"),
+        ...r.sheet.clusters.map((c) => h("div", {}, h("div", { style: "display:flex;gap:10px" }, ...c.photographs.map((p, i) => boxedPhoto(p.media, [p.box], i + 1, 110))),
+          h("div", { class: "actions" }, h("button", { type: "button", "data-same": c.key, "aria-pressed": c.same === true ? "true" : "false", onclick: tap("faces-count-cluster", { key: c.key, same: c.same === true ? null : true }) }, c.same === true ? "Yes (marked)" : "Yes"),
+            h("button", { type: "button", "data-different": c.key, "aria-pressed": c.same === false ? "true" : "false", onclick: tap("faces-count-cluster", { key: c.key, same: c.same === false ? null : false }) }, c.same === false ? "No (marked)" : "No"))))) : null,
+      h("p", { id: "count-footer", class: "meta" }, `Grouped ${f.grouped}, wrong ${f.wrong}, missed ${f.missed}, right ${f.right}; share right ${f.shareRight ?? "n/a"}%, share found ${f.shareFound ?? "n/a"}%. Build ${f.build}, cutoff ${f.cutoff}, ${f.corpus}, ${f.date}. ${f.label}.`),
+      h("label", { class: "check" }, h("input", { type: "checkbox", id: "count-name" }), "Put the person's name in the numbers I copy"),
+      h("div", { class: "actions" },
+        h("button", { type: "button", id: "count-copy", onclick: async () => { const x = await call(`faces-count-footer?name=${document.getElementById("count-name").checked ? 1 : 0}`); if (x.ok === false) return say(x); try { await navigator.clipboard.writeText(x.text); say({ ok: true, summary: "Copied: only the numbers." }); } catch { prompt("Copy the numbers:", x.text); } } }, "Copy only the numbers"),
+        h("button", { type: "button", id: "count-clear", onclick: async () => { if (!confirm("Clear this counting sheet?")) return; const x = await call("faces-count-clear", {}); say(x); draw(); } }, "Clear the sheet")));
+  };
+  draw();
+  return root;
+}
+
 function faceCrop(f, size = 88) {
   const [x, y, w, hh] = f.box;
   const pad = 0.25;
@@ -838,6 +890,7 @@ function peopleDesk() {
             act("faces-forget", { id: p.id, embeddings: data });
           } }, "Forget"))));
     }
+    if (v.people.length) parts.push(countingCard(v));
     parts.push(h("p", { class: "meta" }, `Matching strictness: ${v.threshold} (kept between ${v.bounds[0]} and ${v.bounds[1]}; it adjusts slowly from your answers). `, v.cutoffChanges.length ? h("button", { type: "button", class: "link", id: "faces-revert", onclick: () => act("faces-revert", {}) }, "Undo the last change") : null));
     body.replaceChildren(...parts.flat());
   };

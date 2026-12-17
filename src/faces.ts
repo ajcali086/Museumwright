@@ -100,6 +100,8 @@ export type FaceState = {
   decisions: Decision[];
   tunedAt: number;
   log: Change[];
+  /** The counting sheet (src/faces-count.ts): counts only, never fed to the grouping. */
+  counting?: import("./faces-count.ts").Counting;
 };
 export const emptyState = (): FaceState => ({ v: 1, threshold: DEFAULT_THRESHOLD, people: [], assigned: {}, apart: [], dismissed: [], decisions: [], tunedAt: 0, log: [] });
 
@@ -304,6 +306,7 @@ export function forget(dir: string, s: FaceState, id: string, embeddings: boolea
   if (embeddings) for (const h of new Set(theirs.map(hashOfKey))) dropFaces(dir, h);
   for (const k of theirs) delete next.assigned[k];
   next.people = next.people.filter((p) => p.id !== id);
+  if (next.counting?.person === id) delete next.counting; // counts about a forgotten person go with them
   next.dismissed = next.dismissed.filter((d) => !d.endsWith(`|${id}`));
   if (embeddings) {
     const gone = new Set(theirs.map(hashOfKey));
