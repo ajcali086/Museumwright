@@ -57,3 +57,4 @@ The repo's memory. Newest last. Each entry: date, ruling, who, and the alternati
 ## 2026-12-16 (Afterword)
 
 - **Afterword main-branch spec received** (designer, for the owner; `docs/afterword-main-branch-spec.md`). Engineer review and questions in `docs/afterword-spec-review.md`. **No rulings yet; no code** until the Samuel acceptance gate passes in the main session (spec §12). Flagged for sign-off: visibility levels (data model), family tier key holding (credentials), six-digit pairing fallback (weakening), cloud/publishing scope (publishing).
+- **Owner (2026-12-17): "Afterword" is withdrawn as the house name; a new name is being chosen on purpose.** The spec and review keep the word "Afterword" as a placeholder until the new name is adopted. Per review C1, the name is settled before the first signed release, so publisher reputation builds under the final name.
