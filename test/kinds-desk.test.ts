@@ -176,7 +176,7 @@ describe("proposal kinds at the desk, in Chromium", { skip: noBrowser }, () => {
     await page.getByLabel(/Your name/).fill("Andrew");
     await page.getByRole("button", { name: "Sign in" }).click();
     await page.getByRole("heading", { name: "Queue" }).waitFor();
-    const row = (k: string) => page.locator("article.row", { has: page.locator(".chip", { hasText: new RegExp(`^${k}$`) }) }).first();
+    const row = (k: string) => page.locator("article.row", { has: page.locator(`.chip[data-kind="${k}"]`) }).first();
 
     const contradiction = row("contradiction");
     assert.equal(await contradiction.locator("mark").count(), 2, "both claims marked in their spans");

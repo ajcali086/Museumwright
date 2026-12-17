@@ -121,7 +121,7 @@ describe("the local admin, in Chromium, no remote", { skip: noBrowser }, () => {
     await write(row, "Accept…");
     await write(page.locator("article.row").first(), "Apply it…");
     await page.getByRole("button", { name: /Decided/ }).click();
-    assert.match(await page.locator("article.row").first().innerText(), /applied[\s\S]*Read before[\s\S]*for the mill\./);
+    assert.match(await page.locator("article.row").first().innerText(), /Applied[\s\S]*Read before[\s\S]*for the mill\./);
   });
 
   it("site: visitors see the museum as it now stands, with no GitHub and nothing from the queue", async () => {

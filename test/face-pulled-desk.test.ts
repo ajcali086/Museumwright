@@ -90,6 +90,7 @@ describe("pulled-page pictures at the desk (MW-DEFECT-001-C)", () => {
     await page.goto(`${b.url}/desk/#/people`);
     await page.locator("#faces-summary").waitFor();
     assert.match(await page.locator("#faces-summary").innerText(), /Looked at 3 pictures/);
+    await page.locator("#faces-trouble summary").click();
     await page.locator("#faces-selftest").click();
     await page.getByText(/started and opened both test pictures/).waitFor();
     await page.locator("#faces-diagnose").click();

@@ -142,7 +142,7 @@ async function previewThenWrite(slot, path, body, button) {
     if (r.ok !== false) await refresh();
     else slot.append(h("div", { class: "refusal" }, r.refusal));
   } }, "Write it");
-  slot.append(h("p", { class: "meta" }, p.summary), ...diffView(p.diff), h("div", { class: "actions" }, write, h("button", { type: "button", onclick: () => slot.replaceChildren() }, "Cancel")));
+  slot.append(h("p", { class: "meta" }, p.summary), path === "apply" ? h("p", { class: "warn", id: "apply-warning" }, "This changes the record's own text. The old wording stays in the museum's history, and anything pushed to GitHub keeps both.") : null, ...diffView(p.diff), h("div", { class: "actions" }, write, h("button", { type: "button", onclick: () => slot.replaceChildren() }, "Cancel")));
 }
 
 /* ── the gate ─────────────────────────────────────────────────── */
@@ -251,6 +251,9 @@ function create() {
 
 /* ── the queue: the home screen ───────────────────────────────── */
 
+const KIND_WORDS = { text: "Wording fix", name: "Name", contradiction: "Disagreement", question: "Question", gap: "Gap", link: "Link", duplicate: "Possible duplicate" };
+const STATUS_WORDS = { proposed: "Waiting", accepted: "Kept", held: "Held back", rejected: "Rejected", applied: "Applied" };
+
 function queue() {
   // Waiting: undecided, and accepted text corrections not yet applied.
   const waiting = (q) => q.status === "proposed" || (q.status === "accepted" && ((q.kind ?? "text") === "text" || q.kind === "duplicate"));
@@ -261,20 +264,20 @@ function queue() {
       `${g === "proposed" ? "Waiting" : g === "held" ? "Held back" : "Decided"} (${S.queue.filter(groups[g]).length})`)));
   const bulkSlot = h("div");
   const selected = new Set();
-  const bulk = h("div", { class: "actions" },
-    h("button", { type: "button", onclick: (e) => selected.size && previewThenWrite(bulkSlot, "decide", { ids: [...selected], status: "held" }, e.currentTarget) }, "Hold back selected"),
-    h("button", { type: "button", class: "danger", onclick: (e) => selected.size && previewThenWrite(bulkSlot, "decide", { ids: [...selected], status: "rejected" }, e.currentTarget) }, "Reject selected"),
-  );
+  const holdBtn = h("button", { type: "button", id: "bulk-hold", disabled: true, onclick: (e) => selected.size && previewThenWrite(bulkSlot, "decide", { ids: [...selected], status: "held" }, e.currentTarget) }, "Hold back");
+  const rejectBtn = h("button", { type: "button", class: "danger", id: "bulk-reject", disabled: true, onclick: (e) => selected.size && previewThenWrite(bulkSlot, "decide", { ids: [...selected], status: "rejected" }, e.currentTarget) }, "Reject");
+  const syncBulk = () => { holdBtn.disabled = rejectBtn.disabled = !selected.size; holdBtn.textContent = selected.size ? `Hold back ${selected.size}` : "Hold back"; rejectBtn.textContent = selected.size ? `Reject ${selected.size}` : "Reject"; };
+  const bulk = h("div", { class: "actions" }, holdBtn, rejectBtn);
   const list = rows.map((q) => {
     const slot = h("div");
-    const box = h("input", { type: "checkbox", "aria-label": `Select ${q.proposed_text}`, onchange: (e) => (e.target.checked ? selected.add(q.id) : selected.delete(q.id)) });
+    const box = h("input", { type: "checkbox", "aria-label": `Select ${q.proposed_text}`, onchange: (e) => { e.target.checked ? selected.add(q.id) : selected.delete(q.id); syncBulk(); } });
     const open = q.status === "proposed" || q.status === "held";
     const src = q.source ?? {};
     return h("article", { class: "row", id: q.id },
       open ? box : h("span"),
       h("div", {},
-        h("div", {}, h("span", { class: "name" }, q.proposed_text), q.entity_kind ? h("span", { class: "chip" }, q.entity_kind) : null, h("span", { class: "chip" }, q.kind ?? "text"),
-          h("span", { class: `chip${q.status === "accepted" ? " good" : q.status === "rejected" ? " bad" : ""}` }, q.status), h("span", { class: "meta" }, ` ${q.id}`)),
+        h("div", {}, h("span", { class: "name" }, q.proposed_text), q.entity_kind ? h("span", { class: "chip" }, q.entity_kind) : null, h("span", { class: "chip", "data-kind": q.kind ?? "text" }, KIND_WORDS[q.kind ?? "text"] ?? q.kind),
+          h("span", { class: `chip${q.status === "accepted" ? " good" : q.status === "rejected" ? " bad" : ""}`, "data-status": q.status }, STATUS_WORDS[q.status] ?? q.status)),
         NEW_KINDS.includes(q.kind)
           ? kindBody(q)
           : q.kind === "name"
@@ -283,12 +286,12 @@ function queue() {
              h("div", { class: "meta" }, q.status === "applied" ? "Reads now" : "Should read"), h("blockquote", { class: "span" }, q.proposed_text),
              h("div", { class: "meta" }, `Why: ${q.reason}`)],
         NEW_KINDS.includes(q.kind)
-          ? h("div", { class: "meta" }, `Noticed by ${q.proposed_by}${src.model ? ` with ${src.model}` : ""} on ${q.date}`, q.decided_by ? ` · ${q.status} by ${q.decided_by} on ${q.decided_on}` : "")
-          : h("div", { class: "meta" }, `${q.span.kind === "caption" ? "Caption of" : "Passage of"} `, h("a", { href: `#/records/${q.span.record}` }, q.span.recordTitle ?? q.span.record), ` (${q.span.key}) · noticed by ${q.proposed_by}${src.model ? ` with ${src.model}` : ""} on ${q.date}`,
+          ? h("div", { class: "meta" }, `${q.id} · Noticed by ${q.proposed_by}${src.model ? ` with ${src.model}` : ""} on ${q.date}`, q.decided_by ? ` · ${q.status} by ${q.decided_by} on ${q.decided_on}` : "")
+          : h("div", { class: "meta" }, `${q.span.kind === "caption" ? "Caption of" : "Passage of"} `, h("a", { href: `#/records/${q.span.record}` }, q.span.recordTitle ?? q.span.record), ` (${q.span.key}) · ${q.id} · noticed by ${q.proposed_by}${src.model ? ` with ${src.model}` : ""} on ${q.date}`,
           q.decided_by ? ` · ${q.status} by ${q.decided_by} on ${q.decided_on}` : ""),
-        NEW_KINDS.includes(q.kind) && !q.holds ? h("div", { class: "refusal" }, "The span rule: a citation isn't in its span, word for word, so it can't be kept.") : null,
+        NEW_KINDS.includes(q.kind) && !q.holds ? h("div", { class: "refusal" }, "A quotation here isn't in the passage it cites, word for word, so this can't be kept.") : null,
         NEW_KINDS.includes(q.kind) ? kindActions(q, slot, open) : null,
-        q.kind === "name" && !q.holds ? h("div", { class: "refusal" }, `The span rule: ${q.span.key} doesn't contain “${q.proposed_text}”, so it can't be kept.`) : null,
+        q.kind === "name" && !q.holds ? h("div", { class: "refusal" }, `This name isn't spelled exactly this way in the passage (${q.span.key}), so it can't be kept. Edit it to match, or reject it.`) : null,
         (q.kind ?? "text") === "text" && (open || q.status === "accepted")
           ? h("div", { class: "actions" },
               q.status === "accepted"
@@ -777,9 +780,9 @@ function countingCard(v) {
       h("h3", {}, `1. In the group (${r.sheet.grouped.length}). Tap the ones that are not them.`),
       h("div", { style: "display:flex;flex-wrap:wrap;gap:10px" }, ...r.sheet.grouped.map((g) => h("div", {}, boxedPhoto(g.media, [g.box], g.n),
         h("button", { type: "button", "data-notthem": g.hash, class: g.notThem ? "primary" : "", "aria-pressed": g.notThem ? "true" : "false", onclick: tap("faces-count-mark", { hash: g.hash, kind: "notThem", on: !g.notThem }) }, g.notThem ? "Marked: not them" : "Not them")))),
-      h("h3", {}, `2. Other photographs with a face (${r.sheet.others.length}). Tap the ones he is in.`),
+      h("h3", {}, `2. Other photographs with a face (${r.sheet.others.length}). Tap the ones they are in.`),
       h("div", { style: "display:flex;flex-wrap:wrap;gap:10px" }, ...r.sheet.others.map((o) => h("div", {}, boxedPhoto(o.media, o.boxes, o.n),
-        h("button", { type: "button", "data-missed": o.hash, class: o.missed ? "primary" : "", "aria-pressed": o.missed ? "true" : "false", onclick: tap("faces-count-mark", { hash: o.hash, kind: "missed", on: !o.missed }) }, o.missed ? "Marked: he's in this one" : "He's in this one")))),
+        h("button", { type: "button", "data-missed": o.hash, class: o.missed ? "primary" : "", "aria-pressed": o.missed ? "true" : "false", onclick: tap("faces-count-mark", { hash: o.hash, kind: "missed", on: !o.missed }) }, o.missed ? `Marked: ${r.sheet.person.name} is in this one` : `${r.sheet.person.name} is in this one`)))),
       r.sheet.clusters.length ? h("div", {}, h("h3", {}, "3. Unnamed groups of two or more. Are they the same person as each other?"),
         ...r.sheet.clusters.map((c) => h("div", {}, h("div", { style: "display:flex;gap:10px" }, ...c.photographs.map((p, i) => boxedPhoto(p.media, [p.box], i + 1, 110))),
           h("div", { class: "actions" }, h("button", { type: "button", "data-same": c.key, "aria-pressed": c.same === true ? "true" : "false", onclick: tap("faces-count-cluster", { key: c.key, same: c.same === true ? null : true }) }, c.same === true ? "Yes (marked)" : "Yes"),
@@ -841,12 +844,15 @@ function peopleDesk() {
       job?.state === "stopped" ? h("p", { class: "meta" }, "Stopped when the desk locked. Sign in and look again; what was already read is kept.") : null,
       job?.state === "working" && job.current ? h("p", { class: "meta", id: "faces-current" }, `Now: picture ${job.current.n} of ${job.total}, ${({ opening: "opening the file", looking: "the reader is looking", saving: "saving what it found" })[job.current.stage] ?? job.current.stage}.`) : null,
       job && job.state !== "working" && job.summary ? h("p", { id: "faces-summary", "aria-live": "polite" }, job.summary) : null,
+      v.engine && job?.state !== "working" ? h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "faces-scan", onclick: (e) => { const done = busy(e.currentTarget, "Starting…"); act("faces-scan", {}).finally(done); } }, v.scanned ? "Look at new photographs" : "Look at my photographs")) : null,
+      h("details", { id: "faces-trouble" }, h("summary", {}, "Having trouble?"),
       v.engine ? h("div", { class: "actions" },
         h("button", { type: "button", id: "faces-selftest", onclick: async (e) => { const done = busy(e.currentTarget, "Testing…"); try { const r = await call("faces-selftest", {}, { timeoutMs: 150000 }); const el = document.getElementById("faces-selftest-result"); if (el) el.textContent = r.summary ?? r.refusal ?? "No answer."; } finally { done(); } } }, "Check the face reader"),
         h("button", { type: "button", id: "faces-diagnose", onclick: async (e) => { const done = busy(e.currentTarget, "Making…"); try { const r = await call("faces-diagnose"); const el = document.getElementById("faces-report"); if (!el) return; el.value = r.report ?? r.refusal ?? "No report."; el.hidden = false; el.select(); try { await navigator.clipboard.writeText(el.value); say({ ok: true, summary: "Copied. Paste it into your message." }); } catch { say({ ok: true, summary: "Select the text below and copy it." }); } } finally { done(); } } }, "Copy diagnostic report")) : null,
       h("p", { class: "meta", id: "faces-selftest-result", "aria-live": "polite" }),
-      h("textarea", { id: "faces-report", readonly: "", rows: "12", hidden: "", style: "width:100%;font-family:monospace;font-size:12px" }),
-      v.engine && job?.state !== "working" ? h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "faces-scan", onclick: (e) => { const done = busy(e.currentTarget, "Starting…"); act("faces-scan", {}).finally(done); } }, v.scanned ? "Look at new photographs" : "Look at my photographs")) : null));
+      h("textarea", { id: "faces-report", readonly: "", rows: "12", hidden: "", style: "width:100%;font-family:monospace;font-size:12px" })
+      )));
+    if (v.people.length) parts.push(countingCard(v));
     clearTimeout(timer);
     if (job?.state === "working") timer = setTimeout(() => location.hash.startsWith("#/people") && draw(), 1500);
     const cluster = v.proposals.filter((p) => p.kind === "cluster");
@@ -890,8 +896,7 @@ function peopleDesk() {
             act("faces-forget", { id: p.id, embeddings: data });
           } }, "Forget"))));
     }
-    if (v.people.length) parts.push(countingCard(v));
-    parts.push(h("p", { class: "meta" }, `Matching strictness: ${v.threshold} (kept between ${v.bounds[0]} and ${v.bounds[1]}; it adjusts slowly from your answers). `, v.cutoffChanges.length ? h("button", { type: "button", class: "link", id: "faces-revert", onclick: () => act("faces-revert", {}) }, "Undo the last change") : null));
+    parts.push(h("p", { class: "meta" }, "It gets stricter or looser slowly as you answer. ", h("details", { id: "faces-strictness" }, h("summary", {}, "Show the number"), `Matching strictness: ${v.threshold} (kept between ${v.bounds[0]} and ${v.bounds[1]}). `, v.cutoffChanges.length ? h("button", { type: "button", class: "link", id: "faces-revert", onclick: () => act("faces-revert", {}) }, "Undo the last change") : null)));
     body.replaceChildren(...parts.flat());
   };
   draw();
@@ -1290,7 +1295,7 @@ function add() {
     h("p", { class: "meta" }, "The page's text becomes a document record, each image a plate with its caption as written (or none), all unverified. Needs the web."),
     h("label", { class: "field" }, h("span", {}, "Page address"), h("input", { type: "url", name: "url", required: true, placeholder: "https://…" })),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "propose", checked: true }), "Suggest names in the page (found by pattern; a connected local model, if any, reads more of them)"),
-    h("label", { class: "field" }, h("span", {}, "Local model (llama.cpp server)"), h("input", { type: "text", name: "modelUrl", value: S.modelUrl })),
+    h("details", {}, h("summary", {}, "Advanced"), h("label", { class: "field" }, h("span", {}, "Local model (llama.cpp server)"), h("input", { type: "text", name: "modelUrl", value: S.modelUrl }))),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Pull it in")),
   );
   pull.addEventListener("submit", async (e) => {
@@ -1310,16 +1315,17 @@ function add() {
   const chosen = () => [...files.files, ...camera.files];
   const listPicked = () => picked.replaceChildren(...chosen().map((f) =>
     h("li", {}, h("span", { class: "mono" }, `${f.name} (${Math.ceil(f.size / 1024)} KB)`),
-      h("input", { type: "text", placeholder: "What this is (a dated note on its record, not a caption)", value: notes.get(f.name) ?? "", oninput: (e) => notes.set(f.name, e.target.value) }))));
+      h("input", { type: "text", placeholder: "Note (optional)", value: notes.get(f.name) ?? "", oninput: (e) => notes.set(f.name, e.target.value) }))));
   files.addEventListener("change", listPicked);
   camera.addEventListener("change", listPicked);
   const proposeFiles = h("input", { type: "checkbox", name: "propose" });
   const upload = h("form", { class: "card" },
     h("h2", {}, "Add files, or capture with a phone"),
-    h("p", { class: "meta" }, "Images become plates; a PDF's text layer becomes passages and its scanned pages plates, never guessed at; text files become documents. Works offline. On a phone, “Take a photo” opens the camera."),
+    h("p", { class: "meta" }, "Photos and scans become pictures with their captions. A PDF's typed text becomes searchable passages. Text files become documents. Works without the internet. On a phone, “Take a photo” opens the camera."),
     h("label", { class: "field" }, h("span", {}, "Files"), files),
     h("label", { class: "field" }, h("span", {}, "Take a photo"), camera),
     picked,
+    h("p", { class: "meta" }, "A note is saved, dated, on the record it belongs to. It is not the caption."),
     h("label", { class: "check" }, proposeFiles, "Suggest names in their text (by pattern; a connected local model reads more)"),
     h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Take them in")),
   );
@@ -1348,7 +1354,7 @@ function add() {
       await refresh(false);
     }
   });
-  return [h("h1", {}, "Add to the archive"), h("div", { class: "grid2" }, pull, upload), log];
+  return [h("h1", {}, "Add to the archive"), h("div", { class: "grid2" }, upload, pull), log];
 }
 
 /* ── records ──────────────────────────────────────────────────── */
