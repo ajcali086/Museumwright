@@ -18,18 +18,45 @@ export const WINDOW_MS = 5 * 60_000;
 export class Pairing {
   private open?: { code: string; until: number; opener: string; token: string; tries: number };
   private now: () => number;
+  /** Codes that are over, so the refusal can say why: "used" or "expired". Bounded, in memory only, and a restart closes the window anyway. */
+  private past = new Map<string, "used" | "expired">();
+  private counts = { tried: 0, claimed: 0, refused: 0, closedByTries: 0 };
   constructor(now: () => number = Date.now) {
     this.now = now;
   }
 
   /** One window at a time: opening another closes the first. The code is shown to the owner and never stored. */
   start(opener: string, token: string, ms = WINDOW_MS) {
+    this.retire();
     const code = randomCode(6, DIGITS);
     this.open = { code, until: this.now() + ms, opener, token, tries: 0 };
     return { code: `${code.slice(0, 3)}-${code.slice(3)}`, expires: new Date(this.open.until).toISOString() };
   }
   stop() {
     this.open = undefined;
+  }
+  private norm = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  private remember(code: string, why: "used" | "expired") {
+    this.past.set(code, why);
+    if (this.past.size > 20) this.past.delete(this.past.keys().next().value as string);
+  }
+  /** An open window that ran out of time is remembered as expired. */
+  private retire() {
+    if (this.open && this.open.until <= this.now()) {
+      this.remember(this.open.code, "expired");
+      this.open = undefined;
+    }
+  }
+  /** Why a code was refused, in the designer's plain words. A code this box never gave out cannot be told from a typo. */
+  refusal(code: string): string {
+    this.retire();
+    const why = this.past.get(this.norm(code));
+    const base = why === "expired" ? "This code has expired." : why === "used" ? "This code has already been used." : "This code belongs to another box, or was typed wrong.";
+    return `${base} Ask for a new code on the laptop.`;
+  }
+  /** Attempts since the program started: numbers only, no codes. */
+  stats() {
+    return { ...this.counts };
   }
   /** The window belongs to the session that opened it: when that session ends, so does the window. */
   stopFor(token: string | undefined) {
@@ -40,15 +67,26 @@ export class Pairing {
   }
   /** Spend the window: right code, in time, once. Three wrong tries close it. */
   claim(code: string): { opener: string; token: string } | undefined {
+    this.retire();
     const w = this.open;
-    if (!w || w.until <= this.now()) return undefined;
+    this.counts.tried++;
+    if (!w) {
+      this.counts.refused++;
+      return undefined;
+    }
     const want = Buffer.from(w.code);
     const got = Buffer.from(code.toUpperCase().replace(/[^A-Z0-9]/g, "")); // exactly as long as the code: a longer entry is not "close enough"
     if (got.length === want.length && timingSafeEqual(got, want)) {
       this.open = undefined;
+      this.remember(w.code, "used");
+      this.counts.claimed++;
       return { opener: w.opener, token: w.token };
     }
-    if (++w.tries >= 3) this.open = undefined;
+    this.counts.refused++;
+    if (++w.tries >= 3) {
+      this.open = undefined;
+      this.counts.closedByTries++;
+    }
     return undefined;
   }
 }

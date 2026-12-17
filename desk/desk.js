@@ -881,11 +881,16 @@ function phonesDesk() {
         }
       }, 1500);
     } }, "Add a phone")));
+  out.push(h("p", { class: "meta", id: "phones-asleep" }, "Your phone can only reach the archive while this laptop is on, awake and running Museumwright. If it is asleep or closed, the phone shows its own “can't reach” message: open the program on the laptop and try again."));
+  const pa = S.pairingAttempts;
+  if (pa) out.push(h("p", { class: "meta", id: "pair-attempts" }, `Pairing codes tried since this program started: ${pa.tried} (${pa.claimed} accepted, ${pa.refused} refused, ${pa.closedByTries} window${pa.closedByTries === 1 ? "" : "s"} closed by wrong tries).`));
   out.push(add, panel, list);
   draw().then((d) => {
     if (d && !d.secure) add.after(h("div", { class: "card" }, h("h2", {}, "This desk isn't on a secure address yet"),
-      h("p", {}, "A phone only allows fingerprint sign-in and the camera on a secure address. Restart the desk with:"), h("p", { class: "mono" }, "mw desk --https --host 0.0.0.0"),
-      h("p", { class: "meta" }, "That makes a certificate on this computer and serves the desk over it. Only do this on a network you trust.")));
+      ...(APP
+        ? [h("p", {}, "A phone only allows fingerprint sign-in and the camera on a secure address. Turn on phone access on the Status page; the program does the rest."), h("p", {}, h("a", { href: "#/status", id: "phones-to-status" }, "Open the Status page"))]
+        : [h("p", {}, "A phone only allows fingerprint sign-in and the camera on a secure address. Restart the desk with:"), h("p", { class: "mono" }, "mw desk --https --host 0.0.0.0"),
+           h("p", { class: "meta" }, "That makes a certificate on this computer and serves the desk over it. Only do this on a network you trust.")])));
   });
   return out;
 }
@@ -924,10 +929,10 @@ function pairingPanel(r, cancel) {
   if (qr1) qr1.id = "pair-qr-ca";
   if (qr2) qr2.id = "pair-qr";
   return h("div", { class: "card pairing" }, h("h2", {}, "On your phone"),
-    r.caUrl ? h("div", {}, h("p", {}, h("strong", {}, "1. Trust this computer, once. "), "Point the phone's camera at this, open the link, and install the certificate:"),
+    r.caUrl ? h("div", {}, h("p", {}, h("strong", {}, "1. Trust this computer, once. "), "Your phone will ask once to trust this box. After that, fingerprint only. Point the phone's camera at this, open the link, and install the certificate:"),
       qr1 ?? null,
       h("p", { class: "mono" }, r.caUrl),
-      h("p", { class: "meta" }, "This computer made that certificate itself. It only vouches for this computer's own address, so the phone will accept the desk as secure. Nothing leaves your network, and you can remove it in the phone's settings any time.")) : h("p", { class: "warn" }, "This desk isn't on a secure address, so a phone can't be paired safely yet. Restart it with  mw desk --https --host 0.0.0.0."),
+      h("p", { class: "meta" }, "This computer made that certificate itself. It only vouches for this computer's own address, so the phone will accept the desk as secure. Nothing leaves your network, and you can remove it in the phone's settings any time.")) : h("p", { class: "warn" }, `This desk isn't on a secure address, so a phone can't be paired safely yet. ${APP ? "Turn on phone access on the Status page." : "Restart it with  mw desk --https --host 0.0.0.0."}`),
     h("p", {}, h("strong", {}, r.caUrl ? "2. Then scan this. " : "Scan this. "), "The phone opens the desk, asks for your fingerprint, face or screen lock, and it is paired."),
     qr2 ?? null,
     h("p", { class: "meta" }, "If the picture will not scan, open this address on the phone and type the six digits:"),

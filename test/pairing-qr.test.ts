@@ -30,6 +30,20 @@ describe("the pairing code is six digits and exact", () => {
     const v = q.start("Owner", "t");
     assert.ok(q.claim(v.code), "the code with its dash works");
     assert.equal(q.claim(v.code), undefined, "once");
+    assert.equal(q.refusal(v.code), "This code has already been used. Ask for a new code on the laptop.");
+    assert.equal(q.refusal("999999"), "This code belongs to another box, or was typed wrong. Ask for a new code on the laptop.");
+    assert.deepEqual(q.stats(), { tried: 2, claimed: 1, refused: 1, closedByTries: 0 });
+    let t = 0;
+    const e = new Pairing(() => t);
+    const x = e.start("Owner", "t", 1000);
+    t = 5000;
+    assert.equal(e.claim(x.code), undefined);
+    assert.equal(e.refusal(x.code), "This code has expired. Ask for a new code on the laptop.");
+    const g = new Pairing();
+    const y = g.start("Owner", "t");
+    g.claim("000000"); g.claim("000001"); g.claim("000002");
+    assert.equal(g.stats().closedByTries, 1, "three wrong tries close the window and are counted");
+    assert.equal(g.claim(y.code), undefined);
   });
 });
 

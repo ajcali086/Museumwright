@@ -256,6 +256,7 @@ export function createMuseumServer(opts: ServeOptions) {
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
+      pairingAttempts: pairing.stats(),
       bothStand: readBothStand(dir),
       bothStandNotes: bothStandNotes(dir, readBothStand(dir) as unknown as Pair[]),
       links: readLinks(dir),
@@ -804,7 +805,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const b = await readJson(req);
       const w = where(req);
       const got = pairing.claim(str(b.code, "the pairing code"));
-      if (!got) throw new DeskError(403, "That code didn't work. It may have expired or been used: ask for a new one at the desk.");
+      if (!got) throw new DeskError(403, pairing.refusal(str(b.code, "the pairing code")));
       // The window is the opener's, and only while they are still signed in and unlocked.
       if (!desk.peekKey(got.token)) throw new DeskError(403, "The desk was locked while this phone was pairing. Open it again and ask for a new code.");
       const ticket = randomBytes(16).toString("base64url");
