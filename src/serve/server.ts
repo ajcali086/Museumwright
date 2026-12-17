@@ -85,7 +85,7 @@ const TYPES: Record<string, string> = {
   ".log": "text/plain; charset=utf-8",
 };
 
-export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string; /** Set by the packaged app: where its data is, phone access, stop, backup now. */ app?: AppHooks };
+export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string; /** Set by the packaged app: where its data is, phone access, stop, backup now. */ app?: AppHooks; /** The phone setup page, when the program runs one: where it is and the certificate fingerprint a phone must match before it installs anything. */ bootstrap?: () => { url: string; fingerprint: string; https: string } | undefined };
 
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
@@ -761,7 +761,9 @@ export function createMuseumServer(opts: ServeOptions) {
             const w = pairing.start(who, token);
             logged("pair-window-opened");
             const base = opts.publicUrl ?? `${opts.tls ? "https" : "http"}://${req.headers.host}`;
-            return send(res, 200, { ok: true, ...w, url: `${base}/desk/#/pair/${w.code}`, caUrl: opts.tls ? `${base}/desk/ca.crt` : null, secure: !!opts.tls });
+            const boot = opts.bootstrap?.();
+            const setupUrl = boot ? `${boot.url}/setup#c=${w.code.replace(/\D/g, "")}&f=${boot.fingerprint}&to=${encodeURIComponent(boot.https)}` : null;
+            return send(res, 200, { ok: true, ...w, url: `${base}/desk/#/pair/${w.code}`, caUrl: opts.tls ? `${base}/desk/ca.crt` : null, setupUrl, secure: !!opts.tls });
           }
           if (path === "pair-close") {
             pairing.stop();

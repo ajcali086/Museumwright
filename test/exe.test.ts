@@ -8,6 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
@@ -237,6 +238,17 @@ suite("the packaged executable", () => {
     if (lan) await new Promise<void>((ok, fail) => { const s = connect({ host: lan.address, port, timeout: 3000 }, () => (s.destroy(), ok())); s.on("error", fail); s.on("timeout", () => fail(new Error("timeout"))); });
     const window = (await o2.req("pair-open", {})).body;
     assert.equal(window.ok, true, JSON.stringify(window));
+    let setupOrigin = "";
+    if (lan) {
+      // The phone setup page runs beside the secure address while phone access is on: the page and the public certificate, nothing of the Desk, and the picture's fingerprint is that certificate's.
+      assert.ok(window.setupUrl, "the pairing picture points at the setup page");
+      const u = new URL(window.setupUrl);
+      setupOrigin = u.origin;
+      const fp = new URLSearchParams(u.hash.slice(1)).get("f");
+      const crt = await (await fetch(`${u.origin}/ca.crt`)).text();
+      assert.equal(new X509Certificate(crt).fingerprint256.replace(/:/g, "").toLowerCase(), fp, "the fingerprint in the picture is the served certificate's");
+      assert.equal((await fetch(`${u.origin}/desk/api/state`)).status, 404, "the Desk is not on the setup page");
+    }
     const phone = agent({ port, https });
     const paired = await pairPhone(phone, base, window.code, "Pixel");
     assert.equal(paired.status, 200, JSON.stringify(paired.body));
@@ -246,6 +258,7 @@ suite("the packaged executable", () => {
     const open = (await o2.req("pair-open", {})).body;
     assert.equal((await o2.req("app-phone", { on: false })).status, 200);
     await sleep(600);
+    if (setupOrigin) await assert.rejects(fetch(`${setupOrigin}/ca.crt`), "the setup page goes away with phone access");
     await waitUp();
     const back = agent({ port });
     assert.equal((await back.req("app")).body.phone, false);
