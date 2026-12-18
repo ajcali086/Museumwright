@@ -309,7 +309,7 @@ export function forget(dir: string, s: FaceState, id: string, embeddings: boolea
   for (const k of theirs) delete next.assigned[k];
   next.people = next.people.filter((p) => p.id !== id);
   if (next.counting?.person === id) delete next.counting; // counts about a forgotten person go with them
-  if (next.captions) next.captions = { dismissals: next.captions.dismissals.filter((d) => d.person !== id), readings: next.captions.readings.filter((r) => r.person !== id), restored: next.captions.restored.filter((k) => !k.endsWith(`|${id}`)) }; // so do their caption readings and dismissals
+  if (next.captions) next.captions = { salt: next.captions.salt, dismissals: next.captions.dismissals.filter((d) => d.person !== id), readings: next.captions.readings.filter((r) => r.person !== id), restored: next.captions.restored.filter((k) => !k.endsWith(`|${id}`)) }; // so do their caption readings and dismissals
   next.dismissed = next.dismissed.filter((d) => !d.endsWith(`|${id}`));
   if (embeddings) {
     const gone = new Set(theirs.map(hashOfKey));

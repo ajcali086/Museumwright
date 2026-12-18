@@ -1,0 +1,48 @@
+/**
+ * What the museum keeps private but that sits in its git history: Both Stand
+ * entries the owner has not released (or that have a sealed side) and records
+ * marked private. The public site never shows them, but the repository and
+ * its export carry them verbatim, so a copy that leaves the owner's hands
+ * must be checked (independent privacy attack, 2026-12-18, findings 2 and 4).
+ */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export type Withheld = { pairs: string[]; records: string[] };
+
+const files = (dir: string, folder: string) => (existsSync(join(dir, folder)) ? readdirSync(join(dir, folder)).filter((f) => f.endsWith(".json")).map((f) => `${folder}/${f}`) : []);
+const read = (dir: string, rel: string): Record<string, unknown> | undefined => { try { return JSON.parse(readFileSync(join(dir, rel), "utf8")); } catch { return undefined; } };
+
+export function withheld(dir: string): Withheld {
+  const pairs = files(dir, "src/model/both-stand").filter((f) => {
+    const b = read(dir, f) as { released?: boolean; sealed_sides?: string[]; claim_a?: { span?: string }; claim_b?: { span?: string } } | undefined;
+    if (!b) return true; // unreadable: not shared
+    const sealed = (b.sealed_sides?.length ?? 0) > 0 || [b.claim_a, b.claim_b].some((c) => String(c?.span ?? "").startsWith("sealed:"));
+    return !(b.released === true && !sealed);
+  });
+  const records = files(dir, "src/model/records").filter((f) => read(dir, f)?.visibility === "private");
+  return { pairs, records };
+}
+
+export const anyWithheld = (w: Withheld) => w.pairs.length + w.records.length > 0;
+
+/** Plain words for what would be shared. */
+export function describeWithheld(w: Withheld): string {
+  const parts = [w.pairs.length ? `${w.pairs.length} Both Stand entr${w.pairs.length === 1 ? "y" : "ies"} you have not released or that ${w.pairs.length === 1 ? "has" : "have"} a sealed side` : "", w.records.length ? `${w.records.length} record${w.records.length === 1 ? "" : "s"} you marked private` : ""].filter(Boolean);
+  return parts.join(" and ");
+}
+
+export type Visibility = "public" | "private" | "unknown";
+
+/** Is this GitHub repository open to anyone? Asked of GitHub with no sign-in: a repository that answers is public. Anything that is not GitHub, or does not answer, is unknown. */
+export async function repoVisibility(repo: string): Promise<Visibility> {
+  const m = /^([\w.-]+)\/([\w.-]+)$/.exec(repo) ?? /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(repo);
+  if (!m) return /^(\/|\.{1,2}\/|[A-Za-z]:[\\/]|file:)/.test(repo) ? "private" : "unknown"; // a folder on this computer is no one's public repository
+  try {
+    const r = await fetch(`https://api.github.com/repos/${m[1]}/${m[2]}`, { headers: { accept: "application/vnd.github+json", "user-agent": "museumwright" }, signal: AbortSignal.timeout(6000) });
+    if (r.status === 200) return (await r.json() as { private?: boolean }).private === false ? "public" : "private";
+    return r.status === 404 ? "private" : "unknown";
+  } catch {
+    return "unknown";
+  }
+}

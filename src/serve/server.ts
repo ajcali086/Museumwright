@@ -47,9 +47,10 @@ import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
-import { agenda, bothStandNotes, planBelieved, planSealedReading, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
+import { agenda, bothStandNotes, isSealed, planBelieved, planRefile, planSealedReading, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
+import { anyWithheld, describeWithheld, repoVisibility, withheld } from "./withheld.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
 import { candidates, diagnosticReport, faceEngine, scanPhotographs, selfTest, type ProbeResult, type ScanProgress } from "../facescan.ts";
@@ -86,7 +87,7 @@ const TYPES: Record<string, string> = {
   ".log": "text/plain; charset=utf-8",
 };
 
-export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string; /** Set by the packaged app: where its data is, phone access, stop, backup now. */ app?: AppHooks; /** The phone setup page, when the program runs one: where it is and the certificate fingerprint a phone must match before it installs anything. */ bootstrap?: () => { url: string; fingerprint: string; https: string } | undefined };
+export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string; /** Set by the packaged app: where its data is, phone access, stop, backup now. */ app?: AppHooks; /** Tests only: how the visibility of the GitHub repository is read. */ repoVisibility?: (repo: string) => Promise<"public" | "private" | "unknown">; /** The phone setup page, when the program runs one: where it is and the certificate fingerprint a phone must match before it installs anything. */ bootstrap?: () => { url: string; fingerprint: string; https: string } | undefined };
 
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
@@ -219,9 +220,39 @@ export function createMuseumServer(opts: ServeOptions) {
   }
 
   /** The whole desk, as one read: what the curator sees on every screen. */
-  function state(who: string, keyed = true) {
+  /**
+   * `limited` is every session that is not the owner at the laptop: the family,
+   * the operator, the appraiser and a paired phone. What the owner keeps
+   * private never reaches them through this read: not a record the owner
+   * marked private, not a Both Stand entry the owner has not released, not
+   * one with a sealed side, and nothing that cites or hangs off either.
+   * (Independent privacy attack, 2026-12-18, finding 1.)
+   */
+  function state(who: string, keyed = true, limited = false) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
-    const m = readMuseum(dir);
+    const full = readMuseum(dir);
+    const hiddenIds = new Set(limited ? full.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id) : []);
+    const touchesHidden = (...ids: (string | undefined)[]) => ids.some((i) => !!i && hiddenIds.has(i));
+    const m = !limited ? full : {
+      ...full,
+      records: full.records.filter((r) => !hiddenIds.has(r.id)),
+      entities: full.entities.map((e) => ({ ...e, anchors: (e.anchors ?? []).filter((a) => !hiddenIds.has(a)) })),
+      corrections: full.corrections.filter((x) => {
+        const c = x as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } };
+        return !touchesHidden(spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record);
+      }),
+      questions: full.questions.filter((q) => !((q as unknown as { last_known_source?: string[] }).last_known_source ?? []).some((s) => hiddenIds.has(spanRecord(s)))),
+      evidence: (full.evidence as unknown as { record: string; claim: { span: string } }[]).filter((e) => !touchesHidden(e.record, spanRecord(e.claim.span))) as unknown as typeof full.evidence,
+    };
+    const withheld = !limited ? [] : [...hiddenIds, ...full.corrections.filter((x) => !m.corrections.includes(x)).map((x) => x.id), ...readBothStand(dir).filter((b) => !(b.released === true && !isSealed(b as unknown as Pair))).map((b) => b.id)];
+    const pairsOf = () => {
+      const all = readBothStand(dir);
+      if (!limited) return all;
+      return all.filter((b) => {
+        const spans = [(b as { claim_a?: { span: string } }).claim_a?.span, (b as { claim_b?: { span: string } }).claim_b?.span];
+        return b.released === true && !isSealed(b as unknown as Pair) && !touchesHidden(...spans.map((x) => (x ? spanRecord(x) : undefined)));
+      });
+    };
     const text = spans(m.records);
     // Words read off a photograph are sealed: only an owner or family session holding the vault key has them (see withOcr);
     // anyone else sees a citation's span id and nothing of what the span says, not even the quote.
@@ -259,13 +290,14 @@ export function createMuseumServer(opts: ServeOptions) {
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
       pairingAttempts: pairing.stats(),
-      bothStand: readBothStand(dir),
-      bothStandNotes: bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
-      links: readLinks(dir),
+      bothStand: pairsOf(),
+      bothStandNotes: limited ? { weights: {}, toolsCurrent: true, toolFiles: [], waiting: [] } : bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
+      links: limited ? readLinks(dir).filter((l) => !touchesHidden(...Object.values(l as Record<string, unknown>).filter((v): v is string => typeof v === "string"))) : readLinks(dir),
       evidence: m.evidence,
       site: site(),
       ids: { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones },
-      check: { ok: c.ok, problems: c.problems },
+      // A problem that names something withheld from this session is withheld with it (it can quote the words).
+      check: { ok: c.ok, problems: limited ? c.problems.filter((p) => !withheld.some((t) => p.includes(t))) : c.problems },
       git: { log: G.log(dir), dirty: G.dirty(dir), ...G.sync(dir), repo: s.remote?.repo ?? null, token: !!s.remote?.token },
       modelUrl: opts.modelUrl ?? process.env.MW_MODEL_URL ?? DEFAULT_MODEL_URL,
     };
@@ -555,27 +587,41 @@ export function createMuseumServer(opts: ServeOptions) {
           const s = view.suggestions.find((x) => x.id === str(b.id, "the suggestion"));
           if (!s) throw new DeskError(404, "That suggestion isn't there any more.");
           const st = fstate();
-          const ref = FCAP.readingRef(s.id);
-          const plan = planSealedReading(dir, { id: s.id, record: s.record, quote: s.quote, ref }, who);
+          const ref = FCAP.newReadingRef();
+          const pair = FCAP.newPairId();
+          const plan = planSealedReading(dir, { id: pair, record: s.record, quote: s.quote, ref }, who);
           if (b.preview === true) return send(res, 200, { ok: true, ...(planned(plan, true, who) as object) });
           const done = planned(plan, false, who) as { ok?: boolean };
-          const caps = st.captions ?? FCAP.emptyCaptions();
-          save({ ...st, captions: { ...caps, readings: [...caps.readings, { id: s.id, ref, at: new Date().toISOString(), record: s.record, quote: s.quote, person: s.person, text: s.reading, pair: s.id }] } });
+          const caps = ensureCaps(st);
+          save({ ...st, captions: { ...caps, readings: [...caps.readings, { id: s.id, ref, at: new Date().toISOString(), record: s.record, quote: s.quote, person: s.person, text: s.reading, pair }] } });
           logged("faces-caption-kept");
           return send(res, 200, { ok: true, summary: "Kept beside the caption, sealed. The caption itself is unchanged and nothing is public.", ...(done as object) });
+        }
+        if (path === "faces-caption-migrate" && method === "POST") {
+          const st = fstate();
+          const caps = ensureCaps(st);
+          const old = caps.readings.filter((r) => r.pair === r.id);
+          if (!old.length) throw new DeskError(409, "Nothing is waiting to be re-filed.");
+          const renamed = old.map((r) => ({ r, pair: FCAP.newPairId(), ref: FCAP.newReadingRef() }));
+          const plan = planRefile(dir, readBothStand(dir) as unknown as Pair[], renamed.map((x) => ({ from: x.r.pair, to: x.pair, ref: x.ref })), who);
+          if (b.preview === true) return send(res, 200, { ok: true, ...(planned(plan, true, who) as object) });
+          planned(plan, false, who);
+          save({ ...st, captions: { ...caps, readings: caps.readings.map((r) => { const n = renamed.find((x) => x.r === r); return n ? { ...r, pair: n.pair, ref: n.ref } : r; }) } });
+          logged("faces-caption-refiled");
+          return send(res, 200, { ok: true, summary: `${old.length} sealed reading${old.length === 1 ? "" : "s"} filed under new random names. Earlier commits in the museum's history still hold the old names.` });
         }
         if (path === "faces-caption-dismiss" && method === "POST") {
           const s = captionView().suggestions.find((x) => x.id === str(b.id, "the suggestion"));
           if (!s) throw new DeskError(404, "That suggestion isn't there any more.");
           const st = fstate();
-          const caps = st.captions ?? FCAP.emptyCaptions();
+          const caps = ensureCaps(st);
           save({ ...st, captions: { ...caps, dismissals: [...caps.dismissals, { id: s.id, at: new Date().toISOString(), record: s.record, hash: s.hash, phrase: s.phrase, person: s.person }] } });
           logged("faces-caption-dismissed");
           return send(res, 200, { ok: true, summary: "Dismissed. It won't be suggested again for this photograph." });
         }
         if (path === "faces-caption-undo" && method === "POST") {
           const st = fstate();
-          const caps = st.captions ?? FCAP.emptyCaptions();
+          const caps = ensureCaps(st);
           const id = str(b.id, "the dismissal");
           if (!caps.dismissals.some((d) => d.id === id)) throw new DeskError(404, "That dismissal isn't there.");
           save({ ...st, captions: { ...caps, dismissals: caps.dismissals.filter((d) => d.id !== id) } });
@@ -584,7 +630,7 @@ export function createMuseumServer(opts: ServeOptions) {
         }
         if (path === "faces-caption-restore" && method === "POST") {
           const st = fstate();
-          const caps = st.captions ?? FCAP.emptyCaptions();
+          const caps = ensureCaps(st);
           const key = FCAP.pairKey(str(b.phrase, "the phrase"), str(b.person, "the person"));
           if (!FCAP.stopped(caps).some((x) => FCAP.pairKey(x.phrase, x.person) === key)) throw new DeskError(404, "That pairing isn't stopped.");
           save({ ...st, captions: { ...caps, restored: [...caps.restored, key] } });
@@ -676,10 +722,18 @@ export function createMuseumServer(opts: ServeOptions) {
         }
         return where;
       }
+      /** The caption state, with its random secret made (and saved) the first time it is needed. */
+      function ensureCaps(st: F.FaceState): FCAP.CaptionState {
+        if (st.captions?.salt) return st.captions;
+        const made = { ...FCAP.emptyCaptions(), ...(st.captions ?? {}) } as FCAP.CaptionState;
+        if (!made.salt) made.salt = FCAP.emptyCaptions().salt;
+        save({ ...st, captions: made });
+        return made;
+      }
       /** Suggestions for captions from named faces; everything here is for the owner at the desk and nothing is stored in the clear. */
       function captionView() {
         const st = fstate();
-        const caps = st.captions ?? FCAP.emptyCaptions();
+        const caps = ensureCaps(st);
         const where = photoMap();
         const rs = readMuseum(dir).records;
         const byHash = new Map<string, FCAP.OnPhoto[]>();
@@ -693,6 +747,8 @@ export function createMuseumServer(opts: ServeOptions) {
           dismissed: caps.dismissals.map((d) => ({ id: d.id, record: d.record, phrase: d.phrase, name: nameOf(d.person) ?? "" })),
           stopped: FCAP.stopped(caps).map((s) => ({ ...s, name: nameOf(s.person) ?? "" })),
           kept: caps.readings.map((r) => ({ id: r.id, record: r.record, text: r.text, pair: r.pair })),
+          // Entries the first build filed under names anyone could recompute: listed, and re-filed only when the owner confirms.
+          migrate: caps.readings.filter((r) => r.pair === r.id).map((r) => ({ record: r.record, pair: r.pair })),
           phrases: [...FCAP.PHRASES],
         };
       }
@@ -1064,7 +1120,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const m = readMuseum(dir);
       return send(res, 200, { ok: true, ...agenda(readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }) });
     }
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(clientOf(req)), pack: packFor(dir), vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), tier !== "owner" || !!desk.deviceOf(token)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(clientOf(req)), pack: packFor(dir), vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
@@ -1085,7 +1141,10 @@ export function createMuseumServer(opts: ServeOptions) {
       if (!G.log(dir, 1).length) throw new DeskError(409, "Nothing is committed yet.");
       const slug = readMuseum(dir).museum?.slug ?? "museum";
       res.writeHead(200, { "content-type": "application/gzip", "content-disposition": `attachment; filename="${slug}-${G.log(dir, 1)[0].hash}.tar.gz"` });
-      return res.end(G.archive(dir));
+      // The owner's own copy is everything; any other session, or the owner asking for a shareable one, gets it without what is kept private.
+      const w = withheld(dir);
+      const shareable = tier !== "owner" || !!desk.deviceOf(token) || new URL(req.url ?? "", "http://x").searchParams.get("shareable") === "1";
+      return res.end(G.archive(dir, shareable ? [...w.pairs, ...w.records] : []));
     }
     if (path === "upload" && method === "POST") {
       // One file per request, streamed into the intake folder, outside the museum until it is ingested.
@@ -1345,6 +1404,14 @@ export function createMuseumServer(opts: ServeOptions) {
               return { ok: true, summary: "Took GitHub's commits", check: c };
             }
             if (b.action === "push") {
+              // A public repository must never be sent what the owner keeps private; one we can't read the visibility of needs the owner's word.
+              const held = withheld(dir);
+              if (anyWithheld(held)) {
+                const seen = await (opts.repoVisibility ?? repoVisibility)(remote.repo);
+                const what = describeWithheld(held);
+                if (seen === "public") throw new DeskError(409, `${remote.repo} is a public repository, and this museum holds ${what}. Sending would publish them. Make the repository private on GitHub first, or release or delete those.`);
+                if (seen === "unknown" && b.confirmPrivate !== true) return { ok: false, needsConfirm: true, refusal: `Museumwright can't tell whether ${remote.repo} is private, and this museum holds ${what}. Sending puts them on that repository. Only continue if it is private.` };
+              }
               const r = G.pushRemote(dir, remote.token);
               if (!r.ok) throw new DeskError(502, /rejected|non-fast-forward|fetch first/i.test(r.out) ? "GitHub has commits the box doesn't. Take them first (Pull), then push." : `Couldn't reach GitHub: ${r.out}`);
               return { ok: true, summary: "Sent the box's commits to GitHub" };

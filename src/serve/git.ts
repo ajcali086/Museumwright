@@ -109,6 +109,6 @@ export function cloneInto(url: string, dir: string, token?: string): GitResult {
 }
 
 /** The committed museum, as a gzipped tarball: the export. */
-export function archive(dir: string): Buffer {
-  return execFileSync("git", ["archive", "--format=tar.gz", "HEAD"], { cwd: dir, maxBuffer: 1 << 30 });
+export function archive(dir: string, without: string[] = []): Buffer {
+  return execFileSync("git", ["archive", "--format=tar.gz", "HEAD", "--", ".", ...without.map((p) => `:(exclude)${p}`)], { cwd: dir, maxBuffer: 1 << 30 });
 }
