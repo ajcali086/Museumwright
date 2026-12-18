@@ -135,8 +135,9 @@ describe("the setup page checks the certificate against the fingerprint on the c
     const page = await open(`#c=123456&f=${fp}&to=${encodeURIComponent("https://127.0.0.1:1")}`);
     await page.waitForFunction(() => document.querySelector("#steps button"));
     await page.locator("#steps button").click();
-    await page.waitForFunction(() => /doesn't trust it yet/.test(document.getElementById("msg")?.textContent ?? ""));
+    await page.waitForFunction(() => /couldn't confirm it from here/.test(document.getElementById("msg")?.textContent ?? ""));
     assert.match(page.url(), /\/setup$/);
+    assert.match((await page.locator("#steps a:not([download])").getAttribute("href")) ?? "", /^https:\/\/127\.0\.0\.1:1\/desk\/#\/pair\/123456$/, "a link to open the pairing address directly is offered");
     await page.close();
   });
 });
@@ -192,5 +193,31 @@ describe("pair-open carries the setup picture's address, the code and the finger
     assert.equal(h.get("f"), fpOf(tls.ca));
     assert.equal(h.get("to"), "https://mill.local:8787");
     assert.doesNotMatch(w.setupUrl, new RegExp(PASS.replace(/ /g, "[ %20+]")));
+  });
+});
+
+describe("the setup page's check reaches the real desk across http and https (real phone, 2026-12-18)", () => {
+  it("the check passes against the desk's own secure address: the desk's cross-site policy no longer blocks it (Chrome refused the answer, so a trusted phone read 'doesn't trust it')", { skip: noBrowser }, async () => {
+    const tls = localTls(tmp("ps-ca5"), ["mill.local"], ["127.0.0.1"]);
+    const { createMuseumServer } = await import("../src/serve/server.ts");
+    const { server } = createMuseumServer({ museum: freshMuseum("ps-real"), state: tmp("ps-real-state"), quiet: true, tls: { cert: tls.cert, key: tls.key, ca: tls.ca } });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    const port = (server.address() as { port: number }).port;
+    const boot = createBootstrap({ ca: tls.ca });
+    await new Promise<void>((ok) => boot.listen(0, "127.0.0.1", ok));
+    const browser = await chromium.launch({ executablePath });
+    try {
+      const fp = new X509Certificate(tls.ca).fingerprint256.replace(/:/g, "").toLowerCase();
+      const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${(boot.address() as { port: number }).port}/setup#c=123456&f=${fp}&to=${encodeURIComponent(`https://127.0.0.1:${port}`)}`);
+      await page.waitForFunction(() => document.querySelector("#steps button"));
+      await page.locator("#steps button").click();
+      await page.waitForURL(/^https:\/\/127\.0\.0\.1:\d+\/desk\//, { timeout: 8000 });
+    } finally {
+      await browser.close();
+      server.close();
+      boot.close();
+    }
   });
 });

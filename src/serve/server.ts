@@ -1014,6 +1014,13 @@ export function createMuseumServer(opts: ServeOptions) {
     }
     const token = cookie(req);
 
+    // The phone setup page (plain http, another port) asks whether this secure address is reachable and trusted. The default policy
+    // (same-site) makes Chrome refuse that answer, since http and https are different sites, so the check read as "doesn't trust".
+    // This one carries nothing and says so: it is allowed across origins, and nothing else is.
+    if (path === "reachable" && method === "GET") {
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...SECURITY_HEADERS, "cross-origin-resource-policy": "cross-origin" });
+      return void res.end('{"ok":true}');
+    }
     if (path === "session" && method === "GET") return send(res, 200, { configured: desk.configured, who: desk.who(token) ?? null });
     if (path === "pair-claim" && method === "POST") {
       const b = await readJson(req);

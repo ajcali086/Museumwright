@@ -105,17 +105,25 @@ const SCRIPT = String.raw`(function () {
     var done = document.createElement("button"); done.type = "button"; done.textContent = "I've done that";
     var note = document.createElement("p"); note.className = "quiet"; note.textContent = "This certificate only vouches for this computer's own address on your network.";
     steps.append(ol, dl, done, note);
+    var direct = document.createElement("a"); direct.className = "btn"; direct.hidden = true; direct.textContent = "Open the pairing page directly";
+    // The check above can fail for reasons a page can't see (a blocked port, a phone setting). Opening the address is the real test: if the certificate isn't trusted the phone says so itself.
+    function fail() {
+      say("This page couldn't confirm it from here. That can mean the certificate isn't trusted yet, or only that this page isn't allowed to check. Tap Open the pairing page directly: if your phone shows a warning there, go through the steps again.", "bad");
+      direct.href = P.to + "/desk/#/pair/" + encodeURIComponent(P.c);
+      direct.hidden = false;
+    }
+    steps.append(direct);
     done.addEventListener("click", function () {
       say("Checking…");
-      fetch(P.to + "/desk/api/session", { mode: "no-cors", cache: "no-store" }).then(function () {
+      fetch(P.to + "/desk/api/reachable", { mode: "no-cors", cache: "no-store" }).then(function () {
         location.href = P.to + "/desk/#/pair/" + encodeURIComponent(P.c);
       }, function () {
         // Two different problems look the same from here, so tell them apart: the same secure address by number, which needs the certificate but no name lookup.
         var u = new URL(P.to);
-        if (location.hostname === u.hostname) return say("Your phone doesn't trust it yet. Go through the steps again, then tap I've done that.", "bad");
-        fetch("https://" + location.hostname + (u.port ? ":" + u.port : "") + "/desk/api/session", { mode: "no-cors", cache: "no-store" }).then(function () {
+        if (location.hostname === u.hostname) return fail();
+        fetch("https://" + location.hostname + (u.port ? ":" + u.port : "") + "/desk/api/reachable", { mode: "no-cors", cache: "no-store" }).then(function () {
           say("Your phone trusts the certificate, but it can't find this computer by its name (" + u.hostname + "). Some phones can't look up names ending in .local. Nothing is wrong with the certificate.", "bad");
-        }, function () { say("Your phone doesn't trust it yet. Go through the steps again, then tap I've done that.", "bad"); });
+        }, fail);
       });
     });
   }, function () { say("This page couldn't reach your computer. Is Museumwright open and phone access on?", "bad"); });
