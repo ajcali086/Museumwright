@@ -1556,7 +1556,8 @@ function sync() {
   });
   const act = (action, label) => h("button", { type: "button", class: action === "push" ? "primary" : "", disabled: !g.repo, onclick: async (e) => {
     const done = busy(e.currentTarget, action === "push" ? "Sending…" : "Taking…");
-    const r = await call("sync", { action });
+    let r = await call("sync", { action });
+    if (r.needsConfirm && confirm(`${r.refusal}\n\nSend anyway? OK means the repository is private.`)) r = await call("sync", { action, confirmPrivate: true });
     done();
     say(r);
     await refresh(false);
@@ -1593,8 +1594,10 @@ function ids() {
     h("h2", {}, `Tombstones (${tombstones.length})`),
     tombstones.length ? h("ul", {}, tombstones.map((t) => h("li", {}, h("span", { class: "mono" }, t.id), ` · ${t.date} · ${t.reason}`))) : h("p", { class: "quiet" }, "No ID has been retired."),
     h("h2", {}, "Export"),
-    h("p", { class: "quiet" }, "The museum as committed, every file, as one archive: the preservation copy."),
-    h("a", { href: "/desk/api/export", download: true }, h("button", { type: "button", class: "primary" }, "Download the export (.tar.gz)")),
+    h("p", { class: "quiet" }, "The preservation copy is the museum as committed, every file, as one archive. It holds everything you keep private (entries you have not released, records marked private), so keep it private too."),
+    h("div", { class: "actions" },
+      h("a", { href: "/desk/api/export", download: true }, h("button", { type: "button", class: "primary" }, "Download the export (.tar.gz)")),
+      h("a", { href: "/desk/api/export?shareable=1", download: true }, h("button", { type: "button", id: "export-shareable" }, "Download a copy without what's private"))),
   ];
 }
 

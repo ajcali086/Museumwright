@@ -39,6 +39,9 @@ export function needCurrentTools(dir: string) {
   if (!toolsCurrent(dir)) throw new DeskError(409, "This museum's publishing tools are older than the desk's. Update them first (Both Stand, then “Update the museum's tools”): nothing is written until you confirm the list of files.");
 }
 
+/** Is this one side sealed, by its reference or by the entry's list of sealed sides? */
+export const sealedSide = (b: Pair, side: "a" | "b") => !!b.sealed_sides?.includes(side) || String((side === "a" ? b.claim_a : b.claim_b)?.span ?? "").startsWith("sealed:");
+
 export const isSealed = (b: Pair) => (b.sealed_sides?.length ?? 0) > 0 || [b.claim_a, b.claim_b].some((c) => String(c?.span ?? "").startsWith("sealed:"));
 
 const row = (by: string, change: string, note?: string) => ({ on: today(), by, change, ...(note?.trim() ? { note: note.trim() } : {}) });
@@ -98,6 +101,22 @@ export function planLeaning(pairs: Pair[], id: string, side: "a" | "b" | null, w
 export function planSealedReading(dir: string, e: { id: string; record: string; quote: string; ref: string }, who: string): Plan {
   needCurrentTools(dir);
   return { summary: `Keep a sealed reading of the caption of ${e.record} beside it`, writes: [put(opened({ id: e.id, title: `A caption of ${e.record} and a reading of it`, claim_a: { span: `plate:${e.record}`, quote: e.quote }, claim_b: { span: `sealed:${e.ref}` }, sealed_sides: ["b"], status: "standing", opened_by: who, opened_on: today() }, who, "a reading from a named face, kept by the owner") as Pair)] };
+}
+
+/**
+ * Re-file sealed-reading entries under new random names: the file, the pair's
+ * id and its sealed reference. Nothing else in the entry changes, and the
+ * history says so.
+ */
+export function planRefile(dir: string, pairs: Pair[], moves: { from: string; to: string; ref: string }[], who: string): Plan {
+  needCurrentTools(dir);
+  const writes: Write[] = [];
+  for (const m of moves) {
+    const old = find(pairs, m.from);
+    writes.push({ path: `src/model/both-stand/${m.from}.json`, delete: true });
+    writes.push(put({ ...old, id: m.to, claim_b: { span: `sealed:${m.ref}` }, history: [...(old.history ?? []), row(who, "re-filed under a new random name (listed migration)")] } as Pair));
+  }
+  return { summary: `Re-file ${moves.length} sealed reading${moves.length === 1 ? "" : "s"} under new random names`, writes };
 }
 
 /**
@@ -165,7 +184,8 @@ const places = (n: number) => `${n} other record${n === 1 ? "" : "s"}`;
  */
 export function weightCounts(b: Pair, side: "a" | "b", evidence: EvidenceRow[], textOf: (record: string) => string = () => ""): { agree: number; against: number; copies: number } | null {
   const c = side === "a" ? b.claim_a : b.claim_b;
-  if (String(c.span).startsWith("sealed:")) return null;
+  // One guard for every way a side can be sealed: the reference form, or the entry's own list of sealed sides.
+  if (sealedSide(b, side)) return null;
   const own = c.span.startsWith("plate:") ? c.span.slice(6) : c.span.split("#")[0];
   const on = evidence.filter((e) => e.claim.span === c.span && e.record !== own);
   // Dependence is marked only for identical words (the same text twice is one source) or, later, an owner's declaration. Anything else is "may be dependent" territory and is never decided here.

@@ -1,0 +1,93 @@
+/**
+ * Independent privacy attack, finding 1 (2026-12-18): /desk/api/state handed every
+ * session everything. Each tier now sees only the Both Stand entries
+ * visitors could see. Marker strings planted in an unreleased pair, a sealed
+ * pair and a pair resting on a private record must not appear in a family,
+ * operator, appraiser or paired-phone read.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { box, client, type Box } from "./admin/box.ts";
+import { passkey, passkeySignIn, pairPhone } from "./admin/authenticator.ts";
+import { freshMuseum, tmp } from "./helpers.ts";
+
+process.env.MW_VAULT_FAST = "1";
+const OWNER = "owner passcode ok";
+const M = { privRecord: "ZXQ-PRIVREC-5501", unreleased: "ZXQ-UNRELEASED-5502", sealed: "ZXQ-SEALEDPAIR-5503", history: "ZXQ-HISTORY-5504", citing: "ZXQ-CITING-5505", pubPair: "Public pair stays visible" };
+const write = (dir: string, path: string, data: unknown) => writeFileSync(join(dir, path), JSON.stringify(data, null, 2) + "\n");
+
+describe("every tier's read of the desk hides what the owner keeps private", () => {
+  let b: Box;
+  let dir: string;
+  let owner: ReturnType<typeof client>;
+  const read = async (c: ReturnType<typeof client>) => JSON.stringify((await c.req("state")).body);
+  const login = async (pass: string) => { const c = client(b.url); assert.equal((await c.req("login", { passcode: pass, name: "T" })).status, 200); return c; };
+  const sees = (t: string) => Object.entries(M).filter(([k, v]) => k !== "pubPair" && t.includes(v)).map(([k]) => k);
+
+  before(async () => {
+    dir = freshMuseum("state-tiers");
+    write(dir, "src/model/records/r-0001.json", { id: "r-0001", kind: "document", title: "A public record", held: true, status: "verified", passages: [{ id: "p1", text: "Open words." }] });
+    write(dir, "src/model/records/r-0002.json", { id: "r-0002", kind: "document", title: M.privRecord, held: true, status: "verified", visibility: "private", passages: [{ id: "p1", text: `Words of ${M.privRecord}.` }] });
+    write(dir, "src/model/both-stand/pub.json", { id: "pub", title: M.pubPair, claim_a: { span: "r-0001#p1", quote: "Open" }, claim_b: { span: "r-0001#p1", quote: "words" }, status: "standing", opened_by: "A", opened_on: "2026-12-16", released: true });
+    write(dir, "src/model/both-stand/unrel.json", { id: "unrel", title: M.unreleased, claim_a: { span: "r-0001#p1", quote: "Open" }, claim_b: { span: "r-0001#p1", quote: "words" }, status: "standing", opened_by: "A", opened_on: "2026-12-16", released: false, history: [{ on: "2026-12-16", by: "A", change: "opened", note: M.history }] });
+    write(dir, "src/model/both-stand/seal.json", { id: "seal", title: M.sealed, claim_a: { span: "r-0001#p1", quote: "Open" }, claim_b: { span: "sealed:cr-abcdef123456" }, sealed_sides: ["b"], status: "standing", opened_by: "A", opened_on: "2026-12-16", released: false });
+    write(dir, "src/model/both-stand/onpriv.json", { id: "onpriv", title: "On a private record", claim_a: { span: "r-0001#p1", quote: "Open" }, claim_b: { span: "r-0002#p1", quote: M.privRecord }, status: "standing", opened_by: "A", opened_on: "2026-12-16", released: true });
+    write(dir, "src/data/corrections/c-0001.json", { id: "c-0001", target: "r-0002#p1", kind: "name", proposed_text: M.citing, reason: "x", proposed_by: "machine", date: "2026-12-16", status: "proposed" });
+    const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "pipe" });
+    g("init", "-q"); g("add", "-A"); g("commit", "-qm", "fixture");
+    b = await box(dir, tmp("state-tiers-state"));
+    owner = client(b.url);
+    await owner.req("setup", { code: b.setupCode, passcode: OWNER, name: "Owner" });
+    await owner.req("vault-init", { passcode: OWNER });
+    for (const t of ["family", "appraiser", "operator"]) assert.equal((await owner.req("tier-set", { tier: t, passcode: `${t} passcode ok` })).status, 200);
+  });
+  after(() => b.server.close());
+
+  it("control: the owner at the laptop sees everything", async () => {
+    const t = await read(owner);
+    assert.deepEqual(sees(t).sort(), ["citing", "history", "privRecord", "sealed", "unreleased"].sort());
+    assert.ok(t.includes("onpriv"));
+  });
+  const PAIRS = ["unreleased", "sealed", "history"];
+  for (const tier of ["family", "operator", "appraiser"]) {
+    it(`${tier}: no unreleased or sealed pair, not even its sealed reference (state endpoint bypass)`, async () => {
+      const t = await read(await login(`${tier} passcode ok`));
+      assert.deepEqual(sees(t).filter((k) => PAIRS.includes(k)), [], `${tier} was shown ${sees(t).join(", ")}`);
+      assert.ok(!t.includes("sealed:cr-abcdef123456"));
+    });
+  }
+  it("a released entry resting on a private record is withheld from every limited tier; the private records themselves stay visible to family, operator and phone by design (without photographs or values)", async () => {
+    for (const tier of ["family", "operator"]) {
+      const t = await read(await login(`${tier} passcode ok`));
+      assert.ok(!t.includes("onpriv"), `${tier}: a released pair resting on a private record is withheld`);
+      assert.ok(t.includes(M.privRecord), `${tier} still curates/reads the private records`);
+    }
+  });
+  it("family and operator still see what is released and public", async () => {
+    for (const tier of ["family", "operator"]) {
+      const t = await read(await login(`${tier} passcode ok`));
+      assert.ok(t.includes(M.pubPair), `${tier} sees the released pair`);
+      assert.ok(t.includes("A public record"));
+    }
+  });
+  it("a paired phone gets the same limited read, not the owner's (a device session)", async () => {
+    const named = b.url.replace("127.0.0.1", "localhost");
+    const w = (await owner.req("pair-open", {})).body;
+    const phone = client(named);
+    const key = passkey();
+    const paired = await pairPhone(phone, named, w.code, "Pixel", key);
+    assert.equal(paired.status, 200, JSON.stringify(paired.body));
+    const again = client(named);
+    assert.equal((await passkeySignIn(again, named, key)).status, 200);
+    const s = (await again.req("state")).body;
+    assert.equal(s.device, true);
+    const t = JSON.stringify(s);
+    assert.deepEqual(sees(t).filter((k) => PAIRS.includes(k)), [], `the phone was shown ${sees(t).join(", ")}`);
+    assert.ok(t.includes(M.pubPair));
+    assert.ok(t.includes(M.privRecord), "a paired phone is the owner's own: its private records are its to see");
+    assert.ok(!t.includes("onpriv"));
+  });
+});

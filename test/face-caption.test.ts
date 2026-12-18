@@ -18,7 +18,9 @@ import { box, client, type Box } from "./admin/box.ts";
 import { chromium } from "playwright-core";
 import { executablePath, noBrowser } from "./admin/browser.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
-import { DEMOTE_AFTER, PHRASES, findPhrases, verdicts, readingOf, stopped, emptyCaptions } from "../src/face-caption.ts";
+import { DEMOTE_AFTER, PHRASES, findPhrases, verdicts, readingOf, stopped, emptyCaptions, suggestionId, legacySuggestionId, legacyReadingRef } from "../src/face-caption.ts";
+import { planRefile, type Pair } from "../src/serve/bothstand.ts";
+import { apply } from "../src/serve/actions.ts";
 
 process.env.MW_VAULT_FAST = "1";
 const PASS = "owner passcode ok";
@@ -69,6 +71,26 @@ describe("the phrase finder (synthetic)", () => {
     assert.equal(stopped({ ...c, dismissals: [d("h1"), d("h2")], restored: ["a man|p1"] }).length, 0, "the owner can bring it back");
   });
 });
+
+describe("re-filing entries the first build named by a recomputable hash (listed migration)", () => {
+  it("renames the file, the id and the sealed reference, keeps the rest, and says so in the history", () => {
+    const dir = freshMuseum("refile");
+    writeFileSync(join(dir, "src/model/records/r-0001.json"), JSON.stringify({ id: "r-0001", kind: "document", title: "Log", held: true, status: "verified", passages: [{ id: "p1", text: "a man by the wing" }] }, null, 2) + "\n");
+    const old = { id: "fc-aaaaaaaaaa", title: "A caption of r-1 and a reading of it", claim_a: { span: "r-0001#p1", quote: "a man" }, claim_b: { span: "sealed:cr-bbbbbbbbbbbb" }, sealed_sides: ["b"], status: "standing", opened_by: "A", opened_on: "2026-12-17", released: false, history: [{ on: "2026-12-17", by: "A", change: "opened" }] };
+    writeFileSync(join(dir, "src/model/both-stand/fc-aaaaaaaaaa.json"), JSON.stringify(old, null, 2) + "\n");
+    g0(dir, "init", "-q"); g0(dir, "add", "-A"); g0(dir, "commit", "-qm", "old entry");
+    const done: unknown = apply(dir, planRefile(dir, [old as unknown as Pair], [{ from: "fc-aaaaaaaaaa", to: "fc-111111111111", ref: "cr-2222222222222222" }], "Owner"), "Owner");
+    assert.equal((done as { ok?: boolean }).ok, true, JSON.stringify(done));
+    assert.equal(existsSync(join(dir, "src/model/both-stand/fc-aaaaaaaaaa.json")), false);
+    const n = JSON.parse(readFileSync(join(dir, "src/model/both-stand/fc-111111111111.json"), "utf8"));
+    assert.equal(n.id, "fc-111111111111");
+    assert.equal(n.claim_b.span, "sealed:cr-2222222222222222");
+    assert.deepEqual([n.claim_a, n.sealed_sides, n.released], [old.claim_a, ["b"], false]);
+    assert.match(n.history.at(-1).change, /re-filed under a new random name/);
+  });
+});
+
+const g0 = (dir: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "pipe" });
 
 describe("face-to-caption at the desk: privacy attacks", () => {
   let b: Box;
@@ -155,6 +177,13 @@ describe("face-to-caption at the desk: privacy attacks", () => {
     assert.equal(pairs.length, 1);
     const pair = JSON.parse(readFileSync(join(dir, "src/model/both-stand", pairs[0]), "utf8"));
     assert.match(pair.claim_b.span, /^sealed:cr-[a-z0-9]+$/);
+    // The hash oracle (finding 3): the name in git must not be something a person with the museum's git, a record and a guess of who could recompute.
+    const person = (await c.req("faces")).body.people[0].id;
+    const slot = findPhrases("a man")[0];
+    const guesses = [legacySuggestionId("" + pair.claim_a.span.slice(6), slot, person), s.id, suggestionId("", pair.claim_a.span.slice(6), slot, person)];
+    for (const g of guesses) assert.notEqual(pair.id, g, "the pair's name can be recomputed");
+    for (const g of guesses) assert.notEqual(pair.claim_b.span, `sealed:${legacyReadingRef(g)}`, "the sealed reference can be recomputed");
+    assert.notEqual(pair.id, s.id, "the pair's name is unrelated to the id the desk uses");
     assert.deepEqual(pair.sealed_sides, ["b"]);
     assert.equal(pair.released, false);
     assert.equal(pair.claim_b.quote, undefined);
@@ -242,6 +271,10 @@ describe("face-to-caption at the desk: privacy attacks", () => {
     } finally {
       await browser.close();
     }
+  });
+
+  it("nothing waits to be re-filed in a fresh museum, and the route says so", async () => {
+    assert.equal((await c.req("faces-caption-migrate", {})).status, 409);
   });
 
   it("forgetting the person deletes every reading about them and the name is nowhere afterwards (a name left behind)", async () => {
