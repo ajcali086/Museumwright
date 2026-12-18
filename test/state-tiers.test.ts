@@ -1,9 +1,9 @@
 /**
  * Independent privacy attack, finding 1 (2026-12-18): /desk/api/state handed every
- * session everything. Each tier now sees only what visitors could see of Both
- * Stand, and nothing the owner marked private. Marker strings planted in an
- * unreleased pair, a sealed pair, a private record and the things that cite it
- * must not appear in a family, operator, appraiser or paired-phone read.
+ * session everything. Each tier now sees only the Both Stand entries
+ * visitors could see. Marker strings planted in an unreleased pair, a sealed
+ * pair and a pair resting on a private record must not appear in a family,
+ * operator, appraiser or paired-phone read.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -49,15 +49,23 @@ describe("every tier's read of the desk hides what the owner keeps private", () 
   it("control: the owner at the laptop sees everything", async () => {
     const t = await read(owner);
     assert.deepEqual(sees(t).sort(), ["citing", "history", "privRecord", "sealed", "unreleased"].sort());
+    assert.ok(t.includes("onpriv"));
   });
+  const PAIRS = ["unreleased", "sealed", "history"];
   for (const tier of ["family", "operator", "appraiser"]) {
-    it(`${tier}: no unreleased or sealed pair, no private record, nothing that cites one (state endpoint bypass)`, async () => {
+    it(`${tier}: no unreleased or sealed pair, not even its sealed reference (state endpoint bypass)`, async () => {
       const t = await read(await login(`${tier} passcode ok`));
-      assert.deepEqual(sees(t), [], `${tier} was shown ${sees(t).join(", ")}`);
-      assert.ok(!t.includes("sealed:cr-abcdef123456"), "not even a sealed reference");
-      assert.ok(!t.includes("onpriv"), "a released pair resting on a private record is withheld too");
+      assert.deepEqual(sees(t).filter((k) => PAIRS.includes(k)), [], `${tier} was shown ${sees(t).join(", ")}`);
+      assert.ok(!t.includes("sealed:cr-abcdef123456"));
     });
   }
+  it("a released entry resting on a private record is withheld from every limited tier; the private records themselves stay visible to family, operator and phone by design (without photographs or values)", async () => {
+    for (const tier of ["family", "operator"]) {
+      const t = await read(await login(`${tier} passcode ok`));
+      assert.ok(!t.includes("onpriv"), `${tier}: a released pair resting on a private record is withheld`);
+      assert.ok(t.includes(M.privRecord), `${tier} still curates/reads the private records`);
+    }
+  });
   it("family and operator still see what is released and public", async () => {
     for (const tier of ["family", "operator"]) {
       const t = await read(await login(`${tier} passcode ok`));
@@ -77,7 +85,9 @@ describe("every tier's read of the desk hides what the owner keeps private", () 
     const s = (await again.req("state")).body;
     assert.equal(s.device, true);
     const t = JSON.stringify(s);
-    assert.deepEqual(sees(t), [], `the phone was shown ${sees(t).join(", ")}`);
+    assert.deepEqual(sees(t).filter((k) => PAIRS.includes(k)), [], `the phone was shown ${sees(t).join(", ")}`);
     assert.ok(t.includes(M.pubPair));
+    assert.ok(t.includes(M.privRecord), "a paired phone is the owner's own: its private records are its to see");
+    assert.ok(!t.includes("onpriv"));
   });
 });

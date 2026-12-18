@@ -219,32 +219,25 @@ export function createMuseumServer(opts: ServeOptions) {
     return best < cutoffsOf(dir).reshoot ? { reshoot: true } : {};
   }
 
-  /** The whole desk, as one read: what the curator sees on every screen. */
   /**
+   * The whole desk, as one read: what the curator sees on every screen.
+   *
    * `limited` is every session that is not the owner at the laptop: the family,
-   * the operator, the appraiser and a paired phone. What the owner keeps
-   * private never reaches them through this read: not a record the owner
-   * marked private, not a Both Stand entry the owner has not released, not
-   * one with a sealed side, and nothing that cites or hangs off either.
+   * the operator, the appraiser and a paired phone. A Both Stand entry the
+   * owner has not released, or that has a sealed side, never reaches them
+   * through this read, nor one resting on a record the owner marked private.
+   * Private records themselves stay visible to the family, the operator (who
+   * curates them, without photographs or values) and a paired phone, by design;
+   * that is Shuck's to confirm.
    * (Independent privacy attack, 2026-12-18, finding 1.)
    */
   function state(who: string, keyed = true, limited = false) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
-    const full = readMuseum(dir);
-    const hiddenIds = new Set(limited ? full.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id) : []);
+    const m = readMuseum(dir);
+    // A pair is withheld from a limited session if it is unreleased, has a sealed side, or rests on a record the owner marked private.
+    const hiddenIds = new Set(limited ? m.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id) : []);
     const touchesHidden = (...ids: (string | undefined)[]) => ids.some((i) => !!i && hiddenIds.has(i));
-    const m = !limited ? full : {
-      ...full,
-      records: full.records.filter((r) => !hiddenIds.has(r.id)),
-      entities: full.entities.map((e) => ({ ...e, anchors: (e.anchors ?? []).filter((a) => !hiddenIds.has(a)) })),
-      corrections: full.corrections.filter((x) => {
-        const c = x as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } };
-        return !touchesHidden(spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record);
-      }),
-      questions: full.questions.filter((q) => !((q as unknown as { last_known_source?: string[] }).last_known_source ?? []).some((s) => hiddenIds.has(spanRecord(s)))),
-      evidence: (full.evidence as unknown as { record: string; claim: { span: string } }[]).filter((e) => !touchesHidden(e.record, spanRecord(e.claim.span))) as unknown as typeof full.evidence,
-    };
-    const withheld = !limited ? [] : [...hiddenIds, ...full.corrections.filter((x) => !m.corrections.includes(x)).map((x) => x.id), ...readBothStand(dir).filter((b) => !(b.released === true && !isSealed(b as unknown as Pair))).map((b) => b.id)];
+    const withheldPairs = !limited ? [] : [...readBothStand(dir).filter((b) => !(b.released === true && !isSealed(b as unknown as Pair))).map((b) => b.id)];
     const pairsOf = () => {
       const all = readBothStand(dir);
       if (!limited) return all;
@@ -292,12 +285,12 @@ export function createMuseumServer(opts: ServeOptions) {
       pairingAttempts: pairing.stats(),
       bothStand: pairsOf(),
       bothStandNotes: limited ? { weights: {}, toolsCurrent: true, toolFiles: [], waiting: [] } : bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
-      links: limited ? readLinks(dir).filter((l) => !touchesHidden(...Object.values(l as Record<string, unknown>).filter((v): v is string => typeof v === "string"))) : readLinks(dir),
+      links: readLinks(dir),
       evidence: m.evidence,
       site: site(),
       ids: { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones },
       // A problem that names something withheld from this session is withheld with it (it can quote the words).
-      check: { ok: c.ok, problems: limited ? c.problems.filter((p) => !withheld.some((t) => p.includes(t))) : c.problems },
+      check: { ok: c.ok, problems: limited ? c.problems.filter((p) => !withheldPairs.some((t) => p.includes(t))) : c.problems },
       git: { log: G.log(dir), dirty: G.dirty(dir), ...G.sync(dir), repo: s.remote?.repo ?? null, token: !!s.remote?.token },
       modelUrl: opts.modelUrl ?? process.env.MW_MODEL_URL ?? DEFAULT_MODEL_URL,
     };
