@@ -59,12 +59,25 @@ describe("every tier's read of the desk hides what the owner keeps private", () 
       assert.ok(!t.includes("sealed:cr-abcdef123456"));
     });
   }
-  it("a released entry resting on a private record is withheld from every limited tier; the private records themselves stay visible to family, operator and phone by design (without photographs or values)", async () => {
+  it("private records are the owner's by default: family and operator get none of them, nor what cites them, until the owner allows that way in (private records to other tiers)", async () => {
     for (const tier of ["family", "operator"]) {
       const t = await read(await login(`${tier} passcode ok`));
-      assert.ok(!t.includes("onpriv"), `${tier}: a released pair resting on a private record is withheld`);
-      assert.ok(t.includes(M.privRecord), `${tier} still curates/reads the private records`);
+      assert.deepEqual(sees(t), [], `${tier} was shown ${sees(t).join(", ")}`);
+      assert.ok(!t.includes("onpriv"));
     }
+  });
+  it("the owner can allow a way in, which then sees the records (not the unreleased entries), and take it back; no one else can change it", async () => {
+    assert.equal((await owner.req("register-private-share", { tier: "family", on: true })).status, 200);
+    const fam = await login("family passcode ok");
+    const t = await read(fam);
+    assert.ok(t.includes(M.privRecord), "allowed: the family reads the private record");
+    assert.deepEqual(sees(t).filter((k) => ["unreleased", "sealed", "history"].includes(k)), [], "but never an unreleased entry");
+    assert.equal((await owner.req("register-private-share", { tier: "family", on: false })).status, 200);
+    assert.ok(!(await read(fam)).includes(M.privRecord), "taken back");
+    const op = await login("operator passcode ok");
+    assert.ok((await op.req("register-private-share", { tier: "operator", on: true })).status >= 400, "an operator can't allow itself");
+    assert.ok((await fam.req("register-private-share", { tier: "family", on: true })).status >= 400);
+    assert.ok(!(await read(op)).includes(M.privRecord));
   });
   it("family and operator still see what is released and public", async () => {
     for (const tier of ["family", "operator"]) {
@@ -88,6 +101,5 @@ describe("every tier's read of the desk hides what the owner keeps private", () 
     assert.deepEqual(sees(t).filter((k) => PAIRS.includes(k)), [], `the phone was shown ${sees(t).join(", ")}`);
     assert.ok(t.includes(M.pubPair));
     assert.ok(t.includes(M.privRecord), "a paired phone is the owner's own: its private records are its to see");
-    assert.ok(!t.includes("onpriv"));
   });
 });

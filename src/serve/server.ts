@@ -48,8 +48,10 @@ import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
 import { agenda, bothStandNotes, isSealed, planBelieved, planRefile, planSealedReading, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
+import { readBothStandGit } from "./kinds.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
+import { describeSealed, misplaced, pairKey as pairKeyHeld, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { anyWithheld, describeWithheld, repoVisibility, withheld } from "./withheld.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
@@ -231,13 +233,25 @@ export function createMuseumServer(opts: ServeOptions) {
    * that is Shuck's to confirm.
    * (Independent privacy attack, 2026-12-18, finding 1.)
    */
-  function state(who: string, keyed = true, limited = false) {
+  function state(who: string, keyed = true, limited = false, seesPrivate = true) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
-    const m = readMuseum(dir);
-    // A pair is withheld from a limited session if it is unreleased, has a sealed side, or rests on a record the owner marked private.
-    const hiddenIds = new Set(limited ? m.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id) : []);
+    const full = readMuseum(dir);
+    // Records the owner marked private are the owner's: another way in sees them only when the owner has allowed that tier.
+    const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id));
+    const m = !hiddenIds.size ? full : {
+      ...full,
+      records: full.records.filter((r) => !hiddenIds.has(r.id)),
+      entities: full.entities.map((e) => ({ ...e, anchors: (e.anchors ?? []).filter((a) => !hiddenIds.has(a)) })),
+      corrections: full.corrections.filter((x) => {
+        const c = x as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } };
+        return ![spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record].some((i) => !!i && hiddenIds.has(i));
+      }),
+      questions: full.questions.filter((q) => !((q as unknown as { last_known_source?: string[] }).last_known_source ?? []).some((s) => hiddenIds.has(spanRecord(s)))),
+      evidence: (full.evidence as unknown as { record: string; claim: { span: string } }[]).filter((e) => !hiddenIds.has(e.record) && !hiddenIds.has(spanRecord(e.claim.span))) as unknown as typeof full.evidence,
+    };
+    // A pair is withheld from a limited session if it is unreleased, has a sealed side, or rests on a record this session may not see.
     const touchesHidden = (...ids: (string | undefined)[]) => ids.some((i) => !!i && hiddenIds.has(i));
-    const withheldPairs = !limited ? [] : [...readBothStand(dir).filter((b) => !(b.released === true && !isSealed(b as unknown as Pair))).map((b) => b.id)];
+    const withheldPairs = !limited ? [] : [...readBothStand(dir).filter((b) => !(b.released === true && !isSealed(b as unknown as Pair))).map((b) => b.id), ...hiddenIds];
     const pairsOf = () => {
       const all = readBothStand(dir);
       if (!limited) return all;
@@ -284,6 +298,7 @@ export function createMuseumServer(opts: ServeOptions) {
       questions: m.questions,
       pairingAttempts: pairing.stats(),
       bothStand: pairsOf(),
+      sealedMove: limited || !seesPrivate ? undefined : { canSeal: vaultExists(dir), waiting: misplaced(dir, readBothStandGit(dir) as never).map((e) => e.id) },
       bothStandNotes: limited ? { weights: {}, toolsCurrent: true, toolFiles: [], waiting: [] } : bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
       links: readLinks(dir),
       evidence: m.evidence,
@@ -314,8 +329,13 @@ export function createMuseumServer(opts: ServeOptions) {
 
   /** A plan, previewed or kept. */
   function planned(plan: Plan, preview: boolean, who: string) {
-    if (preview) return { preview: true, summary: plan.summary, diff: diffOf(dir, plan) };
-    return apply(dir, plan, who);
+    // Private Both Stand entries are sealed, not committed: split the plan, commit the public part, then seal.
+    const routed = routePairs(dir, plan);
+    if (preview) return { preview: true, summary: plan.summary, diff: [...diffOf(dir, routed.git), ...describeSealed(routed.sealed)] };
+    if (!routed.git.writes.length) { writeSealed(dir, routed.sealed); return { ok: true as const, commit: undefined, summary: plan.summary }; }
+    const r = apply(dir, routed.git, who);
+    if (r.ok) writeSealed(dir, routed.sealed);
+    return r;
   }
 
   /** OCR an older version left in item records in the clear is sealed out of them (no key needed), committed, and noted in the audit log: no values. */
@@ -487,7 +507,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (tier === "owner") return true;
     if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
     if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
-    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-migrate|tools-update|both-stand-agenda)/.test(path);
+    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-seal-move|both-stand-migrate|tools-update|both-stand-agenda)/.test(path);
   }
 
 
@@ -772,7 +792,7 @@ export function createMuseumServer(opts: ServeOptions) {
 
   /** The vault and the register: opened with the key this session holds, every act on the audit log. */
   function registerRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
-    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf", "passcode-change", "vault-rotate", "pair-open", "pair-close", "devices", "device-revoke", "session-key"];
+    const route = ["vault", "vault-init", "tier-set", "register-private-share", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf", "passcode-change", "vault-rotate", "pair-open", "pair-close", "devices", "device-revoke", "session-key"];
     if (!route.includes(path)) return undefined;
     return (async () => {
       needMuseum();
@@ -783,7 +803,7 @@ export function createMuseumServer(opts: ServeOptions) {
         return k;
       };
       const logged = (action: string, item?: string, field?: string) => audit(dir, { who, tier, action, item, field });
-      if (desk.deviceOf(token) && ["pair-open", "tier-set", "device-revoke", "vault-rotate", "passcode-change"].includes(path)) throw new DeskError(403, "That is done at the desk with your passcode, not from a phone.");
+      if (desk.deviceOf(token) && ["pair-open", "tier-set", "register-private-share", "device-revoke", "vault-rotate", "passcode-change"].includes(path)) throw new DeskError(403, "That is done at the desk with your passcode, not from a phone.");
       if (path === "vault" && method === "GET")
         return send(res, 200, { present: vaultExists(dir), unlocked: !!desk.key(token), tier, tiers: { family: desk.read().tiers?.family ? "set" : "unset", appraiser: desk.read().tiers?.appraiser ? "set" : "unset", operator: desk.read().tiers?.operator ? "set" : "unset" }, bind: bindNote });
       if (path === "lock" && method === "POST") {
@@ -891,6 +911,13 @@ export function createMuseumServer(opts: ServeOptions) {
             // (rotateNow already closed any pairing window)
             logged("device-revoked", dev.id);
             return send(res, 200, { ok: true });
+          }
+          if (path === "register-private-share") {
+            const t = str(b.tier, "the way in");
+            if (t !== "family" && t !== "operator") throw new DeskError(400, "Family or operator.");
+            desk.write({ ...desk.read(), privateFor: { ...(desk.read().privateFor ?? {}), [t]: b.on === true } });
+            logged("private-share", undefined, `${t}:${b.on === true ? "on" : "off"}`);
+            return send(res, 200, { ok: true, privateFor: desk.read().privateFor ?? {} });
           }
           if (path === "tier-set") {
             const t = str(b.tier, "the way in");
@@ -1113,7 +1140,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const m = readMuseum(dir);
       return send(res, 200, { ok: true, ...agenda(readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }) });
     }
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), tier !== "owner" || !!desk.deviceOf(token)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(clientOf(req)), pack: packFor(dir), vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), tier !== "owner" || !!desk.deviceOf(token), tier === "owner" || (tier === "family" || tier === "operator" ? desk.read().privateFor?.[tier] === true : false)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(clientOf(req)), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
@@ -1317,6 +1344,15 @@ export function createMuseumServer(opts: ServeOptions) {
           case "settle":
             needMuseum();
             return planned(planSettle(dir, str(b.id, "the entry"), str(b.note, "a note"), who, b.resolution === "evidence" ? "evidence" : "decision", Array.isArray(b.cites) ? (b.cites as { span: string; quote: string }[]) : []), preview, who);
+          case "both-stand-seal-move": {
+            needMuseum();
+            // Entries that are private but still sit in git move into sealed storage, listed first, only when the owner confirms.
+            if (!pairKeyHeld()) throw new DeskError(423, "Sign in with the owner passcode at the laptop to move entries into sealed storage.");
+            const waiting = misplaced(dir, readBothStandGit(dir) as never);
+            if (!waiting.length) throw new DeskError(409, "Nothing is waiting to be moved.");
+            const plan: Plan = { summary: `Move ${waiting.length} private Both Stand entr${waiting.length === 1 ? "y" : "ies"} out of the museum's files into sealed storage. Earlier commits in the museum's history, and any copy already pushed or exported, still hold what was there before; that cannot be undone from here.`, writes: waiting.map((e) => ({ path: `src/model/both-stand/${e.id}.json`, after: JSON.stringify(e, null, 2) + "\n" })) };
+            return planned(plan, preview, who);
+          }
           case "both-stand-release":
             needMuseum();
             return planned(planRelease(dir, readBothStand(dir) as unknown as Pair[], str(b.id, "the entry"), b.released === true, who), preview, who);
@@ -1458,7 +1494,12 @@ export function createMuseumServer(opts: ServeOptions) {
     try {
       if (path === "/desk") return res.writeHead(301, { location: "/desk/" }).end();
       if (path === "/desk/ca.crt" && opts.tls) return void res.writeHead(200, { "content-type": "application/x-x509-ca-cert", "content-disposition": 'attachment; filename="museumwright-local-ca.crt"' }).end(opts.tls.ca);
-      if (path.startsWith("/desk/api/")) return await withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length)));
+      if (path.startsWith("/desk/api/")) {
+        // Only the owner at the laptop can open a sealed Both Stand entry; every other session reads git alone.
+        const t = cookie(req);
+        const pairKey = t && desk.tier(t) === "owner" && !desk.deviceOf(t) && vaultExists(dir) ? desk.key(t) : undefined;
+        return await withPairKey(pairKey, () => withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length))));
+      }
       if (path.startsWith("/desk/"))
         return serveFile(res, DESK_DIR, path.slice("/desk/".length) || "index.html", {
           "content-security-policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'",

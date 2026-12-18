@@ -1220,6 +1220,9 @@ function registerDesk() {
     });
     tiers.append(f);
   }
+  const shared = S.privateFor ?? {};
+  tiers.append(h("h3", {}, "Records you mark private"), h("p", { class: "meta" }, "By default only you see them. Tick a way in to let it see the records you marked private (their photographs, words and values stay sealed from anyone without the key)."),
+    ...[["family", "Family or executor"], ["operator", "Operator"]].map(([tier, label]) => h("label", { class: "check" }, h("input", { type: "checkbox", id: `private-for-${tier}`, checked: shared[tier] === true, onchange: async (e) => { const r = await call("register-private-share", { tier, on: e.target.checked }); say(r.ok === false ? r : { ok: true, summary: `${label} ${e.target.checked ? "can now see" : "no longer sees"} your private records.` }); } }), ` ${label} may see them`)));
   out.push(tiers, h("div", { class: "card" }, h("h2", {}, "This desk"), h("p", { class: "meta" }, "It listens on this computer only. To let a phone in, restart it with  mw desk --host 0.0.0.0  and only on a network you trust. It locks itself after 15 minutes idle."),
     h("button", { type: "button", onclick: async () => { await call("lock", {}); S = null; await refresh(); } }, "Lock now"), passcodeForm(), rotateForm()), recoverBox);
   const log = h("div", { class: "card" }, h("h2", {}, "Access log"), h("p", { class: "meta" }, "Who did what, and when. It never records a value."));
@@ -1293,6 +1296,14 @@ function bothStand() {
       h("h2", {}, "Update the museum's tools"),
       h("p", {}, `This museum's publishing tools are older than the desk's (${notes.toolFiles.length} file${notes.toolFiles.length === 1 ? "" : "s"} differ). Until they are updated, no new Both Stand entry can be written, because an older tool would publish it. Nothing changes until you confirm the list.`),
       h("div", { class: "actions" }, h("button", { type: "button", id: "bs-tools-go", onclick: (e) => previewThenWrite(slot, "tools-update", {}, e.currentTarget) }, "Show the files…")), slot));
+  }
+  const mv = S.sealedMove;
+  if (mv && mv.canSeal && mv.waiting.length) {
+    const slot = h("div");
+    panels.push(h("section", { class: "panel", id: "bs-seal" },
+      h("h2", {}, "Move private entries into sealed storage"),
+      h("p", {}, `${mv.waiting.length} private entr${mv.waiting.length === 1 ? "y is" : "ies are"} still kept in the museum's files, where a copy, export or push would carry ${mv.waiting.length === 1 ? "it" : "them"}. Moving ${mv.waiting.length === 1 ? "it" : "them"} seals ${mv.waiting.length === 1 ? "it" : "them"} with the rest of your private material. Earlier saved versions in the museum's history, and anything already pushed or exported, still hold what was there before; this cannot reach those. Nothing moves until you confirm the list.`),
+      h("div", { class: "actions" }, h("button", { type: "button", id: "bs-seal-go", onclick: (e) => previewThenWrite(slot, "both-stand-seal-move", {}, e.currentTarget) }, "Show the list…")), slot));
   }
   if (notes.waiting.length && notes.toolsCurrent) {
     const slot = h("div");
