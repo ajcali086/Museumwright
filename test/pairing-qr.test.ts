@@ -51,7 +51,7 @@ describe("QR pairing and the unpaired-phone card, in Chromium", { skip: noBrowse
   let b: Box;
   let browser: Browser;
   before(async () => {
-    b = await box(freshMuseum("pqr"), tmp("pqr-state"), { clientOf: (req) => String(req.headers["x-test-client"] ?? req.socket.remoteAddress) });
+    b = await box(freshMuseum("pqr"), tmp("pqr-state"), { clientOf: (req) => String(req.headers["x-test-client"] ?? req.socket.remoteAddress), thisComputer: (req) => !req.headers["x-test-client"] });
     const c = client(b.url);
     await c.req("setup", { code: b.setupCode, passcode: PASS, name: "Owner" });
     await c.req("vault-init", { passcode: PASS });
