@@ -232,6 +232,8 @@ export function loadModel(base: URL) {
     corrections: files.corrections.map((f) => f.data),
     evidence: readJson<EvidenceLink[]>(base, "src/model/evidence.json", []),
     bothStand: files.bothStand.map((f) => f.data),
+    /** Proposals kept into sealed storage (private Both Stand entries live outside git): their ids only, no entry id, no title. */
+    sealedKept: readJson<string[]>(base, "src/model/sealed-kept.json", []),
     links: readJson<RecordLink[]>(base, "src/model/links.json", []),
     sequences: readJson<Sequences | null>(base, "meta/sequences.json", null),
     tombstones: readJson<Tombstone[] | null>(base, "meta/tombstones.json", null),

@@ -23,7 +23,7 @@ import type { Learn } from "../lexicon.ts";
 import { slugify } from "../util.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { needCurrentTools, opened, planSettleV2 } from "./bothstand.ts";
-import { readSealedEntries } from "./sealedpairs.ts";
+import { canSeal, readSealedEntries } from "./sealedpairs.ts";
 import { join } from "node:path";
 
 type Cite = { span: string; quote: string };
@@ -93,7 +93,8 @@ export function planKeepContradiction(dir: string, id: string, title: string, wh
   for (let i = 2; taken.has(bid); i++) bid = `${base}-${i}`;
   const [a, b] = c.cites!;
   const entry = opened({ id: bid, title: t, claim_a: a, claim_b: b, status: "standing", opened_by: who, opened_on: today(), from_proposal: c.id }, who, `Kept from ${c.id}; private until you release it.`);
-  return { summary: `Both stand: ${t} (from ${c.id})`, writes: [{ path: `src/model/both-stand/${bid}.json`, after: body(entry) }, accepted(c, who)] };
+  // A private entry's title never goes into a commit message: the history is carried by a push and by an export (MW-OVS-010).
+  return { summary: canSeal(dir) ? `Both stand: a private entry (from ${c.id})` : `Both stand: ${t} (from ${c.id})`, writes: [{ path: `src/model/both-stand/${bid}.json`, after: body(entry) }, accepted(c, who)] };
 }
 
 export type QuestionFields = { title?: string; what_we_know?: string; what_we_dont?: string; what_might_answer_it?: string; evidence_needed?: string };
