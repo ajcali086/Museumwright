@@ -22,6 +22,7 @@ import type { Plan, Write } from "./actions.ts";
 
 const GIT = "src/model/both-stand";
 const SEALED = "private/both-stand";
+const KEPT = "src/model/sealed-kept.json";
 const keyOf = new AsyncLocalStorage<Buffer | undefined>();
 
 /** Run `fn` with the vault key of the owner at the laptop (or none). Only that session can read or write sealed entries. */
@@ -73,6 +74,15 @@ export function routePairs(dir: string, plan: Plan): { git: Plan; sealed: { put:
       put.push(entry);
       if (existsSync(join(dir, w.path))) out.push({ path: w.path, delete: true }); // it was in git: it leaves
     }
+  }
+  // The proposals kept into sealed storage are listed in git (ids only) so the museum's check can see a kept contradiction is carried.
+  const proposals = put.map((e) => e.from_proposal).filter((x): x is string => typeof x === "string");
+  if (proposals.length) {
+    const f = join(dir, KEPT);
+    let have: string[] = [];
+    try { have = JSON.parse(readFileSync(f, "utf8")); } catch { /* none yet */ }
+    const next = [...new Set([...have, ...proposals])].sort();
+    if (JSON.stringify(next) !== JSON.stringify(have)) out.push({ path: KEPT, after: JSON.stringify(next, null, 2) + "\n" });
   }
   return { git: { ...plan, writes: out }, sealed: { put, drop } };
 }

@@ -321,7 +321,7 @@ export const checks: Check[] = [
             ...(k === "contradiction"
               ? [
                   ...fail(cites.length === 2 && cites[0].span + cites[0].quote !== cites[1].span + cites[1].quote, `${c.id}: a contradiction is two claims, each cited`),
-                  ...(kept ? fail(m.bothStand.some((b) => b.from_proposal === c.id), `${c.id}: kept, but no Both Stand entry carries it`) : []),
+                  ...(kept ? fail(m.bothStand.some((b) => b.from_proposal === c.id) || m.sealedKept.includes(c.id), `${c.id}: kept, but no Both Stand entry carries it`) : []),
                 ]
               : []),
             ...(k === "question"
