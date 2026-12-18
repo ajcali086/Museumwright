@@ -23,6 +23,7 @@ import type { Learn } from "../lexicon.ts";
 import { slugify } from "../util.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { needCurrentTools, opened, planSettleV2 } from "./bothstand.ts";
+import { readSealedEntries } from "./sealedpairs.ts";
 import { join } from "node:path";
 
 type Cite = { span: string; quote: string };
@@ -57,6 +58,14 @@ function guard(m: Museum, c: Proposal) {
 
 /** Both Stand entries on disk (the desk reads them; museum.ts doesn't need them). */
 export function readBothStand(dir: string): { id: string; title: string; status: string; [k: string]: unknown }[] {
+  // What is in git, and (for the owner at the laptop, who holds the key) what is sealed. Nobody else is handed a sealed entry.
+  const sealed = readSealedEntries(dir) as unknown as { id: string; title: string; status: string; [k: string]: unknown }[];
+  const ids = new Set(sealed.map((e) => e.id));
+  return [...readBothStandGit(dir).filter((b) => !ids.has(b.id)), ...sealed].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Only what git holds: the public entries, and any private ones not yet moved into sealed storage. */
+export function readBothStandGit(dir: string): { id: string; title: string; status: string; [k: string]: unknown }[] {
   const folder = join(dir, "src/model/both-stand");
   return existsSync(folder)
     ? readdirSync(folder)

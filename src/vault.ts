@@ -277,7 +277,7 @@ export function readAudit(dir: string): { entries: AuditEntry[]; intact: boolean
 /* ── the encrypted backup ────────────────────────────────────────── */
 
 const MAGIC = "MWBACKUP1\n";
-const PARTS = ["private/media", "private/ocr", "private/faces", "private/register", "private/audit.log"];
+const PARTS = ["private/media", "private/ocr", "private/faces", "private/both-stand", "private/register", "private/audit.log"];
 
 function filesUnder(dir: string, rel: string): string[] {
   const p = join(dir, rel);

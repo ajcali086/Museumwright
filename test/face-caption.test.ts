@@ -101,7 +101,9 @@ describe("face-to-caption at the desk: privacy attacks", () => {
   const captions = ["a man", "a man and a boy", "the boy on the left", "a man", "an older woman"];
   const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "pipe", encoding: "utf8" });
   const recordOf = (h: string) => { const d = join(dir, "src/model/records"); for (const f of readdirSync(d).filter((x) => x.endsWith(".json"))) { const r = JSON.parse(readFileSync(join(d, f), "utf8")); if ((r.source?.bytes_hashes ?? []).some((x: string) => x.replace(/^sha256:/, "") === h)) return { file: join(d, f), r }; } throw new Error("no record"); };
-  const pairFiles = () => readdirSync(join(dir, "src/model/both-stand")).filter((x) => x.endsWith(".json"));
+  /** The pair is sealed: it is not in git at all. Only the owner's own session reads it back. */
+  const gitPairFiles = () => (existsSync(join(dir, "src/model/both-stand")) ? readdirSync(join(dir, "src/model/both-stand")).filter((x) => x.endsWith(".json")) : []);
+  const sealedPairs = async () => ((await c.req("state")).body.bothStand ?? []) as { id: string; [k: string]: any }[];
   const walk = (d: string): string[] => readdirSync(d).flatMap((n) => (n === ".git" ? [] : statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]));
   /** Every byte a stranger with the disk could read: working files and every git object, uncompressed. */
   const everyByte = (): string[] => {
@@ -173,9 +175,10 @@ describe("face-to-caption at the desk: privacy attacks", () => {
     assert.equal(r.body.ok, true, JSON.stringify(r.body));
     kept = s.id;
     assert.deepEqual(captionFiles(), before, "no record's caption changed");
-    const pairs = pairFiles();
+    assert.deepEqual(gitPairFiles(), [], "the pair is not a file in git");
+    const pairs = await sealedPairs();
     assert.equal(pairs.length, 1);
-    const pair = JSON.parse(readFileSync(join(dir, "src/model/both-stand", pairs[0]), "utf8"));
+    const pair = pairs[0] as any;
     assert.match(pair.claim_b.span, /^sealed:cr-[a-z0-9]+$/);
     // The hash oracle (finding 3): the name in git must not be something a person with the museum's git, a record and a guess of who could recompute.
     const person = (await c.req("faces")).body.people[0].id;
@@ -192,7 +195,7 @@ describe("face-to-caption at the desk: privacy attacks", () => {
     assert.equal(g("status", "--porcelain").trim(), "");
     const rel = await c.req("both-stand-release", { id: pair.id, released: true });
     assert.equal(rel.status, 409, "a face-fed entry can't be released: its sealed side is never public");
-    assert.equal(JSON.parse(readFileSync(join(dir, "src/model/both-stand", pairs[0]), "utf8")).released, false);
+    assert.equal((await sealedPairs())[0].released, false);
   });
 
   it("the name and the embedding are in no working file and no git object (a name in git)", () => {
@@ -211,7 +214,7 @@ describe("face-to-caption at the desk: privacy attacks", () => {
     const state = JSON.stringify((await c.req("state")).body);
     assert.ok(!state.includes(NAME), "the name is in /state");
     assert.ok(!state.includes("0.7391"));
-    const pair = JSON.parse(readFileSync(join(dir, "src/model/both-stand", pairFiles()[0]), "utf8"));
+    const pair = (await sealedPairs())[0];
     assert.ok(state.includes(pair.id), "the entry is listed");
     const audit = readFileSync(join(dir, "private/audit.log"), "latin1");
     assert.ok(!audit.includes(NAME));
@@ -282,7 +285,7 @@ describe("face-to-caption at the desk: privacy attacks", () => {
     assert.equal((await c.req("faces-forget", { id: person, embeddings: true })).body.ok, true);
     const v = await list();
     assert.deepEqual([v.suggestions.length, v.dismissed.length, (v.kept ?? []).length], [0, 0, 0]);
-    const pair = JSON.parse(readFileSync(join(dir, "src/model/both-stand", pairFiles()[0]), "utf8"));
+    const pair = (await sealedPairs())[0];
     assert.match(pair.claim_b.span, /^sealed:/, "the entry stays, its sealed side unread");
     noMarker("after forget", everyByte());
   });

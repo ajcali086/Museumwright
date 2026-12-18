@@ -48,8 +48,10 @@ import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
 import { agenda, bothStandNotes, isSealed, planBelieved, planRefile, planSealedReading, planLeaning, planMigration, planReopen, planRelease, planToolsUpdate, type Pair } from "./bothstand.ts";
+import { readBothStandGit } from "./kinds.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
+import { describeSealed, misplaced, pairKey as pairKeyHeld, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { anyWithheld, describeWithheld, repoVisibility, withheld } from "./withheld.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
@@ -296,6 +298,7 @@ export function createMuseumServer(opts: ServeOptions) {
       questions: m.questions,
       pairingAttempts: pairing.stats(),
       bothStand: pairsOf(),
+      sealedMove: limited || !seesPrivate ? undefined : { canSeal: vaultExists(dir), waiting: misplaced(dir, readBothStandGit(dir) as never).map((e) => e.id) },
       bothStandNotes: limited ? { weights: {}, toolsCurrent: true, toolFiles: [], waiting: [] } : bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
       links: readLinks(dir),
       evidence: m.evidence,
@@ -326,8 +329,13 @@ export function createMuseumServer(opts: ServeOptions) {
 
   /** A plan, previewed or kept. */
   function planned(plan: Plan, preview: boolean, who: string) {
-    if (preview) return { preview: true, summary: plan.summary, diff: diffOf(dir, plan) };
-    return apply(dir, plan, who);
+    // Private Both Stand entries are sealed, not committed: split the plan, commit the public part, then seal.
+    const routed = routePairs(dir, plan);
+    if (preview) return { preview: true, summary: plan.summary, diff: [...diffOf(dir, routed.git), ...describeSealed(routed.sealed)] };
+    if (!routed.git.writes.length) { writeSealed(dir, routed.sealed); return { ok: true as const, commit: undefined, summary: plan.summary }; }
+    const r = apply(dir, routed.git, who);
+    if (r.ok) writeSealed(dir, routed.sealed);
+    return r;
   }
 
   /** OCR an older version left in item records in the clear is sealed out of them (no key needed), committed, and noted in the audit log: no values. */
@@ -499,7 +507,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (tier === "owner") return true;
     if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
     if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
-    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-migrate|tools-update|both-stand-agenda)/.test(path);
+    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-seal-move|both-stand-migrate|tools-update|both-stand-agenda)/.test(path);
   }
 
 
@@ -1336,6 +1344,15 @@ export function createMuseumServer(opts: ServeOptions) {
           case "settle":
             needMuseum();
             return planned(planSettle(dir, str(b.id, "the entry"), str(b.note, "a note"), who, b.resolution === "evidence" ? "evidence" : "decision", Array.isArray(b.cites) ? (b.cites as { span: string; quote: string }[]) : []), preview, who);
+          case "both-stand-seal-move": {
+            needMuseum();
+            // Entries that are private but still sit in git move into sealed storage, listed first, only when the owner confirms.
+            if (!pairKeyHeld()) throw new DeskError(423, "Sign in with the owner passcode at the laptop to move entries into sealed storage.");
+            const waiting = misplaced(dir, readBothStandGit(dir) as never);
+            if (!waiting.length) throw new DeskError(409, "Nothing is waiting to be moved.");
+            const plan: Plan = { summary: `Move ${waiting.length} private Both Stand entr${waiting.length === 1 ? "y" : "ies"} out of the museum's files into sealed storage. Earlier commits in the museum's history, and any copy already pushed or exported, still hold what was there before; that cannot be undone from here.`, writes: waiting.map((e) => ({ path: `src/model/both-stand/${e.id}.json`, after: JSON.stringify(e, null, 2) + "\n" })) };
+            return planned(plan, preview, who);
+          }
           case "both-stand-release":
             needMuseum();
             return planned(planRelease(dir, readBothStand(dir) as unknown as Pair[], str(b.id, "the entry"), b.released === true, who), preview, who);
@@ -1477,7 +1494,12 @@ export function createMuseumServer(opts: ServeOptions) {
     try {
       if (path === "/desk") return res.writeHead(301, { location: "/desk/" }).end();
       if (path === "/desk/ca.crt" && opts.tls) return void res.writeHead(200, { "content-type": "application/x-x509-ca-cert", "content-disposition": 'attachment; filename="museumwright-local-ca.crt"' }).end(opts.tls.ca);
-      if (path.startsWith("/desk/api/")) return await withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length)));
+      if (path.startsWith("/desk/api/")) {
+        // Only the owner at the laptop can open a sealed Both Stand entry; every other session reads git alone.
+        const t = cookie(req);
+        const pairKey = t && desk.tier(t) === "owner" && !desk.deviceOf(t) && vaultExists(dir) ? desk.key(t) : undefined;
+        return await withPairKey(pairKey, () => withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length))));
+      }
       if (path.startsWith("/desk/"))
         return serveFile(res, DESK_DIR, path.slice("/desk/".length) || "index.html", {
           "content-security-policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'",
