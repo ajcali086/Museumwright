@@ -12,6 +12,7 @@
  * The older names stay for scripts: init, batch, serve. Every flag has a
  * default; `mw <command> --help` shows examples first.
  */
+import { anyWithheld, describeWithheld, repoVisibility, withheld } from "./serve/withheld.ts";
 import { ocrAvailable } from "./ocr.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statfsSync } from "node:fs";
@@ -38,7 +39,7 @@ type Command = {
   run: (pos: string[], flags: Flags) => Promise<number>;
 };
 
-const BOOLEAN = new Set(["synthetic", "help", "yes", "verbose", "propose", "commit", "print-data", "no-browser", "at-login", "no-update-check"]);
+const BOOLEAN = new Set(["synthetic", "help", "yes", "verbose", "propose", "commit", "print-data", "no-browser", "at-login", "no-update-check", "private-ok"]);
 
 function parseArgs(argv: string[]) {
   const pos: string[] = [];
@@ -429,9 +430,18 @@ const COMMANDS: Record<string, Command> = {
     summary: "trade commits with GitHub",
     usage: "mw sync",
     examples: ["mw sync", "mw sync --museum ../mill-museum"],
-    options: [["--museum <folder>", "the museum (default: this folder)"]],
+    options: [["--museum <folder>", "the museum (default: this folder)"], ["--private-ok", "send even though it can't be told whether the repository is private"]],
     run: async (_pos, flags) => {
       const dir = museumHere(flags);
+      const guard = async () => {
+        // MW-OVS-007: what the owner keeps private never goes to a public repository.
+        const w = withheld(dir);
+        if (!anyWithheld(w)) return;
+        const origin = G.git(dir, ["remote", "get-url", "origin"]).out;
+        const seen = (process.env.MW_REPO_VISIBILITY_FOR_TESTS as "public" | "private" | "unknown" | undefined) ?? (await repoVisibility(origin));
+        if (seen === "public") throw new Plain(`${origin} is a public repository, and this museum holds ${describeWithheld(w)}. Nothing was sent.\n  Make the repository private, or release or remove those first.`);
+        if (seen === "unknown" && !flags["private-ok"]) throw new Plain(`Can't tell whether ${origin} is private, and this museum holds ${describeWithheld(w)}. Nothing was sent.\n  If it is private:  mw sync --private-ok`);
+      };
       if (!G.isRepo(dir)) throw new Plain("This museum has no git history yet.\n  Start one:  git init -b main && git add -A && git commit -m \"The museum\"");
       const remote = G.git(dir, ["remote", "get-url", "origin"]);
       if (!remote.ok) throw new Plain("No GitHub repository is set for this museum.\n  Set one:  git remote add origin https://github.com/you/mill-museum.git");
@@ -441,6 +451,7 @@ const COMMANDS: Record<string, Command> = {
       const fetched = G.fetchRemote(dir);
       if (!fetched.ok) {
         if (/couldn't find remote ref|not found|does not appear/i.test(fetched.out) && !/Could not resolve|unable to access/i.test(fetched.out)) {
+          await guard();
           const pushed = G.git(dir, ["push", "-q", "-u", "origin", "main"]);
           if (!pushed.ok) throw new Plain(`GitHub didn't take the museum:\n  ${pushed.out.split("\n").join("\n  ")}`);
           console.log(`✓ Sent the museum to ${remote.out} (it was empty there).`);
@@ -465,6 +476,7 @@ const COMMANDS: Record<string, Command> = {
         return c.ok ? 0 : 1;
       }
       if (ahead) {
+        await guard();
         const r = G.git(dir, ["push", "-q", "origin", "main"]);
         if (!r.ok) throw new Plain(`GitHub didn't take the commits:\n  ${r.out.split("\n").join("\n  ")}`);
         G.fetchRemote(dir);

@@ -12,6 +12,7 @@
  * the museum's own check:model and committed to its git history on the box.
  * Offline, nothing is lost; online, the same commits go to GitHub.
  */
+import { networkInterfaces } from "node:os";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { createServer as createHttp, type IncomingMessage, type ServerResponse } from "node:http";
@@ -89,7 +90,7 @@ const TYPES: Record<string, string> = {
   ".log": "text/plain; charset=utf-8",
 };
 
-export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string; /** Set by the packaged app: where its data is, phone access, stop, backup now. */ app?: AppHooks; /** Tests only: how the visibility of the GitHub repository is read. */ repoVisibility?: (repo: string) => Promise<"public" | "private" | "unknown">; /** The phone setup page, when the program runs one: where it is and the certificate fingerprint a phone must match before it installs anything. */ bootstrap?: () => { url: string; fingerprint: string; https: string } | undefined };
+export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string; /** Set by the packaged app: where its data is, phone access, stop, backup now. */ app?: AppHooks; /** Tests only: whether a request comes from the computer this runs on. */ thisComputer?: (req: IncomingMessage) => boolean; /** Tests only: how the visibility of the GitHub repository is read. */ repoVisibility?: (repo: string) => Promise<"public" | "private" | "unknown">; /** The phone setup page, when the program runs one: where it is and the certificate fingerprint a phone must match before it installs anything. */ bootstrap?: () => { url: string; fingerprint: string; https: string } | undefined };
 
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
@@ -116,6 +117,14 @@ export function createMuseumServer(opts: ServeOptions) {
     if (!rpId || /^[\d.]+$/.test(rpId) || rpId.includes(":")) throw new DeskError(400, "A phone can only use a passkey with the box's name (such as mill.local), not a number. Open the desk by its name.");
     return { rpId, origin: `${opts.tls ? "https" : "http"}://${host}` };
   };
+  /** MW-OVS-006: "the owner at the laptop" is a person on this computer, not anyone who knows the owner passcode. Loopback or one of this computer's own addresses. */
+  const ownAddresses = () => new Set(Object.values(networkInterfaces()).flatMap((l) => (l ?? []).map((i) => i.address)));
+  const fromThisComputer = (req: IncomingMessage) => {
+    if (opts.thisComputer) return opts.thisComputer(req);
+    const a = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+    return a === "127.0.0.1" || a === "::1" || ownAddresses().has(a);
+  };
+  const atLaptop = (req: IncomingMessage, token: string | undefined, tier: string) => tier === "owner" && !(token && desk.deviceOf(token)) && fromThisComputer(req);
   const loopback = (req: IncomingMessage) => ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
   /** DNS rebinding: a page on an attacker's name can reach this port from the owner's own browser, and its Host and Origin then agree with each other. So the Host must be a name this box answers to: an address (no name to rebind), localhost, the box's own name, this computer's name, or the public address it was told. */
   const hostServed = (req: IncomingMessage) => {
@@ -306,7 +315,7 @@ export function createMuseumServer(opts: ServeOptions) {
       ids: { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones },
       // A problem that names something withheld from this session is withheld with it (it can quote the words).
       check: { ok: c.ok, problems: limited ? c.problems.filter((p) => !withheldPairs.some((t) => p.includes(t))) : c.problems },
-      git: { log: G.log(dir), dirty: G.dirty(dir), ...G.sync(dir), repo: s.remote?.repo ?? null, token: !!s.remote?.token },
+      git: { log: limited ? G.log(dir).map(({ hash, author, date }) => ({ hash, author, date, subject: "A saved change" })) : G.log(dir), dirty: limited ? [] : G.dirty(dir), ...G.sync(dir), repo: s.remote?.repo ?? null, token: !!s.remote?.token },
       modelUrl: opts.modelUrl ?? process.env.MW_MODEL_URL ?? DEFAULT_MODEL_URL,
     };
   }
@@ -406,7 +415,7 @@ export function createMuseumServer(opts: ServeOptions) {
   async function appStatus(req: IncomingMessage) {
     const a = opts.app;
     if (!a) return { ok: true, app: false };
-    const here = loopback(req);
+    const here = fromThisComputer(req);
     const model = await modelNow();
     return {
       ok: true,
@@ -437,7 +446,7 @@ export function createMuseumServer(opts: ServeOptions) {
   async function appRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string) {
     const a = opts.app;
     if (!a) throw new DeskError(404, "This desk isn't running in the packaged app.");
-    if (tier !== "owner" || desk.deviceOf(token)) throw new DeskError(403, "That is done at the desk on the laptop, by the owner.");
+    if (!atLaptop(req, token, tier)) throw new DeskError(403, "That is done at the desk on the laptop, by the owner.");
     const note = (action: string) => {
       if (vaultExists(dir)) audit(dir, { who, tier, action });
     };
@@ -532,7 +541,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (!path.startsWith("faces")) return undefined;
     return (async () => {
       needMuseum();
-      if (tier !== "owner" || desk.deviceOf(token)) throw new DeskError(403, "People in photographs are the owner's, at the desk.");
+      if (!atLaptop(req, token, tier)) throw new DeskError(403, "People in photographs are the owner's, at the desk.");
       const k = desk.key(token);
       if (!k) throw new DeskError(423, vaultExists(dir) ? "Sign in with the owner passcode to see the people in your photographs." : "Turn on the private register first: faces are kept sealed in it.");
       const logged = (action: string) => audit(dir, { who, tier, action });
@@ -1096,11 +1105,11 @@ export function createMuseumServer(opts: ServeOptions) {
     if (path === "first-run" && method === "GET") {
       // Only the packaged app has a wizard; the setup code is handed to the wizard on this computer alone, and only before the first passcode.
       const a = opts.app;
-      return send(res, 200, { ok: true, app: !!a, configured: desk.configured, museum: isMuseum(dir), ...(a ? { boxName: a.boxName, version: a.version, warnings: a.warnings(), ocr: a.ocr(), git: a.git(), dataDir: loopback(req) ? a.dataDir : undefined } : {}), model: a ? "model" in (await modelNow()) : undefined });
+      return send(res, 200, { ok: true, app: !!a, configured: desk.configured, museum: isMuseum(dir), ...(a ? { boxName: a.boxName, version: a.version, warnings: a.warnings(), ocr: a.ocr(), git: a.git(), dataDir: fromThisComputer(req) ? a.dataDir : undefined } : {}), model: a ? "model" in (await modelNow()) : undefined });
     }
     if (path === "first-run" && method === "POST") {
       const a = opts.app;
-      if (!a || !loopback(req)) throw new DeskError(403, "The first-run wizard runs on the computer that hosts the archive.");
+      if (!a || !fromThisComputer(req)) throw new DeskError(403, "The first-run wizard runs on the computer that hosts the archive.");
       if (desk.configured) throw new DeskError(409, "This archive is already set up. Sign in.");
       const b = await readJson(req);
       const title = str(b.title, "a name for the collection").trim();
@@ -1136,11 +1145,11 @@ export function createMuseumServer(opts: ServeOptions) {
 
     if (path === "both-stand-agenda" && method === "GET") {
       needMuseum();
-      if (tier !== "owner" || desk.deviceOf(token)) throw new DeskError(403, "The list of disagreements is the owner's, at the desk.");
+      if (!atLaptop(req, token, tier)) throw new DeskError(403, "The list of disagreements is the owner's, at the desk.");
       const m = readMuseum(dir);
       return send(res, 200, { ok: true, ...agenda(readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }) });
     }
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), tier !== "owner" || !!desk.deviceOf(token), tier === "owner" || (tier === "family" || tier === "operator" ? desk.read().privateFor?.[tier] === true : false)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(clientOf(req)), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), !atLaptop(req, token, tier), tier === "owner" || (tier === "family" || tier === "operator" ? desk.read().privateFor?.[tier] === true : false)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: fromThisComputer(req), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
@@ -1163,7 +1172,7 @@ export function createMuseumServer(opts: ServeOptions) {
       res.writeHead(200, { "content-type": "application/gzip", "content-disposition": `attachment; filename="${slug}-${G.log(dir, 1)[0].hash}.tar.gz"` });
       // The owner's own copy is everything; any other session, or the owner asking for a shareable one, gets it without what is kept private.
       const w = withheld(dir);
-      const shareable = tier !== "owner" || !!desk.deviceOf(token) || new URL(req.url ?? "", "http://x").searchParams.get("shareable") === "1";
+      const shareable = !atLaptop(req, token, tier) || new URL(req.url ?? "", "http://x").searchParams.get("shareable") === "1";
       return res.end(G.archive(dir, shareable ? [...w.pairs, ...w.records] : []));
     }
     if (path === "upload" && method === "POST") {
@@ -1497,7 +1506,7 @@ export function createMuseumServer(opts: ServeOptions) {
       if (path.startsWith("/desk/api/")) {
         // Only the owner at the laptop can open a sealed Both Stand entry; every other session reads git alone.
         const t = cookie(req);
-        const pairKey = t && desk.tier(t) === "owner" && !desk.deviceOf(t) && vaultExists(dir) ? desk.key(t) : undefined;
+        const pairKey = t && atLaptop(req, t, desk.tier(t) ?? "") && vaultExists(dir) ? desk.key(t) : undefined;
         return await withPairKey(pairKey, () => withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length))));
       }
       if (path.startsWith("/desk/"))
