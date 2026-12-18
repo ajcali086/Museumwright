@@ -68,6 +68,9 @@ body.plain { background: var(--paper); }
 
 .card { background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: 1rem; margin: 0 0 1rem; }
 .card > h2:first-child, .card > h1:first-child { margin-top: 0; }
+/* People: the cards fill the page instead of one narrow column. */
+#people { display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: 0 1rem; align-items: start; }
+#people > :not(.card[data-person]) { grid-column: 1 / -1; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
 form .field, .field { display: block; margin: 0 0 0.75rem; }
 .field > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 0.2rem; }

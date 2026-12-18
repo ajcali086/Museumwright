@@ -15,6 +15,12 @@ let lastLog = null; // the last pull or intake's run log, kept across re-renders
 
 /* ── small things ─────────────────────────────────────────────── */
 
+// A conditional child that is null must draw nothing, wherever it is placed: the DOM would print the word "null" (seen on People and Both Stand).
+for (const m of ["replaceChildren", "append", "prepend"]) {
+  const native = Element.prototype[m];
+  Element.prototype[m] = function (...nodes) { return native.apply(this, nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false)); };
+}
+
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -1223,7 +1229,7 @@ function registerDesk() {
   const shared = S.privateFor ?? {};
   tiers.append(h("h3", {}, "Records you mark private"), h("p", { class: "meta" }, "By default only you see them. Tick a way in to let it see the records you marked private (their photographs, words and values stay sealed from anyone without the key)."),
     ...[["family", "Family or executor"], ["operator", "Operator"]].map(([tier, label]) => h("label", { class: "check" }, h("input", { type: "checkbox", id: `private-for-${tier}`, checked: shared[tier] === true, onchange: async (e) => { const r = await call("register-private-share", { tier, on: e.target.checked }); say(r.ok === false ? r : { ok: true, summary: `${label} ${e.target.checked ? "can now see" : "no longer sees"} your private records.` }); } }), ` ${label} may see them`)));
-  out.push(tiers, h("div", { class: "card" }, h("h2", {}, "This desk"), h("p", { class: "meta" }, "It listens on this computer only. To let a phone in, restart it with  mw desk --host 0.0.0.0  and only on a network you trust. It locks itself after 15 minutes idle."),
+  out.push(tiers, h("div", { class: "card" }, h("h2", {}, "This desk"), h("p", { class: "meta" }, APP ? (APP.phone ? "Phone access is on, so this desk answers other devices on your Wi-Fi network, and anyone there can reach the sign-in page. You turn it off on the Status page." : "Phone access is off, so this desk answers this computer only. You turn it on from the Status or Phones page.") : "It listens on this computer only. To let a phone in, restart it with  mw desk --host 0.0.0.0  and only on a network you trust.", " It locks itself after 15 minutes idle."),
     h("button", { type: "button", onclick: async () => { await call("lock", {}); S = null; await refresh(); } }, "Lock now"), passcodeForm(), rotateForm()), recoverBox);
   const log = h("div", { class: "card" }, h("h2", {}, "Access log"), h("p", { class: "meta" }, "Who did what, and when. It never records a value."));
   out.push(log);
@@ -1527,6 +1533,7 @@ function entities(slug) {
             h("td", {}, h("a", { href: `#/entities/${e.slug}` }, e.label)), h("td", {}, e.kind),
             h("td", {}, (e.anchors ?? []).map((id, i) => [i ? ", " : "", h("a", { class: "mono", href: `#/records/${id}` }, id)]))))))
       : h("p", { class: "quiet" }, "None yet. An entity is a name kept from the queue, anchored to the record that spells it."),
+    h("p", { class: "meta", id: "entity-accounting" }, `${S.records.length - S.unanchored.length} of ${S.records.length} records have a name anchored to them${S.unanchored.length ? `; the other ${S.unanchored.length} are listed below with the reason: no name has been kept from them yet` : ""}.`),
     h("h2", {}, `Naming nothing yet (${S.unanchored.length})`),
     h("p", { class: "meta" }, "Records no entity is anchored to: the next work."),
     S.unanchored.length ? h("ul", {}, S.unanchored.map((id) => h("li", {}, h("a", { href: `#/records/${id}` }, byId.get(id)?.title ?? id), " ", h("span", { class: "meta mono" }, id)))) : h("p", { class: "quiet" }, "Every record names something."),
@@ -1874,6 +1881,7 @@ async function refresh(go = true) {
   else render();
 }
 
+let renderedKey = null;
 function render() {
   if (!S) return;
   document.getElementById("bar").hidden = !S.museum;
@@ -1900,7 +1908,11 @@ function render() {
   for (const a of document.querySelectorAll("#nav a")) a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   const screens = { status: statusScreen, phones: phonesDesk, people: peopleDesk, pair: pairScreen, collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
   const nodes = (S.tier === "appraiser" ? appraiserDesk : screens[tab] ?? (S.collector ? collection : queue))(arg);
+  // Drawing the same screen again (after a save, a tap, a refresh) keeps the place you were reading.
+  const keep = renderedKey === location.hash ? window.scrollY : 0;
   view.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
+  if (keep) window.scrollTo(0, keep);
+  renderedKey = location.hash;
   unpairedCard(tab);
   document.title = `${({ "both-stand": "Both Stand", ids: "IDs & export", sync: "GitHub", people: "People", queue: "Queue", status: "Status", phones: "Phones" })[tab] ?? `${tab[0].toUpperCase()}${tab.slice(1)}`} · ${S.museum.title} · Desk`;
 }
