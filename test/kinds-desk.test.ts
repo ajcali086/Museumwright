@@ -195,6 +195,16 @@ describe("proposal kinds at the desk, in Chromium", { skip: noBrowser }, () => {
 
     await page.goto(`${b.url}/desk/#/both-stand`);
     await page.getByRole("heading", { name: "Born in 1917, or 1919?" }).waitFor();
+    // A conditional part that is absent must draw nothing, not the word "null" (Shuck's desk test, 2026-12-18).
+    assert.doesNotMatch(await page.locator("main").innerText(), /null/, "Both Stand screen");
+    await page.goto(`${b.url}/desk/#/people`);
+    await page.getByRole("heading", { name: "People in photographs" }).waitFor();
+    await page.waitForTimeout(600);
+    assert.doesNotMatch(await page.locator("main").innerText(), /null/, "People screen");
+    // The cause: the DOM prints a null child as the word "null". The desk's own page must not.
+    assert.equal(await page.evaluate(() => { const d = document.createElement("div"); d.replaceChildren("a", null as never, [null, "b"] as never, undefined as never); d.append(null as never); return d.textContent; }), "ab", "null children draw nothing");
+    await page.goto(`${b.url}/desk/#/both-stand`);
+    await page.getByRole("heading", { name: "Born in 1917, or 1919?" }).waitFor();
     const visitor = await browser.newPage();
     await visitor.goto(`${b.url}/#/both-stand`);
     assert.ok(!(await visitor.locator("main").innerText()).includes("Born in 1917, or 1919?"), "private until released");
