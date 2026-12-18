@@ -20,6 +20,8 @@ export type DeskState = {
   passcode?: { salt: string; hash: string };
   /** The other ways in, one passcode each: family or executor, appraiser, operator. The owner's is `passcode`. */
   tiers?: Partial<Record<"family" | "appraiser" | "operator", { salt: string; hash: string }>>;
+  /** Which other ways in may see the records the owner marked private. Default: none. */
+  privateFor?: { family?: boolean; operator?: boolean };
   /** The GitHub side, when the web is there: owner/name (or any git URL) and a token. */
   remote?: { repo: string; token?: string };
 };

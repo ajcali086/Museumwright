@@ -1220,6 +1220,9 @@ function registerDesk() {
     });
     tiers.append(f);
   }
+  const shared = S.privateFor ?? {};
+  tiers.append(h("h3", {}, "Records you mark private"), h("p", { class: "meta" }, "By default only you see them. Tick a way in to let it see the records you marked private (their photographs, words and values stay sealed from anyone without the key)."),
+    ...[["family", "Family or executor"], ["operator", "Operator"]].map(([tier, label]) => h("label", { class: "check" }, h("input", { type: "checkbox", id: `private-for-${tier}`, checked: shared[tier] === true, onchange: async (e) => { const r = await call("register-private-share", { tier, on: e.target.checked }); say(r.ok === false ? r : { ok: true, summary: `${label} ${e.target.checked ? "can now see" : "no longer sees"} your private records.` }); } }), ` ${label} may see them`)));
   out.push(tiers, h("div", { class: "card" }, h("h2", {}, "This desk"), h("p", { class: "meta" }, "It listens on this computer only. To let a phone in, restart it with  mw desk --host 0.0.0.0  and only on a network you trust. It locks itself after 15 minutes idle."),
     h("button", { type: "button", onclick: async () => { await call("lock", {}); S = null; await refresh(); } }, "Lock now"), passcodeForm(), rotateForm()), recoverBox);
   const log = h("div", { class: "card" }, h("h2", {}, "Access log"), h("p", { class: "meta" }, "Who did what, and when. It never records a value."));

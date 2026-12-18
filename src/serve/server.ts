@@ -231,13 +231,25 @@ export function createMuseumServer(opts: ServeOptions) {
    * that is Shuck's to confirm.
    * (Independent privacy attack, 2026-12-18, finding 1.)
    */
-  function state(who: string, keyed = true, limited = false) {
+  function state(who: string, keyed = true, limited = false, seesPrivate = true) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
-    const m = readMuseum(dir);
-    // A pair is withheld from a limited session if it is unreleased, has a sealed side, or rests on a record the owner marked private.
-    const hiddenIds = new Set(limited ? m.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id) : []);
+    const full = readMuseum(dir);
+    // Records the owner marked private are the owner's: another way in sees them only when the owner has allowed that tier.
+    const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id));
+    const m = !hiddenIds.size ? full : {
+      ...full,
+      records: full.records.filter((r) => !hiddenIds.has(r.id)),
+      entities: full.entities.map((e) => ({ ...e, anchors: (e.anchors ?? []).filter((a) => !hiddenIds.has(a)) })),
+      corrections: full.corrections.filter((x) => {
+        const c = x as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } };
+        return ![spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record].some((i) => !!i && hiddenIds.has(i));
+      }),
+      questions: full.questions.filter((q) => !((q as unknown as { last_known_source?: string[] }).last_known_source ?? []).some((s) => hiddenIds.has(spanRecord(s)))),
+      evidence: (full.evidence as unknown as { record: string; claim: { span: string } }[]).filter((e) => !hiddenIds.has(e.record) && !hiddenIds.has(spanRecord(e.claim.span))) as unknown as typeof full.evidence,
+    };
+    // A pair is withheld from a limited session if it is unreleased, has a sealed side, or rests on a record this session may not see.
     const touchesHidden = (...ids: (string | undefined)[]) => ids.some((i) => !!i && hiddenIds.has(i));
-    const withheldPairs = !limited ? [] : [...readBothStand(dir).filter((b) => !(b.released === true && !isSealed(b as unknown as Pair))).map((b) => b.id)];
+    const withheldPairs = !limited ? [] : [...readBothStand(dir).filter((b) => !(b.released === true && !isSealed(b as unknown as Pair))).map((b) => b.id), ...hiddenIds];
     const pairsOf = () => {
       const all = readBothStand(dir);
       if (!limited) return all;
@@ -772,7 +784,7 @@ export function createMuseumServer(opts: ServeOptions) {
 
   /** The vault and the register: opened with the key this session holds, every act on the audit log. */
   function registerRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
-    const route = ["vault", "vault-init", "tier-set", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf", "passcode-change", "vault-rotate", "pair-open", "pair-close", "devices", "device-revoke", "session-key"];
+    const route = ["vault", "vault-init", "tier-set", "register-private-share", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf", "passcode-change", "vault-rotate", "pair-open", "pair-close", "devices", "device-revoke", "session-key"];
     if (!route.includes(path)) return undefined;
     return (async () => {
       needMuseum();
@@ -783,7 +795,7 @@ export function createMuseumServer(opts: ServeOptions) {
         return k;
       };
       const logged = (action: string, item?: string, field?: string) => audit(dir, { who, tier, action, item, field });
-      if (desk.deviceOf(token) && ["pair-open", "tier-set", "device-revoke", "vault-rotate", "passcode-change"].includes(path)) throw new DeskError(403, "That is done at the desk with your passcode, not from a phone.");
+      if (desk.deviceOf(token) && ["pair-open", "tier-set", "register-private-share", "device-revoke", "vault-rotate", "passcode-change"].includes(path)) throw new DeskError(403, "That is done at the desk with your passcode, not from a phone.");
       if (path === "vault" && method === "GET")
         return send(res, 200, { present: vaultExists(dir), unlocked: !!desk.key(token), tier, tiers: { family: desk.read().tiers?.family ? "set" : "unset", appraiser: desk.read().tiers?.appraiser ? "set" : "unset", operator: desk.read().tiers?.operator ? "set" : "unset" }, bind: bindNote });
       if (path === "lock" && method === "POST") {
@@ -891,6 +903,13 @@ export function createMuseumServer(opts: ServeOptions) {
             // (rotateNow already closed any pairing window)
             logged("device-revoked", dev.id);
             return send(res, 200, { ok: true });
+          }
+          if (path === "register-private-share") {
+            const t = str(b.tier, "the way in");
+            if (t !== "family" && t !== "operator") throw new DeskError(400, "Family or operator.");
+            desk.write({ ...desk.read(), privateFor: { ...(desk.read().privateFor ?? {}), [t]: b.on === true } });
+            logged("private-share", undefined, `${t}:${b.on === true ? "on" : "off"}`);
+            return send(res, 200, { ok: true, privateFor: desk.read().privateFor ?? {} });
           }
           if (path === "tier-set") {
             const t = str(b.tier, "the way in");
@@ -1113,7 +1132,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const m = readMuseum(dir);
       return send(res, 200, { ok: true, ...agenda(readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }) });
     }
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), tier !== "owner" || !!desk.deviceOf(token)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(clientOf(req)), pack: packFor(dir), vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), tier !== "owner" || !!desk.deviceOf(token), tier === "owner" || (tier === "family" || tier === "operator" ? desk.read().privateFor?.[tier] === true : false)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(clientOf(req)), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";

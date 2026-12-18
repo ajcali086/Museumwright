@@ -146,6 +146,7 @@ describe("sealed OCR at the desk: tiers, leaks, audit, backup", () => {
     const fam = await as("family passcode ok", "Anna");
     const op = await as("operator passcode ok", "Op");
     const app = await as("appraiser passcode ok", "Val");
+    for (const tier of ["family", "operator"]) assert.equal((await owner.req("register-private-share", { tier, on: true })).status, 200, "the owner allows this way in to see private records");
     const seen = async (x: ReturnType<typeof client>) => JSON.stringify((await x.req("state")).body);
     assert.ok((await seen(owner)).includes(MARK), "the owner sees the words");
     assert.ok((await seen(fam)).includes(MARK), "the family sees the words");
