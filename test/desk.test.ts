@@ -111,6 +111,22 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
     assert.ok((await page.locator("article.row .name").allInnerTexts()).includes(name));
   });
 
+  it("keeps several names in one go, saying what it will do first (the designer's review: bulk keep)", async () => {
+    await nav(/Queue/).click();
+    await page.getByRole("heading", { name: "Queue" }).waitFor();
+    await page.getByRole("button", { name: /Waiting/ }).click();
+    await page.locator("#queue-kind").selectOption("name");
+    await page.locator("#select-all").check();
+    assert.equal(await page.locator("#bulk-keep").isDisabled(), false);
+    await page.locator("#bulk-keep").click();
+    const go = page.getByRole("button", { name: /^Keep \d+ as new entit/ });
+    await go.waitFor();
+    const n = Number(/Keep (\d+)/.exec(await go.innerText())![1]);
+    assert.ok(n >= 1);
+    await go.click();
+    await page.locator("#notice.ok", { hasText: new RegExp(`Kept ${n} name`) }).waitFor({ timeout: 60_000 });
+  });
+
   it("takes in a phone's photo with a note", async () => {
     await nav(/Add/).click();
     await page.getByRole("heading", { name: "Add to the archive" }).waitFor();

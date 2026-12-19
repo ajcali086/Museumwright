@@ -10,6 +10,9 @@ const view = document.getElementById("view");
 const notice = document.getElementById("notice");
 let S = null; // the last state read
 let queueFilter = "proposed";
+let queueSearch = "";
+let queueKind = "";
+let queueGroup = "none";
 let APP = null; // the packaged app's status, when this desk is its own
 let lastLog = null; // the last pull or intake's run log, kept across re-renders
 
@@ -272,14 +275,64 @@ function queue() {
   const selected = new Set();
   const holdBtn = h("button", { type: "button", id: "bulk-hold", disabled: true, onclick: (e) => selected.size && previewThenWrite(bulkSlot, "decide", { ids: [...selected], status: "held" }, e.currentTarget) }, "Hold back");
   const rejectBtn = h("button", { type: "button", class: "danger", id: "bulk-reject", disabled: true, onclick: (e) => selected.size && previewThenWrite(bulkSlot, "decide", { ids: [...selected], status: "rejected" }, e.currentTarget) }, "Reject");
-  const syncBulk = () => { holdBtn.disabled = rejectBtn.disabled = !selected.size; holdBtn.textContent = selected.size ? `Hold back ${selected.size}` : "Hold back"; rejectBtn.textContent = selected.size ? `Reject ${selected.size}` : "Reject"; };
-  const bulk = h("div", { class: "actions" }, holdBtn, rejectBtn);
+  const syncBulk = () => { holdBtn.disabled = rejectBtn.disabled = !selected.size; holdBtn.textContent = selected.size ? `Hold back ${selected.size}` : "Hold back"; keepBtn.disabled = !rows.some((q) => selected.has(q.id) && q.kind === "name" && q.holds && q.status === "proposed"); keepBtn.textContent = selected.size ? `Keep names (${rows.filter((q) => selected.has(q.id) && q.kind === "name" && q.holds && q.status === "proposed").length})` : "Keep names"; rejectBtn.textContent = selected.size ? `Reject ${selected.size}` : "Reject"; };
+  const keepBtn = h("button", { type: "button", class: "primary", id: "bulk-keep", disabled: true, onclick: () => bulkKeepNames() }, "Keep names");
+  const selAll = h("input", { type: "checkbox", id: "select-all", "aria-label": "Select every row shown" });
+  const count = h("span", { class: "meta", id: "queue-shown" });
+  const bulk = h("div", { class: "bulkbar", id: "bulk-bar" }, h("label", { class: "check" }, selAll, "Select all shown"), count, h("span", { class: "actions" }, keepBtn, holdBtn, rejectBtn));
+  /** Keep every selected name that holds as a new entity of its proposed kind, one at a time, saying what was skipped. Names spelled the same as one already taken are left for you to merge by hand. */
+  const bulkKeepNames = async () => {
+    const picked = rows.filter((q) => selected.has(q.id) && q.kind === "name" && q.holds && q.status === "proposed");
+    const seen = new Set(S.entities.flatMap((e) => [e.label, ...(e.aliases ?? []).map((a) => a.name)]).map((x) => x.toLowerCase()));
+    const todo = [], skipped = [];
+    for (const q of picked) { const k = q.proposed_text.toLowerCase(); if (seen.has(k)) skipped.push(q); else { seen.add(k); todo.push(q); } }
+    bulkSlot.replaceChildren();
+    if (!todo.length) return bulkSlot.append(h("div", { class: "refusal" }, "Nothing selected can be kept in one go: bulk keep takes names that hold, are waiting, and aren't spelled like one the museum already has. Keep those one at a time."));
+    const go = h("button", { type: "button", class: "primary", onclick: async () => {
+      go.disabled = true; let done = 0, failed = "";
+      for (const q of todo) {
+        const r = await call("keep", { id: q.id, as: { mode: "new", label: q.proposed_text, kind: q.entity_kind ?? "person" } });
+        if (r.ok === false) { failed = `${q.proposed_text}: ${r.refusal}`; break; }
+        done++;
+      }
+      say(failed ? { ok: false, refusal: `Kept ${done} of ${todo.length}. Stopped at ${failed}` } : { ok: true, summary: `Kept ${done} name${done === 1 ? "" : "s"} as new entities.${skipped.length ? ` ${skipped.length} left for you: spelled like one the museum already has.` : ""}` });
+      await refresh();
+    } }, `Keep ${todo.length} as new entit${todo.length === 1 ? "y" : "ies"}`);
+    bulkSlot.append(h("p", { class: "meta" }, `${todo.length} name${todo.length === 1 ? "" : "s"} will be kept, each as a new entity of the kind noticed (${[...new Set(todo.map((q) => q.entity_kind ?? "person"))].join(", ")}), each its own entry in the museum's history.${skipped.length ? ` ${skipped.length} skipped: already spelled that way in the museum.` : ""}`), h("ul", {}, todo.slice(0, 12).map((q) => h("li", {}, q.proposed_text)), todo.length > 12 ? h("li", {}, `and ${todo.length - 12} more`) : null), go, " ", h("button", { type: "button", onclick: () => bulkSlot.replaceChildren() }, "Cancel"));
+  };
+  const keyOf = (q) => q.kind ?? "text";
+  const textOf = (q) => [q.proposed_text, q.span?.text, q.reason, q.span?.recordTitle, q.span?.record, q.id, q.entity_kind, (q.cites ?? []).map((c) => c.quote)].flat().filter(Boolean).join(" ").toLowerCase();
+  const search = h("input", { type: "search", id: "queue-search", placeholder: "Search the queue", "aria-label": "Search the queue", value: queueSearch, oninput: (e) => { queueSearch = e.target.value; applyFilter(); } });
+  const kinds = [...new Set(rows.map(keyOf))];
+  const kindSel = h("select", { id: "queue-kind", "aria-label": "Show one kind", onchange: (e) => { queueKind = e.target.value; applyFilter(); } },
+    h("option", { value: "" }, `All kinds (${rows.length})`), kinds.map((k) => h("option", { value: k, selected: k === queueKind }, `${KIND_WORDS[k] ?? k} (${rows.filter((q) => keyOf(q) === k).length})`)));
+  const groupSel = h("select", { id: "queue-group", "aria-label": "Group by", onchange: (e) => { queueGroup = e.target.value; render(); } },
+    [["none", "No grouping"], ["kind", "Group by kind"], ["record", "Group by record"]].map(([v, t]) => h("option", { value: v, selected: v === queueGroup }, t)));
+  const tools = h("div", { class: "queue-tools" }, search, kindSel, groupSel);
+  const applyFilter = () => {
+    const needle = queueSearch.trim().toLowerCase();
+    let shown = 0;
+    for (const a of document.querySelectorAll("#queue-list article.row")) {
+      const ok = (!needle || a.dataset.text.includes(needle)) && (!queueKind || a.dataset.kind === queueKind);
+      a.hidden = !ok;
+      if (ok) shown++;
+      else { const cb = a.querySelector("input[type=checkbox]"); if (cb?.checked) { cb.checked = false; selected.delete(a.id); } }
+    }
+    for (const g of document.querySelectorAll("#queue-list .qgroup")) g.hidden = ![...g.querySelectorAll("article.row")].some((a) => !a.hidden);
+    count.textContent = `${shown} of ${rows.length} shown`;
+    selAll.checked = false;
+    syncBulk();
+  };
+  selAll.addEventListener("change", () => {
+    for (const a of document.querySelectorAll("#queue-list article.row:not([hidden])")) { const cb = a.querySelector("input[type=checkbox]"); if (cb) { cb.checked = selAll.checked; selAll.checked ? selected.add(a.id) : selected.delete(a.id); } }
+    syncBulk();
+  });
   const list = rows.map((q) => {
     const slot = h("div");
     const box = h("input", { type: "checkbox", "aria-label": `Select ${q.proposed_text}`, onchange: (e) => { e.target.checked ? selected.add(q.id) : selected.delete(q.id); syncBulk(); } });
     const open = q.status === "proposed" || q.status === "held";
     const src = q.source ?? {};
-    return h("article", { class: "row", id: q.id },
+    return h("article", { class: "row", id: q.id, "data-text": textOf(q), "data-kind": keyOf(q) },
       open ? box : h("span"),
       h("div", {},
         h("div", {}, h("span", { class: "name" }, q.proposed_text), q.entity_kind ? h("span", { class: "chip" }, q.entity_kind) : null, h("span", { class: "chip", "data-kind": q.kind ?? "text" }, KIND_WORDS[q.kind ?? "text"] ?? q.kind),
@@ -321,8 +374,19 @@ function queue() {
     facesNote(),
     h("p", { class: "quiet" }, "What the machine noticed, each cited in the words that say it: names, contradictions, questions, gaps, duplicates, links; and corrections to the text. The machine proposes; you keep or hold back. Nothing here reaches the museum's visitors."),
     tabs,
+    rows.length ? tools : null,
     queueFilter === "decided" || !rows.length ? null : [bulk, bulkSlot],
-    rows.length ? list : h("p", { class: "quiet" }, queueFilter === "proposed" ? "Nothing is waiting. Add a page or files, with names proposed, to fill the queue." : "Nothing here."),
+    rows.length ? (() => {
+      const box = h("div", { id: "queue-list" });
+      if (queueGroup === "none") box.append(...list);
+      else {
+        const label = (q) => queueGroup === "kind" ? (KIND_WORDS[keyOf(q)] ?? keyOf(q)) : (q.span?.recordTitle ?? q.span?.record ?? (q.cites?.[0]?.recordTitle ?? q.cites?.[0]?.record) ?? "Other");
+        const names = [...new Set(rows.map(label))].sort((a, b) => a.localeCompare(b));
+        for (const n of names) box.append(h("section", { class: "qgroup" }, h("h3", {}, `${n} (${rows.filter((q) => label(q) === n).length})`), ...list.filter((_, i) => label(rows[i]) === n)));
+      }
+      queueMicrotask(applyFilter);
+      return box;
+    })() : h("p", { class: "quiet" }, queueFilter === "proposed" ? "Nothing is waiting. Add a page or files, with names proposed, to fill the queue." : "Nothing here."),
   ];
 }
 
