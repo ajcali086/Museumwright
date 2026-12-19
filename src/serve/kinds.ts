@@ -21,6 +21,7 @@ import { packFor } from "../pack.ts";
 import { slipOf, teach } from "./lexhooks.ts";
 import type { Learn } from "../lexicon.ts";
 import { slugify } from "../util.ts";
+import { newEntryId } from "./sealedpairs.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { needCurrentTools, opened, planSettleV2 } from "./bothstand.ts";
 import { canSeal, readSealedEntries } from "./sealedpairs.ts";
@@ -88,9 +89,9 @@ export function planKeepContradiction(dir: string, id: string, title: string, wh
   needCurrentTools(dir);
   const t = title.trim() || c.proposed_text;
   const taken = new Set(readBothStand(dir).map((b) => b.id));
-  const base = slugify(t).slice(0, 60).replace(/-+$/, "") || "both-stand";
-  let bid = base;
-  for (let i = 2; taken.has(bid); i++) bid = `${base}-${i}`;
+  // The entry's name is random, never made from its title: a file name or id must not say what the entry is about.
+  let bid = newEntryId();
+  while (taken.has(bid)) bid = newEntryId();
   const [a, b] = c.cites!;
   const entry = opened({ id: bid, title: t, claim_a: a, claim_b: b, status: "standing", opened_by: who, opened_on: today(), from_proposal: c.id }, who, `Kept from ${c.id}; private until you release it.`);
   // A private entry's title never goes into a commit message: the history is carried by a push and by an export (MW-OVS-010).

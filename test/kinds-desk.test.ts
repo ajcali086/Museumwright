@@ -24,6 +24,7 @@ describe("proposal kinds at the desk", () => {
   let site: Awaited<ReturnType<typeof serve>>;
   let model: Awaited<ReturnType<typeof stubModel>>;
   const root = tmp("kinds-desk");
+  let eid = "";
   const of = async (kind: string) => (await c.req("state")).body.queue.find((q: { kind: string; status: string }) => q.kind === kind);
 
   before(async () => {
@@ -58,16 +59,18 @@ describe("proposal kinds at the desk", () => {
   it("keeps a contradiction as a Both Stand entry, both claims cited, neither resolved", async () => {
     const q = await of("contradiction");
     const p = await c.req("keep", { id: q.id, title: "Born in 1917, or 1919?", preview: true });
-    assert.deepEqual(p.body.diff.map((d: { path: string }) => d.path), ["src/model/both-stand/born-in-1917-or-1919.json", `src/data/corrections/${q.id}.json`]);
+    assert.match(p.body.diff[0].path, /^src\/model\/both-stand\/bs-[0-9a-f]{12}\.json$/, "the entry is named by chance, not by its title");
+    assert.equal(p.body.diff[1].path, `src/data/corrections/${q.id}.json`);
     const k = await c.req("keep", { id: q.id, title: "Born in 1917, or 1919?" });
     assert.equal(k.body.ok, true, JSON.stringify(k.body));
-    const entry = json(join(b.dir, "src/model/both-stand/born-in-1917-or-1919.json"));
+    eid = readdirSync(join(b.dir, "src/model/both-stand")).find((f) => f.endsWith(".json"))!.slice(0, -5);
+    const entry = json(join(b.dir, `src/model/both-stand/${eid}.json`));
     assert.deepEqual([entry.status, entry.claim_a.quote, entry.claim_b.quote, entry.from_proposal], ["standing", "born on July 21, 1917", "listing her as age 1", q.id]);
     assert.equal(entry.released, false, "a kept pair is private until the owner releases it");
     assert.equal(entry.history[0].change, "opened");
     const before = await (await fetch(`${b.url}/data/museum.json`)).text();
     assert.ok(!before.includes("Born in 1917, or 1919?"), "an unreleased pair is not in the public slice");
-    const rel = await c.req("both-stand-release", { id: "born-in-1917-or-1919", released: true });
+    const rel = await c.req("both-stand-release", { id: eid, released: true });
     assert.equal(rel.body.ok, true, JSON.stringify(rel.body));
     const slice = await (await fetch(`${b.url}/data/museum.json`)).text();
     assert.match(slice, /"title": "Born in 1917, or 1919\?"/);
@@ -76,10 +79,10 @@ describe("proposal kinds at the desk", () => {
   });
 
   it("settles a Both Stand entry only with a note", async () => {
-    assert.equal((await c.req("settle", { id: "born-in-1917-or-1919", note: " " })).status, 400);
-    const r = await c.req("settle", { id: "born-in-1917-or-1919", note: "The 1920 census gives ages loosely; the birth record says 1917." });
+    assert.equal((await c.req("settle", { id: eid, note: " " })).status, 400);
+    const r = await c.req("settle", { id: eid, note: "The 1920 census gives ages loosely; the birth record says 1917." });
     assert.equal(r.body.ok, true, JSON.stringify(r.body));
-    assert.equal(json(join(b.dir, "src/model/both-stand/born-in-1917-or-1919.json")).status, "settled");
+    assert.equal(json(join(b.dir, `src/model/both-stand/${eid}.json`)).status, "settled");
   });
 
   it("keeps a question and a gap as open questions, raised by their record; a question is bounded", async () => {
@@ -183,7 +186,7 @@ describe("proposal kinds at the desk, in Chromium", { skip: noBrowser }, () => {
     await contradiction.getByRole("button", { name: "Let both stand…" }).click();
     await contradiction.getByLabel("The Both Stand entry's title").fill("Born in 1917, or 1919?");
     await contradiction.getByRole("button", { name: "Show the change" }).click();
-    await contradiction.locator(".diff .path", { hasText: "new file: src/model/both-stand/born-in-1917-or-1919.json" }).waitFor();
+    await contradiction.locator(".diff .path", { hasText: /new file: src\/model\/both-stand\/bs-[0-9a-f]{12}\.json/ }).waitFor();
     await contradiction.getByRole("button", { name: "Write it" }).click();
     await page.locator("#notice.ok").waitFor();
 
