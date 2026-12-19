@@ -66,6 +66,10 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
     assert.equal(await page.locator("#museum-title").innerText(), "Desk Museum");
   });
 
+  // The queue opens with one card per name; some tests want the card per proposal.
+  const flat = async () => { if ((await page.locator("#queue-mode").innerText()).includes("one card per proposal")) await page.locator("#queue-mode").click(); };
+  const grouped = async () => { if ((await page.locator("#queue-mode").innerText()).includes("Group the names")) await page.locator("#queue-mode").click(); };
+
   it("pulls a page with names proposed, and the queue shows each in its span", async () => {
     await nav(/Add/).click();
     await page.getByLabel("Page address").fill(`${site.url}/post/angie`);
@@ -77,12 +81,16 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
     await page.locator("pre.log", { hasText: /23 passages, 9 plates/ }).waitFor();
     await nav(/Queue/).click();
     await page.getByRole("heading", { name: "Queue" }).waitFor();
+    await flat();
     const rows = page.locator("article.row");
     assert.ok((await rows.count()) >= 2);
     assert.equal(await rows.first().locator("mark").innerText(), await rows.first().locator(".name").innerText(), "the span spells the name, marked");
   });
 
   it("keeps a name: shows the change first, then writes it", async () => {
+    await nav(/Queue/).click();
+    await page.getByRole("heading", { name: "Queue" }).waitFor();
+    await flat();
     const row = page.locator("article.row", { has: page.locator(".name", { hasText: /^Watts Towers$/ }) }).first();
     await row.getByRole("button", { name: "Keep…" }).click();
     await row.getByLabel("Kind").selectOption("place");
@@ -101,6 +109,7 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
   it("holds one back, and the queue moves it to Held back", async () => {
     await nav(/Queue/).click();
     await page.getByRole("heading", { name: "Queue" }).waitFor();
+    await flat();
     const row = page.locator("article.row").first();
     const name = await row.locator(".name").innerText();
     await row.getByRole("button", { name: "Hold back" }).click();
@@ -111,20 +120,26 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
     assert.ok((await page.locator("article.row .name").allInnerTexts()).includes(name));
   });
 
-  it("keeps several names in one go, saying what it will do first (the designer's review: bulk keep)", async () => {
+  it("keeps several names in one go: one card per name, a list first, then undo puts it back exactly (Shuck's ruling)", async () => {
     await nav(/Queue/).click();
     await page.getByRole("heading", { name: "Queue" }).waitFor();
+    await grouped();
     await page.getByRole("button", { name: /Waiting/ }).click();
-    await page.locator("#queue-kind").selectOption("name");
-    await page.locator("#select-all").check();
-    assert.equal(await page.locator("#bulk-keep").isDisabled(), false);
-    await page.locator("#bulk-keep").click();
-    const go = page.getByRole("button", { name: /^Keep \d+ as new entit/ });
-    await go.waitFor();
+    await page.locator("#names-view").waitFor();
+    assert.match(await page.locator("#names-summary").innerText(), /waiting/);
+    assert.equal(await page.locator("#names-bar").evaluate((e) => getComputedStyle(e).position), "sticky");
+    await page.locator("#names-select-page").check();
+    assert.equal(await page.locator("#names-keep").isDisabled(), false);
+    await page.locator("#names-keep").click();
+    await page.getByText("This is exactly what will happen").waitFor();
+    const go = page.getByRole("button", { name: /^Keep \d+ mention/ });
     const n = Number(/Keep (\d+)/.exec(await go.innerText())![1]);
     assert.ok(n >= 1);
     await go.click();
-    await page.locator("#notice.ok", { hasText: new RegExp(`Kept ${n} name`) }).waitFor({ timeout: 60_000 });
+    await page.locator("#notice.ok", { hasText: /Kept \d+ mention/ }).waitFor({ timeout: 60_000 });
+    await page.locator("#names-undo").waitFor();
+    await page.locator("#undo-batch").click();
+    await page.locator("#notice.ok", { hasText: /Put back exactly/ }).waitFor({ timeout: 60_000 });
   });
 
   it("records can be searched, filtered, flagged as possible duplicates and verified together (the designer's review)", async () => {

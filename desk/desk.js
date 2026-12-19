@@ -13,6 +13,8 @@ let queueFilter = "proposed";
 let queueSearch = "";
 let queueKind = "";
 let queueGroup = "none";
+let queueMode = "names"; // names: one card per name (the default); all: one card per proposal
+const nq = { search: "", sort: "mentions", filter: "all", page: 0, picked: new Set(), exclude: new Set(), moved: {}, kinds: {}, notNames: new Set(), undo: null };
 let APP = null; // the packaged app's status, when this desk is its own
 let lastLog = null; // the last pull or intake's run log, kept across re-renders
 
@@ -269,7 +271,10 @@ function queue() {
   // Waiting: undecided, and accepted text corrections not yet applied.
   const waiting = (q) => q.status === "proposed" || (q.status === "accepted" && ((q.kind ?? "text") === "text" || q.kind === "duplicate"));
   const groups = { proposed: waiting, held: (q) => q.status === "held", decided: (q) => !waiting(q) && q.status !== "held" };
-  const rows = S.queue.filter(groups[queueFilter]);
+  let rows = S.queue.filter(groups[queueFilter]);
+  const allRows = rows;
+  const grouped = queueMode === "names" && queueFilter !== "decided" && rows.some((q) => q.kind === "name");
+  if (grouped) rows = rows.filter((q) => q.kind !== "name"); // the names are decided by name, below; everything else stays one card each
   const tabs = h("div", { class: "tabs" }, Object.keys(groups).map((g) =>
     h("button", { type: "button", "aria-pressed": String(queueFilter === g), onclick: () => { queueFilter = g; render(); } },
       `${g === "proposed" ? "Waiting" : g === "held" ? "Held back" : "Decided"} (${S.queue.filter(groups[g]).length})`)));
@@ -376,6 +381,10 @@ function queue() {
     facesNote(),
     h("p", { class: "quiet" }, "What the machine noticed, each cited in the words that say it: names, contradictions, questions, gaps, duplicates, links; and corrections to the text. The machine proposes; you keep or hold back. Nothing here reaches the museum's visitors."),
     tabs,
+    undoBanner(),
+    queueFilter !== "decided" && allRows.some((q) => q.kind === "name") ? h("p", { class: "actions" }, h("button", { type: "button", id: "queue-mode", onclick: () => { queueMode = queueMode === "names" ? "all" : "names"; render(); } }, queueMode === "names" ? "Show one card per proposal" : "Group the names")) : null,
+    grouped ? namesView(allRows) : null,
+    grouped && rows.length ? h("h2", {}, `Everything else (${rows.length})`) : null,
     rows.length ? tools : null,
     queueFilter === "decided" || !rows.length ? null : [bulk, bulkSlot],
     rows.length ? (() => {
@@ -388,8 +397,163 @@ function queue() {
       }
       queueMicrotask(applyFilter);
       return box;
-    })() : h("p", { class: "quiet" }, queueFilter === "proposed" ? "Nothing is waiting. Add a page or files, with names proposed, to fill the queue." : "Nothing here."),
+    })() : grouped ? null : h("p", { class: "quiet" }, queueFilter === "proposed" ? "Nothing is waiting. Add a page or files, with names proposed, to fill the queue." : "Nothing here."),
   ];
+}
+
+/* ── the queue, one card per name (Shuck's ruling, 2026-12-19) ──────────
+ * The machine proposes; this only arranges what it proposed so each name is decided once. Nothing is kept, merged,
+ * held or dismissed without a list of exactly what will happen, and every batch can be put back exactly. */
+
+const localDay = (iso) => { const t = Date.parse(iso); return Number.isNaN(t) ? String(iso ?? "") : new Date(String(iso).length <= 10 ? `${iso}T12:00:00` : t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }); };
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const MEANINGS = { place: "the place", aircraft: "the aircraft", unsure: "not clear", one: "" };
+
+function undoBanner() {
+  return nq.undo ? h("div", { class: "card ok-card", id: "names-undo" }, h("p", {}, `Done: ${nq.undo.summary} (${plural(nq.undo.done, "mention", "mentions")}).`), h("div", { class: "actions" },
+    h("button", { type: "button", id: "undo-batch", onclick: async (e) => { const d = busy(e.currentTarget, "Putting back…"); const r = await call("queue-undo", { before: nq.undo.before }); d(); if (r.ok !== false) nq.undo = null; say(r.ok === false ? r : { ok: true, summary: "Put back exactly as it was." }); await refresh(); } }, "Undo, exactly"),
+    h("button", { type: "button", class: "link", onclick: () => { nq.undo = null; render(); } }, "Dismiss this"))) : null;
+}
+
+function namesView(allRows) {
+  const Q = globalThis.MWQueue;
+  const names = allRows.filter((q) => q.kind === "name");
+  const sum = Q.summary(allRows);
+  const slotTop = h("div", { id: "names-slot" });
+  const isOdd = (q) => Q.notNameReasons(q.proposed_text).length > 0 && !nq.forced?.has(q.id);
+  const odd = names.filter(isOdd);
+  const all = Q.groupNames(names.filter((q) => !isOdd(q)));
+  for (const g of all) { g.parts = Q.splitByMeaning(g, nq.moved); }
+  const kindOf = (g) => nq.kinds[g.key] ?? g.kind;
+  const view = all.filter((g) => Q.matches(g, nq.search) && (nq.filter === "all" || (nq.filter === "flagged" && g.flags.length) || (nq.filter === "split" && g.parts.length > 1) || (nq.filter === "repeated" && g.members.length > 1)));
+  const sorted = view.slice().sort(nq.sort === "az" ? (a, b) => a.label.localeCompare(b.label) : nq.sort === "newest" ? (a, b) => String(b.members.map((q) => q.date).sort().at(-1)).localeCompare(String(a.members.map((q) => q.date).sort().at(-1))) : (a, b) => b.members.length - a.members.length || a.label.localeCompare(b.label));
+  const PAGE = 25;
+  const pages = Math.max(1, Math.ceil(sorted.length / PAGE));
+  nq.page = Math.min(nq.page, pages - 1);
+  const shown = sorted.slice(nq.page * PAGE, nq.page * PAGE + PAGE);
+  const slotBulk = h("div");
+  const redraw = () => render();
+
+  /** What would be kept from this group: its checked variants' mentions, minus any unchecked one, whose span really spells it. */
+  const itemsOf = (g, part) => {
+    const mine = (part ? part.mentions.map((m) => m.q) : g.members).filter((q) => !nq.exclude.has(q.id));
+    return { go: mine.filter((q) => q.holds), blocked: mine.filter((q) => !q.holds) };
+  };
+  const existingFor = (label) => S.entities.find((e) => e.label === label);
+
+  const listOf = (items) => h("ul", { class: "plan-list" }, items.slice(0, 40).map((q) => h("li", {}, h("strong", {}, q.proposed_text), " in ", h("a", { href: `#/records/${q.span.record}` }, q.span.recordTitle ?? q.span.record), h("span", { class: "meta" }, ` · ${q.id}`))), items.length > 40 ? h("li", { class: "meta" }, `and ${items.length - 40} more`) : null);
+
+  /** The one place a decision is made: the list of exactly what will happen, then a button. Nothing is sent before it is pressed. */
+  const confirmPlan = (slot, plans, label) => {
+    const before = S.git?.log?.[0]?.hash;
+    slot.replaceChildren();
+    const total = plans.reduce((n, p) => n + p.ids.length, 0);
+    if (!total) return slot.append(h("div", { class: "refusal" }, "Nothing here can be decided: every mention is unchecked, or its passage doesn't spell the name this way."));
+    const go = h("button", { type: "button", class: label.danger ? "danger" : "primary", onclick: async () => {
+      go.disabled = true;
+      let done = 0, failed = "";
+      for (const p of plans) {
+        const r = await call(p.path, p.body);
+        if (r.ok === false) { failed = `${p.title}: ${r.refusal}`; break; }
+        done += p.ids.length;
+      }
+      if (done) nq.undo = { before, done, summary: plans.length === 1 ? plans[0].title : `${plans.length} decisions` };
+      nq.picked.clear();
+      say(failed ? { ok: false, refusal: `Decided ${done} of ${total}. Stopped at ${failed}` } : { ok: true, summary: `${label.past} ${plural(done, "mention", "mentions")}.` });
+      await refresh();
+    } }, `${label.verb} ${plural(total, "mention", "mentions")}`);
+    slot.append(h("div", { class: "panel plan" }, h("h4", {}, "This is exactly what will happen"),
+      plans.map((p) => h("div", {}, h("p", {}, h("strong", {}, p.title)), p.detail ? h("p", { class: "meta" }, p.detail) : null, listOf(p.items), p.blocked?.length ? h("p", { class: "warn" }, `Not included: ${plural(p.blocked.length, "mention", "mentions")} whose passage doesn't spell the name this way (${[...new Set(p.blocked.map((q) => q.proposed_text))].slice(0, 5).join(", ")}).`) : null)),
+      h("div", { class: "actions" }, go, h("button", { type: "button", onclick: () => slot.replaceChildren() }, "Cancel"))));
+  };
+  const keepPlan = (g, part) => {
+    const { go, blocked } = itemsOf(g, part);
+    const label = part ? (part.meaning === "one" ? g.label : g.label) : g.label;
+    const kind = part ? (nq.kinds[`${g.key}/${part.meaning}`] ?? (part.meaning === "place" ? "place" : part.meaning === "aircraft" ? "organization" : kindOf(g))) : kindOf(g);
+    const ex = existingFor(label);
+    const spellings = [...new Set(go.map((q) => q.proposed_text))];
+    return { path: "keep-group", ids: go.map((q) => q.id), items: go, blocked, title: `Keep “${label}” as ${ex ? `more names of the entity you already have (${ex.label}, ${ex.kind})` : `a new ${kind}`}`, detail: `${plural(go.length, "mention", "mentions")} in ${plural(new Set(go.map((q) => q.span.record)).size, "record", "records")}${spellings.length > 1 ? `; also spelled ${spellings.filter((x) => x !== label).map((x) => `“${x}”`).join(", ")}, kept as other names of it` : ""}.`, body: { ids: go.map((q) => q.id), as: ex ? { mode: "existing", entity: ex.id } : { mode: "new", label, kind } } };
+  };
+  const decidePlan = (g, status, part) => {
+    const mine = itemsOf(g, part);
+    const items = mine.go.concat(mine.blocked); // holding back or rejecting needs no spelling
+    return { path: "decide", ids: items.map((q) => q.id), items, title: `${status === "held" ? "Hold back" : "Reject"} “${g.label}”`, detail: status === "held" ? "Kept in Held back, with no decision made." : "Marked rejected, a decision on the record, not a deletion.", body: { ids: items.map((q) => q.id), status } };
+  };
+
+  const card = (g) => {
+    const slot = h("div");
+    const split = g.parts.length > 1;
+    const recs = new Set(g.members.map((q) => q.span?.record)).size;
+    const pick = h("input", { type: "checkbox", "aria-label": `Select ${g.label}`, checked: nq.picked.has(g.key), disabled: split, onchange: (e) => { e.target.checked ? nq.picked.add(g.key) : nq.picked.delete(g.key); syncBar(); } });
+    const kindSel = (value, onchange, id) => h("select", { "aria-label": "What kind of thing it is", id, onchange }, ["person", "family", "place", "organization", "event"].map((k) => h("option", { value: k, selected: k === value }, k)));
+    const variants = g.variants.length > 1 ? h("div", { class: "variants" }, h("p", { class: "meta" }, "Spellings folded into this name (untick one to leave it out):"), g.variants.map((v) => h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: v.proposals.every((q) => !nq.exclude.has(q.id)), onchange: (e) => { for (const q of v.proposals) e.target.checked ? nq.exclude.delete(q.id) : nq.exclude.add(q.id); } }),
+      `${v.text} (${v.proposals.length})`, v.folded === "same" ? "" : h("span", { class: "chip", title: "One letter different: proposed as the same name, for you to confirm" }, "a slip?")))) : null;
+    const flags = g.flags.length ? h("div", { class: "flags" }, g.flags.map((f) => h("p", { class: "warn flag" }, `Kept separate: ${f.why}.`))) : null;
+    const mentionRow = (m, part) => h("li", { class: "mention" },
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: !nq.exclude.has(m.q.id), onchange: (e) => { e.target.checked ? nq.exclude.delete(m.q.id) : nq.exclude.add(m.q.id); } }),
+        h("span", {}, highlighted(m.q.span?.text, m.q.proposed_text))),
+      h("div", { class: "meta" }, h("a", { href: `#/records/${m.q.span?.record}` }, m.q.span?.recordTitle ?? m.q.span?.record), ` · ${m.q.id} · noticed ${localDay(m.q.date)}`, m.q.reason ? ` · ${m.q.reason}` : "", m.why ? ` · ${m.why}` : "", m.q.holds ? "" : " · its passage doesn't spell this name this way, so it can't be kept"),
+      split ? h("select", { "aria-label": "Move this mention", onchange: (e) => { if (e.target.value) { nq.moved[m.q.id] = e.target.value; redraw(); } } }, h("option", { value: "" }, "Move to…"), ["place", "aircraft"].filter((k) => k !== part.meaning).map((k) => h("option", { value: k }, MEANINGS[k]))) : null);
+    const act = (part) => h("div", { class: "actions" },
+      h("button", { type: "button", class: "primary", "data-act": "keep", onclick: () => confirmPlan(slot, [keepPlan(g, part)], { verb: "Keep", past: "Kept" }) }, "Keep…"),
+      h("button", { type: "button", "data-act": "hold", onclick: () => confirmPlan(slot, [decidePlan(g, "held", part)], { verb: "Hold back", past: "Held back" }) }, "Hold back…"),
+      h("button", { type: "button", class: "danger", "data-act": "reject", onclick: () => confirmPlan(slot, [decidePlan(g, "rejected", part)], { verb: "Reject", past: "Rejected", danger: true }) }, "Reject…"));
+    return h("article", { class: "card name-card", "data-group": g.key },
+      h("div", { class: "head-row" }, split ? h("span") : pick, h("h3", {}, g.label), h("span", { class: "chip" }, `${plural(g.members.length, "mention", "mentions")} · ${plural(recs, "record", "records")}`), split ? h("span", { class: "chip", "data-split": "1" }, "means more than one thing") : null),
+      split ? null : h("label", { class: "field" }, h("span", { class: "meta" }, "It is a"), kindSel(kindOf(g), (e) => { nq.kinds[g.key] = e.target.value; })),
+      variants, flags,
+      g.parts.map((part) => h("section", { class: "part", "data-part": part.meaning },
+        split ? h("h4", {}, `${MEANINGS[part.meaning] ?? part.meaning} (${part.mentions.length})`, h("span", { class: "meta" }, part.meaning === "unsure" ? " · you decide" : " · sorted by what the passages around them say")) : null,
+        split && part.meaning !== "unsure" ? h("label", { class: "field" }, h("span", { class: "meta" }, "It is a"), kindSel(nq.kinds[`${g.key}/${part.meaning}`] ?? (part.meaning === "place" ? "place" : "organization"), (e) => { nq.kinds[`${g.key}/${part.meaning}`] = e.target.value; })) : null,
+        h("details", { open: g.members.length <= 3 }, h("summary", {}, `Show the ${plural(part.mentions.length, "mention", "mentions")}`), h("ul", { class: "mentions" }, part.mentions.slice(0, 60).map((m) => mentionRow(m, part)), part.mentions.length > 60 ? h("li", { class: "meta" }, `and ${part.mentions.length - 60} more (all are included in what you decide)`) : null)),
+        split && part.meaning === "unsure" ? null : act(split ? part : undefined))),
+      split ? null : null,
+      slot);
+  };
+
+  // The bar that stays in view: act on every ticked name at once, still with a list.
+  const picked = () => all.filter((g) => nq.picked.has(g.key) && g.parts.length === 1);
+  const count = h("span", { class: "meta", id: "names-picked" });
+  const bar = h("div", { class: "bulkbar", id: "names-bar" });
+  const bulk = (kind) => () => {
+    const gs = picked();
+    const plans = kind === "keep" ? gs.map((g) => keepPlan(g)) : gs.map((g) => decidePlan(g, kind === "hold" ? "held" : "rejected"));
+    confirmPlan(slotBulk, plans, kind === "keep" ? { verb: "Keep", past: "Kept" } : kind === "hold" ? { verb: "Hold back", past: "Held back" } : { verb: "Reject", past: "Rejected", danger: true });
+  };
+  const bKeep = h("button", { type: "button", class: "primary", id: "names-keep", onclick: bulk("keep") }, "Keep…");
+  const bHold = h("button", { type: "button", id: "names-hold", onclick: bulk("hold") }, "Hold back…");
+  const bReject = h("button", { type: "button", class: "danger", id: "names-reject", onclick: bulk("reject") }, "Reject…");
+  const pageAll = h("input", { type: "checkbox", id: "names-select-page", "aria-label": "Select every name on this page", onchange: (e) => { for (const g of shown) if (g.parts.length === 1) e.target.checked ? nq.picked.add(g.key) : nq.picked.delete(g.key); for (const cb of document.querySelectorAll("#names-list .name-card > .head-row input[type=checkbox]")) if (!cb.disabled) cb.checked = e.target.checked; syncBar(); } });
+  const syncBar = () => { const n = picked().length; count.textContent = n ? `${plural(n, "name", "names")} ticked, ${plural(picked().reduce((a, g) => a + g.members.length, 0), "mention", "mentions")}` : "Tick names to act on several at once"; bKeep.disabled = bHold.disabled = bReject.disabled = !n; };
+  bar.append(h("label", { class: "check" }, pageAll, "Select this page"), count, h("span", { class: "actions" }, bKeep, bHold, bReject));
+  queueMicrotask(syncBar);
+
+  const oddCard = (q) => {
+    const slot = h("div");
+    return h("article", { class: "card", "data-odd": q.id },
+      h("div", {}, h("strong", {}, q.proposed_text)),
+      h("ul", { class: "meta" }, Q.notNameReasons(q.proposed_text).map((r) => h("li", {}, `Probably not a name: it ${r}.`))),
+      h("div", { class: "meta" }, h("a", { href: `#/records/${q.span?.record}` }, q.span?.recordTitle ?? q.span?.record), ` · ${q.id}`),
+      h("div", { class: "actions" },
+        h("button", { type: "button", class: "danger", onclick: () => confirmPlan(slot, [{ path: "decide", ids: [q.id], items: [q], title: `Dismiss “${q.proposed_text}” as not a name`, detail: "Marked rejected, a decision on the record, not a deletion.", body: { ids: [q.id], status: "rejected" } }], { verb: "Dismiss", past: "Dismissed", danger: true }) }, "Dismiss…"),
+        h("button", { type: "button", onclick: () => { (nq.forced ??= new Set()).add(q.id); redraw(); } }, "It is a name")), slot);
+  };
+
+  const search = h("input", { type: "search", id: "names-search", placeholder: "Search names, passages, records (a letter off is fine)", "aria-label": "Search the names", value: nq.search, oninput: (e) => { nq.search = e.target.value; nq.page = 0; clearTimeout(search.t); search.t = setTimeout(() => { redraw(); const el = document.getElementById("names-search"); el?.focus(); el?.setSelectionRange(el.value.length, el.value.length); }, 250); } });
+  const opt = (v, t, cur) => h("option", { value: v, selected: v === cur }, t);
+  const sortSel = h("select", { id: "names-sort", "aria-label": "Sort", onchange: (e) => { nq.sort = e.target.value; nq.page = 0; redraw(); } }, opt("mentions", "Most mentions first", nq.sort), opt("az", "A to Z", nq.sort), opt("newest", "Newest first", nq.sort));
+  const filterSel = h("select", { id: "names-filter", "aria-label": "Show", onchange: (e) => { nq.filter = e.target.value; nq.page = 0; redraw(); } },
+    opt("all", `All names (${all.length})`, nq.filter), opt("repeated", `Repeated (${all.filter((g) => g.members.length > 1).length})`, nq.filter), opt("flagged", `With a warning (${all.filter((g) => g.flags.length).length})`, nq.filter), opt("split", `Meaning more than one thing (${all.filter((g) => g.parts.length > 1).length})`, nq.filter));
+  const pager = pages > 1 ? h("div", { class: "actions", id: "names-pager" }, h("button", { type: "button", disabled: nq.page === 0, onclick: () => { nq.page--; redraw(); } }, "Earlier"), h("span", { class: "meta" }, `Page ${nq.page + 1} of ${pages} · names ${nq.page * PAGE + 1}–${Math.min(sorted.length, nq.page * PAGE + PAGE)} of ${sorted.length}`), h("button", { type: "button", disabled: nq.page >= pages - 1, onclick: () => { nq.page++; redraw(); } }, "Later")) : null;
+
+  return h("div", { id: "names-view" },
+    h("p", { id: "names-summary" }, `${plural(names.length, "name is", "names are")} waiting. They come to ${plural(all.length + odd.length, "different name", "different names")} once spellings that differ only in capitals or punctuation are put together; ${sum.repeats} of them (${sum.repeatPercent}%) repeat another. ${odd.length ? `${odd.length} look more like headlines or fragments than names and are kept apart below. ` : ""}Nothing is decided for you: each name below is yours to keep, hold back or reject, and every decision shows a list first and can be undone exactly.`),
+    h("div", { class: "queue-tools" }, search, filterSel, sortSel), bar, slotBulk,
+    h("p", { class: "meta", id: "names-count" }, `${view.length} of ${all.length} names shown`),
+    h("div", { id: "names-list" }, shown.length ? shown.map(card) : h("p", { class: "quiet" }, "No name matches.")), pager,
+    odd.length ? h("details", { id: "names-odd" }, h("summary", {}, `Probably not names (${odd.length})`), h("p", { class: "meta" }, "These read like headlines or pieces of sentences. Each says why. They are yours to dismiss, after a list; nothing is dismissed for you."), odd.slice(0, 50).map(oddCard), odd.length > 50 ? h("p", { class: "meta" }, `and ${odd.length - 50} more`) : null) : null,
+    slotTop);
 }
 
 function keepPanel(slot, q) {

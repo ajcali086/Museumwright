@@ -177,6 +177,7 @@ describe("proposal kinds at the desk, in Chromium", { skip: noBrowser }, () => {
     await page.getByLabel(/Your name/).fill("Andrew");
     await page.getByRole("button", { name: "Sign in" }).click();
     await page.getByRole("heading", { name: "Queue" }).waitFor();
+    if (await page.locator("#queue-mode").count() && (await page.locator("#queue-mode").innerText()).includes("one card per proposal")) await page.locator("#queue-mode").click();
     const total = await page.locator("#queue-list article.row").count();
     assert.ok(total >= 5, `${total} rows`);
     assert.match(await page.locator("#queue-shown").innerText(), new RegExp(`${total} of ${total}`));
