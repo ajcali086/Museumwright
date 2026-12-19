@@ -14,6 +14,7 @@
  * stay in git as before, and the sync check still guards them.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DeskError } from "./auth.ts";
@@ -43,6 +44,17 @@ export function readSealedEntries(dir: string, key = pairKey()): Entry[] {
 }
 export const sealedEntryIds = (dir: string): string[] => (existsSync(join(dir, SEALED)) ? readdirSync(join(dir, SEALED)).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)) : []);
 
+/** A name made of nothing but chance: bs-… for an entry opened at the desk (fc-… is the face readings'). */
+export const newEntryId = () => "bs-" + randomBytes(6).toString("hex");
+export const RANDOM_ID = /^(bs|fc)-[0-9a-f]{12}$/;
+
+/** Private entries to move: those still in git, and those whose name is made from their title. Moving gives each a random name. */
+export function toMove(dir: string, all: Entry[], gitEntries: Entry[]): Entry[] {
+  if (!canSeal(dir)) return [];
+  const inGit = new Set(gitEntries.map((e) => e.id));
+  return all.filter((e) => !isPublicEntry(e) && (inGit.has(e.id) || !RANDOM_ID.test(e.id)));
+}
+
 /** True when this museum can seal entries at all. */
 export const canSeal = (dir: string) => vaultExists(dir);
 
@@ -61,7 +73,7 @@ export function routePairs(dir: string, plan: Plan): { git: Plan; sealed: { put:
     const id = m[1];
     if (!safe(id)) throw new DeskError(400, "That isn't a name an entry can have.");
     if (w.delete) {
-      out.push(w);
+      if (existsSync(join(dir, w.path))) out.push(w); // a sealed entry has no file in git to delete
       drop.push(id);
       continue;
     }

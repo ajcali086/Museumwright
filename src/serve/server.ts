@@ -43,7 +43,7 @@ import { DEFAULT_MODEL_URL } from "../propose.ts";
 import { pull } from "../pull.ts";
 import { RunLog, bytesHash } from "../util.ts";
 import { migrateOcr } from "../ocrstore.ts";
-import { apply, check, diffOf, museumScript, planDecide, planKeep, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
+import { apply, check, diffOf, museumScript, today, planDecide, planKeep, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
 import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
@@ -52,7 +52,7 @@ import { agenda, bothStandNotes, isSealed, planBelieved, planRefile, planSealedR
 import { readBothStandGit } from "./kinds.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
-import { describeSealed, misplaced, pairKey as pairKeyHeld, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
+import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { anyWithheld, describeWithheld, repoVisibility, withheld } from "./withheld.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
@@ -307,7 +307,7 @@ export function createMuseumServer(opts: ServeOptions) {
       questions: m.questions,
       pairingAttempts: pairing.stats(),
       bothStand: pairsOf(),
-      sealedMove: limited || !seesPrivate ? undefined : { canSeal: vaultExists(dir), waiting: misplaced(dir, readBothStandGit(dir) as never).map((e) => e.id) },
+      sealedMove: limited || !seesPrivate ? undefined : { canSeal: vaultExists(dir), waiting: toMove(dir, readBothStand(dir) as never, readBothStandGit(dir) as never).map((e) => e.id) },
       bothStandNotes: limited ? { weights: {}, toolsCurrent: true, toolFiles: [], waiting: [] } : bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
       links: readLinks(dir),
       evidence: m.evidence,
@@ -1364,9 +1364,14 @@ export function createMuseumServer(opts: ServeOptions) {
             needMuseum();
             // Entries that are private but still sit in git move into sealed storage, listed first, only when the owner confirms.
             if (!pairKeyHeld()) throw new DeskError(423, "Sign in with the owner passcode at the laptop to move entries into sealed storage.");
-            const waiting = misplaced(dir, readBothStandGit(dir) as never);
+            const waiting = toMove(dir, readBothStand(dir) as never, readBothStandGit(dir) as never);
             if (!waiting.length) throw new DeskError(409, "Nothing is waiting to be moved.");
-            const plan: Plan = { summary: `Move ${waiting.length} private Both Stand entr${waiting.length === 1 ? "y" : "ies"} out of the museum's files into sealed storage. Earlier commits in the museum's history, and any copy already pushed or exported, still hold what was there before; that cannot be undone from here.`, writes: waiting.map((e) => ({ path: `src/model/both-stand/${e.id}.json`, after: JSON.stringify(e, null, 2) + "\n" })) };
+            const plan: Plan = { summary: `Move ${waiting.length} private Both Stand entr${waiting.length === 1 ? "y" : "ies"} into sealed storage, with a random name where the name was made from the title. Earlier commits in the museum's history, and any copy already pushed or exported, still hold what was there before; that cannot be undone from here.`, writes: waiting.flatMap((e) => {
+              // Each moved entry gets a random name (never one made from its title); one already named at random keeps it.
+              const id = RANDOM_ID.test(e.id) ? e.id : newEntryId();
+              const renamed = id !== e.id;
+              return [...(renamed ? [{ path: `src/model/both-stand/${e.id}.json`, delete: true as const }] : []), { path: `src/model/both-stand/${id}.json`, after: JSON.stringify(renamed ? { ...e, id, history: [...((e.history as unknown[]) ?? []), { on: today(), by: who, change: "moved to sealed storage under a random name (listed migration)" }] } : e, null, 2) + "\n" }];
+            }) };
             return planned(plan, preview, who);
           }
           case "both-stand-release":

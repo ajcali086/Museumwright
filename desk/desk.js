@@ -1307,8 +1307,8 @@ function bothStand() {
   if (mv && mv.canSeal && mv.waiting.length) {
     const slot = h("div");
     panels.push(h("section", { class: "panel", id: "bs-seal" },
-      h("h2", {}, "Move private entries into sealed storage"),
-      h("p", {}, `${mv.waiting.length} private entr${mv.waiting.length === 1 ? "y is" : "ies are"} still kept in the museum's files, where a copy, export or push would carry ${mv.waiting.length === 1 ? "it" : "them"}. Moving ${mv.waiting.length === 1 ? "it" : "them"} seals ${mv.waiting.length === 1 ? "it" : "them"} with the rest of your private material. Earlier saved versions in the museum's history, and anything already pushed or exported, still hold what was there before; this cannot reach those. Nothing moves until you confirm the list.`),
+      h("h2", {}, "Seal private entries under random names"),
+      h("p", {}, `${mv.waiting.length} private entr${mv.waiting.length === 1 ? "y is" : "ies are"} either still kept in the museum's files, or named after ${mv.waiting.length === 1 ? "its" : "their"} title (so the name itself says what it is about). Moving ${mv.waiting.length === 1 ? "it" : "them"} seals ${mv.waiting.length === 1 ? "it" : "them"} with the rest of your private material under a random name. Earlier saved versions in the museum's history, and anything already pushed or exported, still hold what was there before; this cannot reach those. Nothing moves until you confirm the list.`),
       h("div", { class: "actions" }, h("button", { type: "button", id: "bs-seal-go", onclick: (e) => previewThenWrite(slot, "both-stand-seal-move", {}, e.currentTarget) }, "Show the list…")), slot));
   }
   if (notes.waiting.length && notes.toolsCurrent) {

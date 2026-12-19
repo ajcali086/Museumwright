@@ -32,6 +32,7 @@ describe("private Both Stand entries live in sealed storage", () => {
   };
   const sealedOnDisk = () => (existsSync(join(dir, "private/both-stand")) ? readdirSync(join(dir, "private/both-stand")) : []);
   const gitEntries = () => (existsSync(join(dir, "src/model/both-stand")) ? readdirSync(join(dir, "src/model/both-stand")).filter((f) => f.endsWith(".json")) : []);
+  let legacyId = "legacy";
   const mine = async (id: string) => (((await owner.req("state")).body.bothStand ?? []) as { id: string; [k: string]: any }[]).find((p) => p.id === id);
 
   before(async () => {
@@ -60,14 +61,18 @@ describe("private Both Stand entries live in sealed storage", () => {
     assert.equal(r.body.ok, true, r.status + " " + JSON.stringify(r.body));
     assert.match(r.body.summary, /history/);
     assert.deepEqual(gitEntries(), ["pub.json"]);
-    assert.deepEqual(sealedOnDisk(), ["legacy.json"]);
+    assert.equal(sealedOnDisk().length, 1);
+    assert.match(sealedOnDisk()[0], /^bs-[0-9a-f]{12}\.json$/, "the sealed file is named by chance, not by the title's slug");
     assert.equal(withheld(dir).pairs.length, 0, "nothing private is left in the museum's files");
-    assert.equal((await mine("legacy"))?.title, LEGACY, "the owner still reads it");
+    const moved = (((await owner.req("state")).body.bothStand ?? []) as { id: string; title: string }[]).find((p) => p.title === LEGACY);
+    assert.ok(moved, "the owner still reads it");
+    legacyId = moved!.id;
+    assert.match(legacyId, /^bs-[0-9a-f]{12}$/);
     assert.equal((await owner.req("both-stand-seal-move", {})).status, 409, "nothing waits any more");
   });
 
   it("sealed bytes are not readable on disk, and no later commit or working file carries the title (a private pair in the working tree)", () => {
-    const raw = readFileSync(join(dir, "private/both-stand/legacy.json")).toString("latin1");
+    const raw = readFileSync(join(dir, `private/both-stand/${legacyId}.json`)).toString("latin1");
     assert.ok(!raw.includes(LEGACY), "sealed on disk");
     const added = git(dir, "show", "HEAD").split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++"));
     assert.ok(!added.some((l) => l.includes(LEGACY)), "the move commit adds nothing that carries the entry");
@@ -87,17 +92,17 @@ describe("private Both Stand entries live in sealed storage", () => {
 
   it("release writes the entry to git, take-back removes it again and seals it", async () => {
     // Re-file the legacy entry as releasable: it is a plain pair with no sealed side.
-    const rel = await owner.req("both-stand-release", { id: "legacy", released: true });
+    const rel = await owner.req("both-stand-release", { id: legacyId, released: true });
     assert.equal(rel.body.ok, true, JSON.stringify(rel.body));
-    assert.ok(gitEntries().includes("legacy.json"), "released: it is public, so it is in git");
-    assert.deepEqual(sealedOnDisk().filter((f) => f === "legacy.json"), [], "and no longer sealed");
+    assert.ok(gitEntries().includes(`${legacyId}.json`), "released: it is public, so it is in git");
+    assert.deepEqual(sealedOnDisk().filter((f) => f === `${legacyId}.json`), [], "and no longer sealed");
     assert.ok(readFileSync(join(dir, "public/data/museum.json"), "utf8").includes(LEGACY));
-    const back = await owner.req("both-stand-release", { id: "legacy", released: false });
+    const back = await owner.req("both-stand-release", { id: legacyId, released: false });
     assert.equal(back.body.ok, true, JSON.stringify(back.body));
-    assert.ok(!gitEntries().includes("legacy.json"), "taken back: out of the museum's files");
-    assert.deepEqual(sealedOnDisk(), ["legacy.json"]);
+    assert.ok(!gitEntries().includes(`${legacyId}.json`), "taken back: out of the museum's files");
+    assert.deepEqual(sealedOnDisk(), [`${legacyId}.json`]);
     assert.ok(!readFileSync(join(dir, "public/data/museum.json"), "utf8").includes(LEGACY));
-    assert.equal((await mine("legacy"))?.released, false);
+    assert.equal((await mine(legacyId))?.released, false);
   });
 
   it("an export and a push never carry the sealed entry's contents (a sealed entry in an export)", async () => {
