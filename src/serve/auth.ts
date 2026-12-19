@@ -40,7 +40,31 @@ export class Desk {
   readonly dir: string;
   readonly setupCode: string;
   private sessions = new Map<string, { name: string; tier: Tier; key?: Buffer; until: number; last: number; device?: string }>();
-  private failures = 0;
+  /**
+   * Wrong guesses, kept for each client and for the box as a whole. One shared count would let anyone who can reach the box
+   * slow the owner's own sign-in by guessing wrong; each client waits for its own misses, and only wrong guesses feel the box-wide backstop.
+   */
+  private misses = new Map<string, { n: number; last: number }>();
+  private recent: number[] = [];
+  /** Tests replace this to read the waits without sitting through them. */
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms));
+  private missesOf(client: string) {
+    const m = this.misses.get(client);
+    if (!m) return 0;
+    if (Date.now() - m.last > 15 * 60_000) { this.misses.delete(client); return 0; } // forgiven after a quiet quarter hour
+    return m.n;
+  }
+  private miss(client: string) {
+    const now = Date.now();
+    this.misses.set(client, { n: this.missesOf(client) + 1, last: now });
+    this.recent = this.recent.filter((t) => t > now - 60_000);
+    this.recent.push(now);
+    if (this.misses.size > 1000) for (const [k, v] of this.misses) if (now - v.last > 15 * 60_000) this.misses.delete(k);
+  }
+  private heat() {
+    this.recent = this.recent.filter((t) => t > Date.now() - 60_000);
+    return this.recent.length;
+  }
   /** A desk left alone this long locks: the session, and the vault key it held, are forgotten. */
   readonly idleMs: number;
 
@@ -106,16 +130,19 @@ export class Desk {
     return undefined;
   }
 
-  async signIn(passcode: string, name: string, museum?: string): Promise<string> {
+  async signIn(passcode: string, name: string, museum?: string, client = ""): Promise<string> {
     if (!this.read().passcode) throw new DeskError(409, "The desk has no passcode yet. Use the setup code.");
-    // Slower after each miss, so a passcode can't be guessed at speed.
-    if (this.failures) await new Promise((r) => setTimeout(r, Math.min(5000, 250 * 2 ** this.failures)));
+    // Slower after each of this client's own misses, so a passcode can't be guessed at speed from one place.
+    const mine = this.missesOf(client);
+    if (mine) await this.sleep(Math.min(5000, 250 * 2 ** Math.min(mine, 5)));
     const tier = this.tierOf(passcode);
     if (!tier) {
-      this.failures++;
+      // The backstop: when the whole box is being guessed at (over 60 wrong guesses a minute from anywhere), every wrong guess waits, whoever sends it. A right one never does.
+      if (this.heat() >= 60) await this.sleep(5000);
+      this.miss(client);
       throw new DeskError(403, "Wrong passcode.");
     }
-    this.failures = 0;
+    this.misses.delete(client);
     return this.open(name, tier, museum && vaultExists(museum) ? this.keyFor(museum, tier, passcode) : undefined);
   }
 
@@ -157,14 +184,14 @@ export class Desk {
   }
 
   /** The recovery code stands in for a lost passcode: a new one is set, and the desk opens as the owner. */
-  recover(museum: string, code: string, passcode: string, name: string, setupCode: string): string {
+  recover(museum: string, code: string, passcode: string, name: string, setupCode: string, client = ""): string {
     if (passcode.length < 8) throw new DeskError(400, "A passcode needs at least eight characters.");
     if (!this.configured && setupCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "") !== this.setupCode.replace(/-/g, "")) throw new DeskError(403, "That isn't the setup code this server printed when it started.");
     let key: Buffer;
     try {
       key = unlockRecovery(museum, code);
     } catch {
-      this.failures++;
+      this.miss(client);
       throw new DeskError(403, "That recovery code doesn't open this vault.");
     }
     resetOwner(museum, key, passcode);

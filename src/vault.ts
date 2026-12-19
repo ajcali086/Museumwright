@@ -16,8 +16,8 @@
  * Every read fails closed: a wrong passcode, a tampered file, or a file for
  * another item throws, and no partial data comes back.
  */
-import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, scryptSync, type KeyObject } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createCipheriv, createHmac, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, scryptSync, timingSafeEqual, type KeyObject } from "node:crypto";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomCode } from "./codes.ts";
 
@@ -274,6 +274,34 @@ export function readAudit(dir: string): { entries: AuditEntry[]; intact: boolean
   return { entries, intact };
 }
 
+/**
+ * An anchor: where the audit chain stood (how many lines, the last line's hash), to keep somewhere the box can't reach
+ * (a printout, a message to yourself). The chain alone proves its lines agree with each other; it can't show that its
+ * tail wasn't cut off or the whole thing rewritten from a point. Checking the log against an anchor kept elsewhere can.
+ * With the vault key the anchor is also signed, so one that was edited on the way is caught, not trusted.
+ */
+export type AuditAnchor = { count: number; hash: string; at: string; mac?: string };
+const macOf = (key: Buffer, a: { count: number; hash: string; at: string }) => createHmac("sha256", key).update(`mw-audit-anchor|${a.count}|${a.hash}|${a.at}`).digest("hex");
+export function auditAnchor(dir: string, key?: Buffer): AuditAnchor {
+  const { entries } = readAudit(dir);
+  const a = { count: entries.length, hash: entries.at(-1)?.hash ?? "0".repeat(64), at: new Date().toISOString() };
+  return key ? { ...a, mac: macOf(key, a) } : a;
+}
+export function verifyAnchor(dir: string, anchor: AuditAnchor, key?: Buffer): { ok: boolean; why: string } {
+  if (anchor.mac !== undefined) {
+    if (!key) return { ok: false, why: "This anchor is signed; it needs the vault unlocked to be checked." };
+    const want = Buffer.from(macOf(key, anchor), "hex");
+    const got = Buffer.from(String(anchor.mac), "hex");
+    if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, why: "This anchor's signature doesn't match: it was changed, or it isn't from this vault." };
+  }
+  const { entries, intact } = readAudit(dir);
+  if (!intact) return { ok: false, why: "The log's own chain is broken." };
+  if (entries.length < anchor.count) return { ok: false, why: `The log has ${entries.length} lines; the anchor was taken at ${anchor.count}. The end of the log has been cut off.` };
+  const at = anchor.count === 0 ? "0".repeat(64) : entries[anchor.count - 1].hash;
+  if (at !== anchor.hash) return { ok: false, why: `Line ${anchor.count} isn't the one the anchor saw: the log was rewritten from before that point.` };
+  return { ok: true, why: `The log agrees with the anchor taken at line ${anchor.count}, ${entries.length - anchor.count} line${entries.length - anchor.count === 1 ? "" : "s"} since.` };
+}
+
 /* ── the encrypted backup ────────────────────────────────────────── */
 
 const MAGIC = "MWBACKUP1\n";
@@ -281,8 +309,14 @@ const PARTS = ["private/media", "private/ocr", "private/faces", "private/both-st
 
 function filesUnder(dir: string, rel: string): string[] {
   const p = join(dir, rel);
-  if (!existsSync(p)) return [];
-  if (!statSync(p).isDirectory()) return [rel];
+  let st;
+  try {
+    st = lstatSync(p); // not statSync: a link would be followed out of the museum, and its target sealed into the backup
+  } catch {
+    return [];
+  }
+  if (st.isSymbolicLink()) throw new VaultError(`${rel} is a link, not a file. A backup takes only what is really inside private/, so nothing was backed up. Remove the link and try again.`);
+  if (!st.isDirectory()) return [rel];
   return readdirSync(p).filter((f) => !/\.(next|tmp)$/.test(f)).sort().flatMap((f) => filesUnder(dir, `${rel}/${f}`));
 }
 
@@ -309,7 +343,24 @@ export function makeBackup(dir: string, key: Buffer): Buffer {
   return Buffer.concat([Buffer.from(MAGIC), v, vault, Buffer.from(JSON.stringify(sealed))]);
 }
 
-/** Restore into `dir`, with the owner's passcode or the recovery code. Nothing is written unless the whole file opens. */
+/**
+ * Is this path, as the file names it, a plain relative path that stays inside one of the backup's parts?
+ * No absolute path, no drive letter, no backslash, no empty or dot segment, no "..", no NUL.
+ */
+function plainRel(rel: string): boolean {
+  if (!rel || rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || /^[A-Za-z]:/.test(rel)) return false;
+  const segs = rel.split("/");
+  if (segs.some((x) => !x || x === "." || x === "..")) return false;
+  return PARTS.some((p) => rel === p || rel.startsWith(`${p}/`));
+}
+
+/**
+ * Restore into `dir`, with the owner's passcode or the recovery code. All or nothing:
+ * the file must open and every name in it must be plain; the files are written into a staging folder beside
+ * the destination (never through a link), and only when all are there is the finished private/ moved into place
+ * in one step. If anything fails the staging folder is removed and the destination is as it was, so a retry works.
+ * The destination must be a real folder whose private/ is absent or an empty real folder: nothing is merged, and no link is followed.
+ */
 export function restoreBackup(file: Buffer, dir: string, secret: { passcode?: string; recovery?: string }) {
   if (file.subarray(0, MAGIC.length).toString() !== MAGIC) throw new VaultError("That isn't a Museumwright backup.");
   const n = file.readUInt32BE(MAGIC.length);
@@ -318,17 +369,57 @@ export function restoreBackup(file: Buffer, dir: string, secret: { passcode?: st
   const key = secret.recovery ? unwrap("recovery", normalizeRecovery(secret.recovery), v.kdf, v.recovery) : unwrap("owner", secret.passcode ?? "", v.kdf, v.owner);
   const plain = open(key, "mw-backup", JSON.parse(file.subarray(MAGIC.length + 4 + n).toString("utf8")) as Sealed);
   const out: { rel: string; bytes: Buffer }[] = [];
+  const seen = new Set<string>();
   for (let at = 0; at < plain.length; ) {
+    if (at + 4 > plain.length) throw new VaultError("The backup is cut short.");
     const len = plain.readUInt32BE(at);
+    if (at + 12 + len > plain.length) throw new VaultError("The backup is cut short.");
     const rel = plain.subarray(at + 4, at + 4 + len).toString();
     const size = Number(plain.readBigUInt64BE(at + 4 + len));
-    if (!PARTS.some((p) => rel === p || rel.startsWith(`${p}/`)) || rel.includes("..")) throw new VaultError("The backup names a file it should not.");
+    if (!plainRel(rel) || seen.has(rel)) throw new VaultError("The backup names a file it should not.");
+    if (at + 12 + len + size > plain.length) throw new VaultError("The backup is cut short.");
+    seen.add(rel);
     out.push({ rel, bytes: plain.subarray(at + 12 + len, at + 12 + len + size) });
     at += 12 + len + size;
   }
-  if (vaultExists(dir)) throw new VaultError("There is already a vault here; restore into an empty folder.");
-  writeAtomic(vaultFile(dir), vaultBytes);
-  for (const f of out) writeAtomic(join(dir, f.rel), f.bytes);
+  // Where it goes: a real folder (not a link), with no vault and no private/ that holds anything.
+  const root = (() => {
+    try {
+      const st = lstatSync(dir);
+      if (st.isSymbolicLink() || !st.isDirectory()) throw new VaultError("Restore into a real folder, not a link or a file.");
+    } catch (e) {
+      if (e instanceof VaultError) throw e;
+      mkdirSync(dir, { recursive: true });
+    }
+    return dir;
+  })();
+  const priv = join(root, "private");
+  let privExists = false;
+  try {
+    const st = lstatSync(priv);
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new VaultError("private/ here is a link or a file. Restore into an empty folder.");
+    if (readdirSync(priv).length) throw new VaultError("There is already a vault here; restore into an empty folder.");
+    privExists = true;
+  } catch (e) {
+    if (e instanceof VaultError) throw e;
+  }
+  const staging = join(root, `.private.restoring-${randomBytes(6).toString("hex")}`);
+  try {
+    mkdirSync(staging, { mode: 0o700 });
+    const put = (rel: string, bytes: Buffer) => {
+      const to = join(staging, rel.replace(/^private\//, ""));
+      mkdirSync(dirname(to), { recursive: true });
+      writeFileSync(to, bytes, { mode: 0o600, flag: "wx" }); // wx: never overwrite, never follow a link that is already there
+    };
+    put("private/vault.json", vaultBytes);
+    for (const f of out) put(f.rel, f.bytes);
+    if (privExists) rmSync(priv, { recursive: false, force: false }); // empty, checked above
+    renameSync(staging, priv);
+  } catch (e) {
+    rmSync(staging, { recursive: true, force: true });
+    if (e instanceof VaultError) throw e;
+    throw new VaultError(`Restoring didn't finish (${(e as Error).message}). Nothing was kept; the folder is as it was, and you can try again.`);
+  }
   return { files: out.length, key };
 }
 
