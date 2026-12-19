@@ -789,6 +789,38 @@ function itemCard(r, items) {
         [["private", "Private (not on the site)"], ["public", "Show on the site"], ["public-no-value", "Show, no values"]].map(([v, label]) => h("option", { value: v, selected: v === (r.visibility ?? "private") }, label)))));
 }
 
+/** The audit log's anchor: one line to keep somewhere this computer can't reach, and a check of the log against one. */
+function anchorCard() {
+  const latest = h("textarea", { id: "anchor-latest", readonly: true, rows: 3, "aria-label": "The latest anchor", style: "width:100%;font-family:monospace" });
+  const when = h("p", { class: "meta", id: "anchor-when" }, "Loading…");
+  const copy = h("button", { type: "button", id: "anchor-copy", disabled: true, onclick: async () => { try { await navigator.clipboard.writeText(latest.value); say({ ok: true, summary: "Anchor copied. Paste it somewhere that isn't this computer." }); } catch { latest.select(); say({ ok: false, refusal: "Couldn't copy by itself: the anchor is selected, press Ctrl+C." }); } } }, "Copy the anchor");
+  const save = h("a", { id: "anchor-save", class: "button", hidden: true, download: "audit.mwanchor" }, "Save as a file");
+  const input = h("textarea", { id: "anchor-check-input", rows: 3, placeholder: "Paste an anchor you kept (it starts with MWANCHOR1.)", "aria-label": "An anchor to check against", style: "width:100%;font-family:monospace" });
+  const result = h("div", { id: "anchor-result", "aria-live": "polite" });
+  const check = h("button", { type: "button", id: "anchor-check", onclick: async (e) => {
+    const done = busy(e.currentTarget, "Checking…");
+    const r = await call("audit-check", { anchor: input.value });
+    done();
+    result.replaceChildren(r.ok === false ? h("p", { class: "bad" }, r.refusal) : h("p", { class: r.agrees ? "ok" : "bad", id: "anchor-verdict" }, `${r.agrees ? "Agrees. " : "Does not agree. "}${r.why}`));
+  } }, "Check the log against it");
+  (async () => {
+    const r = await call("audit");
+    if (r.ok === false || !r.anchor) return when.replaceChildren("The private register isn't on, so there's no log to anchor.");
+    const newest = r.anchors?.[0];
+    latest.value = newest?.anchor ?? "";
+    // Now, not only at the last backup: a fresh one for this moment.
+    const fresh = (await call("audit-anchor-now", {})).anchor ?? "";
+    if (fresh) latest.value = fresh;
+    when.textContent = fresh ? `Taken just now, covering ${r.entries.length} lines.${newest ? ` The last one taken with a backup covered ${newest.count} lines (${localDay(newest.at)}).` : ""}` : "";
+    copy.disabled = !latest.value;
+    if (latest.value) { save.hidden = false; save.href = URL.createObjectURL(new Blob([latest.value + "\n"], { type: "text/plain" })); }
+  })();
+  return h("div", { class: "card", id: "anchor-card" }, h("h2", {}, "Audit log anchor"),
+    h("p", { class: "meta" }, "The audit log records who did what, never a value. Its lines vouch for each other, but someone with access to this computer could cut off the end or rewrite it from some point. An anchor is a one-line fingerprint of where the log stood. Keep one somewhere that isn't this computer (a message to yourself, a printout), and check the log against it later: a cut or rewritten log won't agree. One is taken automatically with every backup."),
+    when, latest, h("div", { class: "actions" }, copy, save),
+    h("h3", {}, "Check"), input, h("div", { class: "actions" }, check), result);
+}
+
 function backupBanner() {
   const v = S.vault ?? {};
   if (S.tier !== "owner" && S.tier !== "operator") return null;
@@ -878,6 +910,7 @@ async function openItem(id) {
 function registerPanel(id, r) {
   if (r.status === 423) return [h("p", { class: "meta" }, S.vault?.present ? "The private register is locked for this sign-in. Sign in with the owner passcode." : "Prices, values, locations and notes are kept in the private register, sealed on this computer. ", S.tier === "owner" && !S.vault?.present ? h("a", { href: "#/register" }, "Turn it on") : null)];
   if (r.ok === false) return [h("p", { class: "bad" }, r.refusal ?? "The register didn't open.")];
+  if (r.stub) return [h("p", { class: "meta" }, r.note ?? "Private details open only at the desk on the laptop.")];
   const reg = r.register;
   const writable = S.tier === "owner";
   const item = S.records.find((x) => x.id === id);
@@ -1448,9 +1481,10 @@ function registerDesk() {
         document.body.append(a);
         a.click();
         a.remove();
-        say({ ok: true, summary: "Backup downloaded. Keep a copy off this computer." });
+        say({ ok: true, summary: "Backup downloaded. Keep a copy off this computer, and the anchor below." });
         await refresh(false);
-      } }, "Download a sealed backup")));
+      } }, "Download a sealed backup")),
+    anchorCard());
   const tiers = h("div", { class: "card" }, h("h2", {}, "Who may come in"),
     h("p", { class: "meta" }, "Each way in has its own passcode. Family or executor can read the register. An appraiser gets the insurance report and nothing else. An operator runs the archive and never sees values."));
   for (const [tier, label] of [["family", "Family or executor"], ["appraiser", "Appraiser"], ["operator", "Operator"]]) {
@@ -1757,6 +1791,7 @@ function records(id) {
   queueMicrotask(apply);
   return [
     h("div", { class: "head-row" }, h("h1", {}, `Records (${S.records.length})`), h("a", { href: "#/records/new" }, h("button", { type: "button", class: "primary" }, "Catalogue a record"))),
+    S.privateStub ? h("p", { class: "meta", id: "private-stub" }, `${S.privateStub.count} private record${S.privateStub.count === 1 ? " is" : "s are"} kept on the laptop. ${S.privateStub.note}`) : null,
     S.records.length
       ? [tools,
          h("div", { class: "bulkbar", id: "records-bar" }, h("label", { class: "check" }, selAll, "Select all shown"), count, h("span", { class: "actions", style: "flex:1 1 24rem" }, note, verify)),

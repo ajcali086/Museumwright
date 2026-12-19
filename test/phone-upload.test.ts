@@ -105,8 +105,10 @@ describe("uploading from a paired phone, in Chromium", { skip: noBrowser }, () =
     const plain = readFileSync(fixture("plate-01.jpg"));
     const needle = plain.subarray(Math.floor(plain.length / 2), Math.floor(plain.length / 2) + 64);
     for (const f of files) assert.equal(readFileSync(join(dir, "private/media", f)).includes(needle), false);
-    // the phone, with its key, sees them
-    assert.equal(await phone.locator(".item img").count() > 0, true);
+    // the phone does not see them back: private photographs open only at the laptop (Shuck, 2026-12-19)
+    assert.equal(await phone.locator(".item img").count(), 0);
+    const first = readdirSync(join(dir, "private/media"))[0];
+    assert.equal(await phone.evaluate((f) => fetch(`/desk/api/media?path=private/media/${f}`).then((r) => r.status), first), 403);
     assert.deepEqual(errors, []);
     await ctx.close();
     await ownerCtx.close();
