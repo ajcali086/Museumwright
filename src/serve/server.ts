@@ -43,7 +43,7 @@ import { DEFAULT_MODEL_URL } from "../propose.ts";
 import { pull } from "../pull.ts";
 import { RunLog, bytesHash } from "../util.ts";
 import { migrateOcr } from "../ocrstore.ts";
-import { apply, check, diffOf, museumScript, today, planDecide, planKeep, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
+import { apply, check, diffOf, museumScript, undoDecisions, today, planDecide, planKeep, planKeepGroup, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
 import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
@@ -1395,6 +1395,16 @@ export function createMuseumServer(opts: ServeOptions) {
           case "tools-update":
             needMuseum();
             return planned(planToolsUpdate(dir), preview, who);
+          case "keep-group": {
+            needMuseum();
+            const ids = Array.isArray(b.ids) ? (b.ids as string[]).filter((x) => typeof x === "string") : [];
+            return planned(planKeepGroup(dir, ids, b.as as KeepAs, who), preview, who);
+          }
+          case "queue-undo": {
+            needMuseum();
+            if (preview) return { preview: true, summary: "Put the museum back exactly as it was before those decisions.", diff: [] };
+            return undoDecisions(dir, str(b.before, "the point to go back to"), who);
+          }
           case "decide": {
             needMuseum();
             const ids = Array.isArray(b.ids) ? (b.ids as string[]) : [];

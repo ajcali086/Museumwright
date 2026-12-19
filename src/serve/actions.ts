@@ -15,7 +15,7 @@ import { packFor } from "../pack.ts";
 import { teach } from "./lexhooks.ts";
 import { slugify } from "../util.ts";
 import { DeskError } from "./auth.ts";
-import { commitAll, discard, dirty } from "./git.ts";
+import { commitAll, discard, dirty, git } from "./git.ts";
 import { PATHS, readMuseum, recordText, spanRecord, spans, type Correction, type Entity, type Museum } from "./museum.ts";
 
 /** A file written whole, or (retiring a record) taken away. */
@@ -152,6 +152,60 @@ export function planKeep(dir: string, id: string, as: KeepAs, who: string): Plan
   };
 }
 
+/**
+ * Keep one name once: every proposal in the group becomes one entity (a new one, or another name of an existing one), the other spellings its aliases,
+ * every record its anchor, each proposal accepted. One commit, so one undo. Any proposal whose span doesn't spell it is refused by name and nothing is written.
+ */
+export function planKeepGroup(dir: string, ids: string[], as: KeepAs, who: string): Plan {
+  const m = readMuseum(dir);
+  const unique = [...new Set(ids)];
+  if (!unique.length) throw new DeskError(400, "Pick at least one mention to keep.");
+  const cs = unique.map((id) => findCorrection(m, id));
+  for (const c of cs) {
+    if (c.kind !== "name") throw new DeskError(400, `${c.id} isn't a name proposal.`);
+    if (c.status !== "proposed" && c.status !== "held") throw new DeskError(409, `${c.id} is already ${c.status}.`);
+    const refusal = spanRefusal(m, c);
+    if (refusal) throw new DeskError(422, refusal);
+  }
+  const recordOf = (c: Correction) => spanRecord(c.target);
+  let entity: Entity;
+  let path: string;
+  const found = as.mode === "existing" ? m.entityFiles.find((f) => f.data.id === as.entity || f.data.slug === as.entity) : undefined;
+  if (as.mode === "existing" && !found) throw new DeskError(404, `No entity ${as.entity}.`);
+  if (as.mode === "new") {
+    const label = as.label.trim() || cs[0].proposed_text;
+    if (!KINDS.includes(as.kind)) throw new DeskError(400, `An entity is a ${KINDS.join(", ")}.`);
+    if (!cs.some((c) => c.proposed_text === label)) throw new DeskError(422, `“${label}” isn't one of the spellings being kept (${[...new Set(cs.map((c) => c.proposed_text))].join(", ")}). Pick one of them.`);
+    const used = new Set(m.entities.map((e) => e.id));
+    let eid: string;
+    do eid = randomBytes(4).toString("hex");
+    while (used.has(eid));
+    const slugs = new Set(m.entities.map((e) => e.slug));
+    const base = slugify(label);
+    let slug = base;
+    for (let i = 2; slugs.has(slug); i++) slug = `${base}-${i}`;
+    entity = { id: eid, slug, kind: as.kind, label, aliases: [], anchors: [], notes: [] };
+    path = `${PATHS.entities}/${slug}.json`;
+  } else {
+    entity = { ...found!.data, aliases: [...(found!.data.aliases ?? [])], anchors: [...(found!.data.anchors ?? [])] };
+    path = `${PATHS.entities}/${found!.file}`;
+  }
+  for (const c of cs) {
+    const record = recordOf(c);
+    if (c.proposed_text !== entity.label) {
+      const a = entity.aliases!.find((x) => x.name === c.proposed_text);
+      if (a) a.sources = [...new Set([...(a.sources ?? []), record])];
+      else entity.aliases!.push({ name: c.proposed_text, sources: [record] });
+    }
+    if (!entity.anchors!.includes(record)) entity.anchors!.push(record);
+  }
+  const spellings = [...new Set(cs.map((c) => c.proposed_text))];
+  return {
+    summary: `Keep ${cs.length} mention${cs.length === 1 ? "" : "s"} as ${as.mode === "new" ? "the entity" : "names of"} ${entity.label}${spellings.length > 1 ? ` (spelled ${spellings.map((x) => `“${x}”`).join(", ")})` : ""}, anchored to ${entity.anchors!.length} record${entity.anchors!.length === 1 ? "" : "s"}`,
+    writes: [{ path, after: body(entity) }, ...cs.map((c) => decided(c, "accepted", who))],
+  };
+}
+
 /** Hold back (a decision, not a deletion) or reject a proposal. */
 export function planDecide(dir: string, ids: string[], status: "held" | "rejected" | "accepted", who: string, note?: string): Plan {
   const m = readMuseum(dir);
@@ -190,4 +244,32 @@ export function planNote(dir: string, id: string, note: string): Plan {
   if (!r) throw new DeskError(404, `No record ${id}.`);
   if (!note.trim()) throw new DeskError(400, "An empty note says nothing.");
   return { summary: `Note on ${id}`, writes: [{ path: `${PATHS.records}/${id}.json`, after: body({ ...r, notes: [...(r.notes ?? []), { date: today(), note: note.trim() }] }) }] };
+}
+
+/**
+ * Take back a run of decisions exactly: revert every commit since `before`, and only if the museum then matches `before` byte for byte.
+ * A change since (a pull, a photograph, another decision) that can't be reverted cleanly stops it, and nothing is touched.
+ */
+export function undoDecisions(dir: string, before: string, who: string) {
+  if (!/^[0-9a-f]{4,40}$/.test(before)) throw new DeskError(400, "That isn't a point in the museum's history.");
+  if (dirty(dir).length) throw new DeskError(409, "The museum has changes no commit holds, so it can't be put back exactly.");
+  const g = (args: string[]) => git(dir, args);
+  if (!g(["merge-base", "--is-ancestor", before, "HEAD"]).ok) throw new DeskError(409, "That point isn't in this museum's recent history.");
+  const list = g(["rev-list", "--reverse", `${before}..HEAD`]);
+  const shas = list.out.split("\n").filter(Boolean);
+  if (!shas.length) throw new DeskError(409, "Nothing has changed since then.");
+  if (shas.length > 100) throw new DeskError(409, "That is more than 100 commits ago; it can't be undone in one go.");
+  if (g(["rev-list", "--merges", "--count", `${before}..HEAD`]).out.trim() !== "0") throw new DeskError(409, "A merge sits in between, so this can't be undone exactly.");
+  // Only decisions about the museum's own content: nothing in the private register, the vault or the program's files can be undone this way.
+  const touched = g(["diff", "--name-only", before, "HEAD"]).out.split("\n").filter(Boolean);
+  if (touched.some((f) => !/^(src\/(model|data)|public|meta)\//.test(f))) throw new DeskError(409, "Something other than the museum's own content changed since then, so this can't be undone from here.");
+  const r = g(["-c", "core.editor=true", "revert", "--no-commit", `${before}..HEAD`]);
+  const same = r.ok && g(["diff", "--cached", "--quiet", before]).ok;
+  if (!same) {
+    g(["revert", "--abort"]);
+    g(["reset", "--hard", "HEAD"]);
+    throw new DeskError(409, "Something changed since those decisions that can't be reverted cleanly, so nothing was touched. Undo it by hand on the Sync desk.");
+  }
+  const done = settle(dir, `Undo ${shas.length} change${shas.length === 1 ? "" : "s"}: back to ${before}`, who);
+  return done.ok ? { ...done, reverted: shas.length } : done;
 }
