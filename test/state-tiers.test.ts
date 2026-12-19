@@ -100,6 +100,21 @@ describe("every tier's read of the desk hides what the owner keeps private", () 
     const t = JSON.stringify(s);
     assert.deepEqual(sees(t).filter((k) => PAIRS.includes(k)), [], `the phone was shown ${sees(t).join(", ")}`);
     assert.ok(t.includes(M.pubPair));
-    assert.ok(t.includes(M.privRecord), "a paired phone is the owner's own: its private records are its to see");
+    assert.ok(!t.includes(M.privRecord) && !t.includes(M.citing), "a paired phone gets no private record, nor anything that cites one (Shuck, 2026-12-19)");
+    const stub = s.records.find((r: { id: string }) => r.id === "r-0002");
+    assert.ok(stub?.stub === true && !(stub.passages ?? []).length && !(stub.media ?? []).length, "it is told the record exists, as a stub");
+    assert.equal(s.privateStub?.count, 1, "it is told only how many are kept on the laptop");
+    assert.ok(!(await owner.req("state")).body.privateStub, "the owner at the laptop has no stub: it sees the records");
+    // Nothing private opens on the phone: not the register, not a private photograph, not a backup, not a report.
+    const reg = await again.req("register?id=r-0002");
+    assert.ok(reg.status === 403 || reg.body.stub === true, JSON.stringify(reg.body));
+    assert.deepEqual(reg.body.register?.fields ?? {}, {});
+    assert.equal((await again.req("media?path=private/media/r-0002.jpg")).status, 403);
+    assert.equal((await again.req("backup")).status, 403);
+    assert.equal((await again.req("insurance.pdf")).status, 403);
+    assert.equal((await again.req("locations")).status, 403);
+    assert.equal((await again.req("register-set", { id: "r-0002", name: "x", value: "y" })).status, 403);
+    assert.equal((await again.req("audit-anchor-now", {})).status, 403, "a phone can't take an anchor");
+    assert.equal((await again.req("audit-check", { anchor: "MWANCHOR1.x" })).status, 403, "nor check one");
   });
 });

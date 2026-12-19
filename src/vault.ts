@@ -287,6 +287,30 @@ export function auditAnchor(dir: string, key?: Buffer): AuditAnchor {
   const a = { count: entries.length, hash: entries.at(-1)?.hash ?? "0".repeat(64), at: new Date().toISOString() };
   return key ? { ...a, mac: macOf(key, a) } : a;
 }
+/** One line to keep: it can be copied, pasted into a message, printed. */
+export const encodeAnchor = (a: AuditAnchor) => `MWANCHOR1.${Buffer.from(JSON.stringify(a)).toString("base64url")}`;
+export function decodeAnchor(text: string): AuditAnchor {
+  const m = /^MWANCHOR1\.([A-Za-z0-9_-]+)$/.exec(text.trim());
+  let a: Partial<AuditAnchor> = {};
+  try {
+    if (m) a = JSON.parse(Buffer.from(m[1], "base64url").toString("utf8"));
+  } catch { /* falls to the refusal below */ }
+  if (!m || !Number.isInteger(a.count) || (a.count as number) < 0 || !/^[0-9a-f]{64}$/.test(String(a.hash)) || typeof a.at !== "string" || (a.mac !== undefined && !/^[0-9a-f]{64}$/.test(String(a.mac)))) throw new VaultError("That isn't an anchor this program made. It starts with MWANCHOR1. and is one line; copy all of it.");
+  return { count: a.count as number, hash: a.hash as string, at: a.at, ...(a.mac ? { mac: a.mac } : {}) };
+}
+const anchorLog = (dir: string) => join(dir, "private/anchors.log");
+/** Taken with every backup, and kept (a local copy; the one that counts is the one the owner keeps elsewhere). */
+export function recordAnchor(dir: string, key?: Buffer): string {
+  const text = encodeAnchor(auditAnchor(dir, key));
+  mkdirSync(join(dir, "private"), { recursive: true });
+  appendFileSync(anchorLog(dir), text + "\n", { mode: 0o600 });
+  return text;
+}
+export function recentAnchors(dir: string, n = 5): { anchor: string; at: string; count: number }[] {
+  if (!existsSync(anchorLog(dir))) return [];
+  return readFileSync(anchorLog(dir), "utf8").split("\n").filter(Boolean).slice(-n).flatMap((l) => { try { const a = decodeAnchor(l); return [{ anchor: l, at: a.at, count: a.count }]; } catch { return []; } }).reverse();
+}
+
 export function verifyAnchor(dir: string, anchor: AuditAnchor, key?: Buffer): { ok: boolean; why: string } {
   if (anchor.mac !== undefined) {
     if (!key) return { ok: false, why: "This anchor is signed; it needs the vault unlocked to be checked." };

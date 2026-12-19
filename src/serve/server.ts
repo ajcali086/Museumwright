@@ -34,7 +34,7 @@ import { DEFAULT_MODEL_URL as DEFAULT_MODEL, reach } from "../propose.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
 import { createServer as createHttps } from "node:https";
-import { auditAnchor, keyOpensVault, audit, createVault, ensureMediaKeys, makeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, ensureMediaKeys, makeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
 import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
 import { museumIntake, packFor } from "../pack.ts";
@@ -237,19 +237,21 @@ export function createMuseumServer(opts: ServeOptions) {
    * the operator, the appraiser and a paired phone. A Both Stand entry the
    * owner has not released, or that has a sealed side, never reaches them
    * through this read, nor one resting on a record the owner marked private.
-   * Private records themselves stay visible to the family, the operator (who
-   * curates them, without photographs or values) and a paired phone, by design;
-   * that is Shuck's to confirm.
+   * Private records are the owner's at the laptop. The family and the operator
+   * see them only when the owner has allowed that tier; a paired phone never
+   * does (Shuck, 2026-12-19): it is told only how many there are, kept on the laptop.
    * (Independent privacy attack, 2026-12-18, finding 1.)
    */
-  function state(who: string, keyed = true, limited = false, seesPrivate = true) {
+  function state(who: string, keyed = true, limited = false, seesPrivate = true, phone = false) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
     const full = readMuseum(dir);
     // Records the owner marked private are the owner's: another way in sees them only when the owner has allowed that tier.
     const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id));
+    const privateStub = phone && hiddenIds.size ? { count: hiddenIds.size, note: "Private records are kept on the laptop and open only there." } : undefined;
     const m = !hiddenIds.size ? full : {
       ...full,
-      records: full.records.filter((r) => !hiddenIds.has(r.id)),
+      // A paired phone is told a private record exists (its id and kind, so what it just photographed is there to add the back to), and nothing of what is in it.
+      records: [...full.records.filter((r) => !hiddenIds.has(r.id)), ...(phone ? full.records.filter((r) => hiddenIds.has(r.id)).map((r) => ({ id: r.id, kind: r.kind, title: "A private record, kept on the laptop", held: true, status: "unverified", visibility: "private", stub: true, passages: [], media: [], notes: [] }) as unknown as typeof r) : [])],
       entities: full.entities.map((e) => ({ ...e, anchors: (e.anchors ?? []).filter((a) => !hiddenIds.has(a)) })),
       corrections: full.corrections.filter((x) => {
         const c = x as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } };
@@ -284,6 +286,7 @@ export function createMuseumServer(opts: ServeOptions) {
       who,
       path: dir,
       museum: m.museum,
+      ...(privateStub ? { privateStub } : {}),
       ...(keyed ? { pairHints: pairHintsOf(m.records as never) } : {}),
       queue: m.corrections
         .map((x) => {
@@ -466,7 +469,8 @@ export function createMuseumServer(opts: ServeOptions) {
       const file = join(a.backupsDir, `${readMuseum(dir).museum?.slug ?? "collection"}-${stamp}.mwbackup`);
       writeFileSync(file, makeBackup(dir, k), { mode: 0o600 });
       note("backup");
-      return send(res, 200, { ok: true, summary: `Backup saved: ${file}`, file });
+      const anchor = vaultExists(dir) ? recordAnchor(dir, k) : undefined;
+      return send(res, 200, { ok: true, summary: `Backup saved: ${file}`, file, ...(anchor ? { anchor } : {}) });
     }
     if (path === "app-phone") {
       const on = b.on === true;
@@ -804,7 +808,7 @@ export function createMuseumServer(opts: ServeOptions) {
 
   /** The vault and the register: opened with the key this session holds, every act on the audit log. */
   function registerRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
-    const route = ["vault", "vault-init", "tier-set", "register-private-share", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "backup", "lock", "insurance.pdf", "passcode-change", "vault-rotate", "pair-open", "pair-close", "devices", "device-revoke", "session-key"];
+    const route = ["vault", "vault-init", "tier-set", "register-private-share", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "audit-check", "audit-anchor-now", "backup", "lock", "insurance.pdf", "passcode-change", "vault-rotate", "pair-open", "pair-close", "devices", "device-revoke", "session-key"];
     if (!route.includes(path)) return undefined;
     return (async () => {
       needMuseum();
@@ -816,6 +820,9 @@ export function createMuseumServer(opts: ServeOptions) {
       };
       const logged = (action: string, item?: string, field?: string) => audit(dir, { who, tier, action, item, field });
       if (desk.deviceOf(token) && ["pair-open", "tier-set", "register-private-share", "device-revoke", "vault-rotate", "passcode-change"].includes(path)) throw new DeskError(403, "That is done at the desk with your passcode, not from a phone.");
+      // A paired phone is the owner's, but private details open only at the laptop (Shuck, 2026-12-19): it gets a stub, never a value, a location, a report, a photograph or a backup.
+      if (desk.deviceOf(token) && ["register-set", "register-add", "register-release", "locations", "location-save", "insurance.pdf", "backup"].includes(path)) throw new DeskError(403, "Private details open only at the desk on the laptop. A paired phone is told they exist, nothing more.");
+      if (desk.deviceOf(token) && path === "register" && method === "GET") return send(res, 200, { ok: true, stub: true, register: { id: q.get("id") ?? "", fields: {} }, locations: [], note: "Private details open only at the desk on the laptop." });
       if (path === "vault" && method === "GET")
         return send(res, 200, { present: vaultExists(dir), unlocked: !!desk.key(token), tier, tiers: { family: desk.read().tiers?.family ? "set" : "unset", appraiser: desk.read().tiers?.appraiser ? "set" : "unset", operator: desk.read().tiers?.operator ? "set" : "unset" }, bind: bindNote });
       if (path === "lock" && method === "POST") {
@@ -858,15 +865,31 @@ export function createMuseumServer(opts: ServeOptions) {
         if (tier !== "owner") throw new DeskError(403, "Only the owner manages phones.");
         return send(res, 200, { ok: true, devices: desk.read().devices ?? [], pairing: pairing.isOpen, secure: !!opts.tls });
       }
-      if (path === "audit" && method === "GET") return send(res, 200, { ok: true, ...readAudit(dir), ...(vaultExists(dir) ? { anchor: auditAnchor(dir, desk.key(token)) } : {}) });
+      if (path === "audit" && method === "GET") return send(res, 200, { ok: true, ...readAudit(dir), ...(vaultExists(dir) ? { anchor: auditAnchor(dir, desk.key(token)), anchors: recentAnchors(dir) } : {}) });
       if (path === "backup" && method === "GET") {
         const bytes = makeBackup(dir, keyed());
         logged("backup");
-        res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${readMuseum(dir).museum?.slug ?? "museum"}-private.mwbackup"`, "cache-control": "no-store" });
+        const anchor = recordAnchor(dir, desk.key(token)); // taken after the backup's own line, so it covers it
+        res.writeHead(200, { "x-mw-audit-anchor": anchor, "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${readMuseum(dir).museum?.slug ?? "museum"}-private.mwbackup"`, "cache-control": "no-store" });
         return void res.end(bytes);
       }
       if (method !== "POST") throw new DeskError(405, "Not a thing the desk does.");
       const b = await readJson(req);
+      if (path === "audit-anchor-now") {
+        if (tier !== "owner" || desk.deviceOf(token)) throw new DeskError(403, "Anchors are the owner's, at the desk.");
+        return send(res, 200, { ok: true, anchor: encodeAnchor(auditAnchor(dir, desk.key(token))) });
+      }
+      if (path === "audit-check") {
+        if (tier !== "owner" || desk.deviceOf(token)) throw new DeskError(403, "Checking the audit log is the owner's, at the desk.");
+        let anchor;
+        try {
+          anchor = decodeAnchor(str(b.anchor, "the anchor"));
+        } catch (e) {
+          if (e instanceof VaultError) throw new DeskError(400, e.message);
+          throw e;
+        }
+        { const v = verifyAnchor(dir, anchor, desk.key(token)); return send(res, 200, { ok: true, agrees: v.ok, why: v.why, count: anchor.count, at: anchor.at }); }
+      }
       return exclusive(() => {
         try {
           if (path === "vault-init") {
@@ -1159,10 +1182,11 @@ export function createMuseumServer(opts: ServeOptions) {
       const m = readMuseum(dir);
       return send(res, 200, { ok: true, ...agenda(readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }) });
     }
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), !atLaptop(req, token, tier), tier === "owner" || (tier === "family" || tier === "operator" ? desk.read().privateFor?.[tier] === true : false)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: fromThisComputer(req), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), !atLaptop(req, token, tier), (tier === "owner" && !desk.deviceOf(token)) || (tier === "family" || tier === "operator" ? desk.read().privateFor?.[tier] === true : false), !!desk.deviceOf(token)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: fromThisComputer(req), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
+      if (desk.deviceOf(token) && /^private\//.test(p)) throw new DeskError(403, "Private photographs open only at the desk on the laptop.");
       if (!/^(private\/media|public\/images\/uploads)\/[\w.-]+$/.test(p) || p.includes("..") || !existsSync(join(dir, p))) throw new DeskError(404, "No such photograph.");
       const k = desk.key(token);
       if (!k) throw new DeskError(423, "Photographs open only for a signed-in owner or family member.");
