@@ -34,7 +34,7 @@ import { DEFAULT_MODEL_URL as DEFAULT_MODEL, reach } from "../propose.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
 import { createServer as createHttps } from "node:https";
-import { keyOpensVault, audit, createVault, ensureMediaKeys, makeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { auditAnchor, keyOpensVault, audit, createVault, ensureMediaKeys, makeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
 import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
 import { museumIntake, packFor } from "../pack.ts";
@@ -858,7 +858,7 @@ export function createMuseumServer(opts: ServeOptions) {
         if (tier !== "owner") throw new DeskError(403, "Only the owner manages phones.");
         return send(res, 200, { ok: true, devices: desk.read().devices ?? [], pairing: pairing.isOpen, secure: !!opts.tls });
       }
-      if (path === "audit" && method === "GET") return send(res, 200, { ok: true, ...readAudit(dir) });
+      if (path === "audit" && method === "GET") return send(res, 200, { ok: true, ...readAudit(dir), ...(vaultExists(dir) ? { anchor: auditAnchor(dir, desk.key(token)) } : {}) });
       if (path === "backup" && method === "GET") {
         const bytes = makeBackup(dir, keyed());
         logged("backup");
@@ -1095,7 +1095,7 @@ export function createMuseumServer(opts: ServeOptions) {
     }
     if (path === "login" && method === "POST") {
       const b = await readJson(req);
-      const t = await desk.signIn(str(b.passcode, "the passcode"), str(b.name, "your name"), dir);
+      const t = await desk.signIn(str(b.passcode, "the passcode"), str(b.name, "your name"), dir, clientOf(req));
       const recovery = vaultForCollection(t, String(b.passcode));
       afterUnlock(desk.key(t));
       if (vaultExists(dir)) audit(dir, { who: String(b.name).slice(0, 80), tier: desk.tier(t) ?? "?", action: "sign-in" });
@@ -1105,7 +1105,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (path === "recover" && method === "POST") {
       const b = await readJson(req);
       if (!vaultExists(dir)) throw new DeskError(404, "There is no vault here to recover.");
-      const t = desk.recover(dir, str(b.code, "the recovery code"), str(b.passcode, "a new passcode"), str(b.name, "your name"), typeof b.setupCode === "string" ? b.setupCode : "");
+      const t = desk.recover(dir, str(b.code, "the recovery code"), str(b.passcode, "a new passcode"), str(b.name, "your name"), typeof b.setupCode === "string" ? b.setupCode : "", clientOf(req));
       afterUnlock(desk.key(t));
       audit(dir, { who: String(b.name).slice(0, 80), tier: "owner", action: "recovered-with-code" });
       setCookie(res, t, 12 * 3600);
