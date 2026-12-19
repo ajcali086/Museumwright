@@ -224,3 +224,5 @@ input.locked { background: color-mix(in srgb, var(--paper) 70%, var(--rule)); co
 .bulkbar { position: sticky; top: 0; z-index: 5; display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0 0 0.75rem; }
 .bulkbar .actions { margin-left: auto; }
 .qgroup > h3 { margin: 1.25rem 0 0.5rem; }
+.home-card .big-number { font-size: 2rem; font-weight: 600; margin: 0.25rem 0; }
+#museum-title.plain { color: inherit; text-decoration: none; font-weight: 600; }

@@ -66,6 +66,8 @@ function say(result) {
   if (result.ok === false || result.refusal) {
     notice.className = "bad";
     notice.textContent = result.refusal ?? "That didn't work.";
+    // A refusal that points at the tools update has nowhere to go from here: put the way there in the notice.
+    if (/publishing tools are older/.test(notice.textContent)) notice.append(" ", h("a", { href: "#/both-stand" }, "Update them now"));
   } else {
     notice.className = "ok";
     notice.textContent = [result.summary, result.commit ? `committed ${result.commit}` : ""].filter(Boolean).join(" · ") || "Done.";
@@ -946,7 +948,17 @@ function peopleDesk() {
     const v = await call("faces");
     if (v.ok === false) return body.replaceChildren(h("p", { class: "bad" }, v.refusal ?? "Not available."));
     const parts = [];
+    // Two people with one name must be told apart: by how many photographs, and by the short id.
+    const dupNames = new Set(v.people.map((x) => x.name.toLowerCase()).filter((n, i, a) => a.indexOf(n) !== i));
+    const personLabel = (x) => `${x.name}${dupNames.has(x.name.toLowerCase()) ? ` (${x.photographs} photograph${x.photographs === 1 ? "" : "s"}, ${x.id})` : ""}`;
     const job = v.job;
+    const trouble = h("div", { class: "card", id: "faces-trouble-card" }, h("details", { id: "faces-trouble" }, h("summary", {}, "Having trouble?"),
+      v.engine ? h("div", { class: "actions" },
+        h("button", { type: "button", id: "faces-selftest", onclick: async (e) => { const done = busy(e.currentTarget, "Testing…"); try { const r = await call("faces-selftest", {}, { timeoutMs: 150000 }); const el = document.getElementById("faces-selftest-result"); if (el) el.textContent = r.summary ?? r.refusal ?? "No answer."; } finally { done(); } } }, "Check the face reader"),
+        h("button", { type: "button", id: "faces-diagnose", onclick: async (e) => { const done = busy(e.currentTarget, "Making…"); try { const r = await call("faces-diagnose"); const el = document.getElementById("faces-report"); if (!el) return; el.value = r.report ?? r.refusal ?? "No report."; el.hidden = false; el.select(); try { await navigator.clipboard.writeText(el.value); say({ ok: true, summary: "Copied. Paste it into your message." }); } catch { say({ ok: true, summary: "Select the text below and copy it." }); } } finally { done(); } } }, "Copy diagnostic report")) : null,
+      h("p", { class: "meta", id: "faces-selftest-result", "aria-live": "polite" }),
+      h("textarea", { id: "faces-report", readonly: "", rows: "12", hidden: "", style: "width:100%;font-family:monospace;font-size:12px" })
+      ));
     parts.push(h("div", { class: "card", id: "faces-scan-card" },
       h("h2", {}, "Looking at photographs"),
       v.engine ? h("p", { class: "meta" }, `${v.scanned} photograph${v.scanned === 1 ? "" : "s"} looked at. It runs on this computer; it can take a few seconds for each one.`) : h("p", { class: "meta", id: "faces-no-engine" }, "This computer has no face reader yet, so no photograph is looked at. Everything else works."),
@@ -958,14 +970,7 @@ function peopleDesk() {
       job?.state === "working" && job.current ? h("p", { class: "meta", id: "faces-current" }, `Now: picture ${job.current.n} of ${job.total}, ${({ opening: "opening the file", looking: "the reader is looking", saving: "saving what it found" })[job.current.stage] ?? job.current.stage}.`) : null,
       job && job.state !== "working" && job.summary ? h("p", { id: "faces-summary", "aria-live": "polite" }, job.summary) : null,
       v.engine && job?.state !== "working" ? h("div", { class: "actions" }, h("button", { type: "button", class: "primary", id: "faces-scan", onclick: (e) => { const done = busy(e.currentTarget, "Starting…"); act("faces-scan", {}).finally(done); } }, v.scanned ? "Look at new photographs" : "Look at my photographs")) : null,
-      h("details", { id: "faces-trouble" }, h("summary", {}, "Having trouble?"),
-      v.engine ? h("div", { class: "actions" },
-        h("button", { type: "button", id: "faces-selftest", onclick: async (e) => { const done = busy(e.currentTarget, "Testing…"); try { const r = await call("faces-selftest", {}, { timeoutMs: 150000 }); const el = document.getElementById("faces-selftest-result"); if (el) el.textContent = r.summary ?? r.refusal ?? "No answer."; } finally { done(); } } }, "Check the face reader"),
-        h("button", { type: "button", id: "faces-diagnose", onclick: async (e) => { const done = busy(e.currentTarget, "Making…"); try { const r = await call("faces-diagnose"); const el = document.getElementById("faces-report"); if (!el) return; el.value = r.report ?? r.refusal ?? "No report."; el.hidden = false; el.select(); try { await navigator.clipboard.writeText(el.value); say({ ok: true, summary: "Copied. Paste it into your message." }); } catch { say({ ok: true, summary: "Select the text below and copy it." }); } } finally { done(); } } }, "Copy diagnostic report")) : null,
-      h("p", { class: "meta", id: "faces-selftest-result", "aria-live": "polite" }),
-      h("textarea", { id: "faces-report", readonly: "", rows: "12", hidden: "", style: "width:100%;font-family:monospace;font-size:12px" })
-      )));
-    if (v.people.length) parts.push(countingCard(v));
+));
     clearTimeout(timer);
     if (job?.state === "working") timer = setTimeout(() => location.hash.startsWith("#/people") && draw(), 1500);
     const cluster = v.proposals.filter((p) => p.kind === "cluster");
@@ -974,7 +979,7 @@ function peopleDesk() {
     if (!cluster.length) parts.push(h("p", { class: "quiet" }, "Nothing to name. When two or more photographs seem to show the same person, they appear here."));
     for (const p of cluster) {
       const input = h("input", { placeholder: "Who is it?", "aria-label": "Who is it?", autocomplete: "off" });
-      const known = v.people.length ? h("select", { "aria-label": "Or an existing person" }, h("option", { value: "" }, "…or someone already named"), ...v.people.map((x) => h("option", { value: x.id }, x.name))) : null;
+      const known = v.people.length ? h("select", { "aria-label": "Or an existing person" }, h("option", { value: "" }, "…or someone already named"), ...v.people.map((x) => h("option", { value: x.id }, personLabel(x)))) : null;
       parts.push(h("div", { class: "card", "data-proposal": p.id },
         h("strong", {}, `These ${p.photographs} photographs show the same person. Who is it?`),
         h("div", { class: "faces-row", style: "display:flex;gap:8px;flex-wrap:wrap;margin:8px 0" }, ...p.faces.map((f) => h("div", {}, faceCrop(f), h("button", { type: "button", class: "link", "data-separate": f.key, title: "This isn't the same person", onclick: () => act("faces-separate", { keys: [f.key] }) }, "Not them")))),
@@ -994,6 +999,7 @@ function peopleDesk() {
         h("button", { type: "button", "data-no": p.id, onclick: () => act("faces-answer", { keys: [p.faces[0].key], person: p.person, yes: false }) }, "No, not them"))));
     parts.push(h("h2", {}, `People you've named (${v.people.length})`));
     if (!v.people.length) parts.push(h("p", { class: "quiet" }, "No one yet."));
+    if (dupNames.size) parts.push(h("p", { class: "meta", id: "people-duplicate-names" }, `${[...dupNames].length} name${dupNames.size === 1 ? " is" : "s are"} used by more than one person here (${[...v.people.filter((x) => dupNames.has(x.name.toLowerCase())).map((x) => `${x.name}: ${x.photographs} photograph${x.photographs === 1 ? "" : "s"}, ${x.id}`)].join("; ")}). If they are the same person, use "Same person as…" on one of them.`));
     for (const p of v.people) {
       const merge = v.people.length > 1 ? h("select", { "aria-label": `Fold ${p.name} into…` }, h("option", { value: "" }, "Same person as…"), ...v.people.filter((x) => x.id !== p.id).map((x) => h("option", { value: x.id }, x.name))) : null;
       parts.push(h("div", { class: "card", "data-person": p.id },
@@ -1006,6 +1012,9 @@ function peopleDesk() {
           h("button", { type: "button", class: "danger", "data-forget": p.id, onclick: (e) => forgetDialog(p, e.target.closest(".card"), act) }, "Forget"))));
     }
     parts.push(h("p", { class: "meta" }, "It gets stricter or looser slowly as you answer. ", h("details", { id: "faces-strictness" }, h("summary", {}, "Show the number"), `Matching strictness: ${v.threshold} (kept between ${v.bounds[0]} and ${v.bounds[1]}). `, v.cutoffChanges.length ? h("button", { type: "button", class: "link", id: "faces-revert", onclick: () => act("faces-revert", {}) }, "Undo the last change") : null)));
+    // The work comes first; the counting sheet and the reader's checks come after it.
+    if (v.people.length) parts.push(countingCard(v));
+    parts.push(trouble);
     body.replaceChildren(...parts.flat());
   };
   draw();
@@ -1509,20 +1518,96 @@ function add() {
 
 /* ── records ──────────────────────────────────────────────────── */
 
+/** Home: where things stand and where to go next, in a few cards, for someone who has just signed in. */
+function homeDesk() {
+  const waiting = S.queue.filter((q) => q.status === "proposed").length;
+  const held = S.queue.filter((q) => q.status === "held").length;
+  const open = (S.questions ?? []).filter((q) => q.status === "open" || !q.status).length;
+  const standing = (S.bothStand ?? []).filter((b) => b.status !== "settled").length;
+  const card = (title, big, text, href, label) => h("div", { class: "card home-card" }, h("h2", {}, title), h("p", { class: "big-number" }, String(big)), h("p", { class: "meta" }, text), h("a", { href }, label));
+  return [
+    h("h1", {}, S.museum?.title ?? "Home"),
+    h("p", { class: "quiet" }, "Where things stand. Nothing here changes anything; each card goes to the screen where you do the work."),
+    h("div", { class: "grid2", id: "home-cards" },
+      card("Waiting for you", waiting, `proposals in the queue${held ? `, and ${held} held back` : ""}`, "#/queue", "Open the queue"),
+      card("The check", S.check.ok ? "Passes" : `${S.check.problems.length} problem${S.check.problems.length === 1 ? "" : "s"}`, S.check.ok ? "Nothing in the museum contradicts itself or its rules." : "Something in the museum doesn't hold together.", "#/check", "See the check"),
+      card("Records", S.records.length, `${S.unanchored.length} name nothing yet`, "#/records", "Open the records"),
+      card("Disagreements standing", standing, "kept side by side, neither decided", "#/both-stand", "Open Both Stand"),
+      card("Open questions", open, "what the museum doesn't know yet", "#/questions", "Open the questions"),
+      APP ? card("Phone access", APP.phone ? "On" : "Off", APP.phone ? "Anyone on this Wi-Fi network can reach the sign-in page." : "This computer only.", "#/phones", "Phones") : null)];
+}
+
+let recordsSearch = "";
+let recordsStatus = "";
 function records(id) {
   if (id === "new") return recordNew();
   if (id) return record(id);
   const unanchored = new Set(S.unanchored);
+  // Possible duplicates: the same title, or the very same photograph (its hash), under another record.
+  const norm = (t) => String(t ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  const byKey = new Map();
+  for (const r of S.records) for (const k of [norm(r.title) && `t:${norm(r.title)}`, ...(r.source?.bytes_hashes ?? []).map((x) => `h:${x}`)].filter(Boolean)) byKey.set(k, [...(byKey.get(k) ?? []), r.id]);
+  const twins = (r) => [...new Set([`t:${norm(r.title)}`, ...(r.source?.bytes_hashes ?? []).map((x) => `h:${x}`)].flatMap((k) => byKey.get(k) ?? []).filter((x) => x !== r.id))];
+  const selected = new Set();
+  const slot = h("div");
+  const note = h("input", { type: "text", id: "bulk-verify-note", placeholder: "Why these are verified: where they came from, who confirmed", "aria-label": "Why these are verified", style: "flex:1 1 18rem" });
+  const verifiable = () => S.records.filter((r) => selected.has(r.id) && r.held && r.status !== "verified");
+  const verify = h("button", { type: "button", class: "primary", id: "bulk-verify", disabled: true, onclick: async (e) => {
+    const rs = verifiable();
+    if (!note.value.trim()) return say({ ok: false, refusal: "Verifying needs a note saying where the copies came from and who confirmed them." });
+    if (!confirm(`Mark ${rs.length} record${rs.length === 1 ? "" : "s"} verified, each with this note in its own history?`)) return;
+    const done = busy(e.currentTarget, "Writing…");
+    let n = 0, failed = "";
+    for (const r of rs) { const res = await call("status", { id: r.id, status: "verified", note: note.value }); if (res.ok === false) { failed = `${r.id}: ${res.refusal}`; break; } n++; }
+    done();
+    say(failed ? { ok: false, refusal: `Verified ${n} of ${rs.length}. Stopped at ${failed}` } : { ok: true, summary: `Marked ${n} record${n === 1 ? "" : "s"} verified.` });
+    await refresh();
+  } }, "Mark verified");
+  const count = h("span", { class: "meta", id: "records-shown" });
+  const selAll = h("input", { type: "checkbox", id: "records-select-all", "aria-label": "Select every record shown" });
+  const sync = () => { const n = verifiable().length; verify.disabled = !n; verify.textContent = n ? `Mark ${n} verified` : "Mark verified"; };
+  const apply = () => {
+    const q = norm(recordsSearch);
+    let shown = 0;
+    for (const tr of document.querySelectorAll("#records-body tr")) {
+      const ok = (!q || tr.dataset.text.includes(q)) && (!recordsStatus || tr.dataset.status === recordsStatus || (recordsStatus === "twins" && tr.dataset.twins === "1"));
+      tr.hidden = !ok;
+      if (ok) shown++;
+      else { const cb = tr.querySelector("input[type=checkbox]"); if (cb?.checked) { cb.checked = false; selected.delete(tr.dataset.id); } }
+    }
+    count.textContent = `${shown} of ${S.records.length} shown`;
+    selAll.checked = false;
+    sync();
+  };
+  selAll.addEventListener("change", () => {
+    for (const tr of document.querySelectorAll("#records-body tr:not([hidden])")) { const cb = tr.querySelector("input[type=checkbox]"); if (cb) { cb.checked = selAll.checked; selAll.checked ? selected.add(tr.dataset.id) : selected.delete(tr.dataset.id); } }
+    sync();
+  });
+  const statuses = [...new Set(S.records.map((r) => r.status))];
+  const nTwins = S.records.filter((r) => twins(r).length).length;
+  const tools = h("div", { class: "queue-tools" },
+    h("input", { type: "search", id: "records-search", placeholder: "Search records", "aria-label": "Search records", value: recordsSearch, oninput: (e) => { recordsSearch = e.target.value; apply(); } }),
+    h("select", { id: "records-status", "aria-label": "Show one status", onchange: (e) => { recordsStatus = e.target.value; apply(); } },
+      h("option", { value: "" }, "Every status"), statuses.map((t) => h("option", { value: t, selected: t === recordsStatus }, `${t} (${S.records.filter((r) => r.status === t).length})`)),
+      nTwins ? h("option", { value: "twins", selected: recordsStatus === "twins" }, `Possible duplicates (${nTwins})`) : null));
+  queueMicrotask(apply);
   return [
     h("div", { class: "head-row" }, h("h1", {}, `Records (${S.records.length})`), h("a", { href: "#/records/new" }, h("button", { type: "button", class: "primary" }, "Catalogue a record"))),
     S.records.length
-      ? h("table", { class: "list" }, h("thead", {}, h("tr", {}, ["", "ID", "What", "Status", "Caption"].map((t) => h("th", {}, t)))),
-          h("tbody", {}, S.records.map((r) => h("tr", {},
-            h("td", {}, (r.media ?? []).find((m) => /\.(jpe?g|png|gif|webp|avif)$/i.test(m)) ? h("img", { class: "thumb", src: r.media.find((m) => /\.(jpe?g|png|gif|webp|avif)$/i.test(m)), alt: "", loading: "lazy" }) : ""),
-            h("td", { class: "mono" }, h("a", { href: `#/records/${r.id}` }, r.id)),
-            h("td", {}, r.title, h("div", { class: "meta" }, r.kind, r.passageCount ? ` · ${r.passageCount} passages` : "", unanchored.has(r.id) ? " · names nothing yet" : "")),
-            h("td", {}, h("span", { class: `chip${r.status === "verified" ? " good" : ""}` }, r.status)),
-            h("td", { class: "meta" }, r.kind === "image" ? r.caption || "(no caption)" : "")))))
+      ? [tools,
+         h("div", { class: "bulkbar", id: "records-bar" }, h("label", { class: "check" }, selAll, "Select all shown"), count, h("span", { class: "actions", style: "flex:1 1 24rem" }, note, verify)),
+         slot,
+         h("table", { class: "list" }, h("thead", {}, h("tr", {}, ["", "", "ID", "What", "Status", "Caption"].map((t) => h("th", {}, t)))),
+          h("tbody", { id: "records-body" }, S.records.map((r) => {
+            const tw = twins(r);
+            return h("tr", { "data-id": r.id, "data-status": r.status, "data-twins": tw.length ? "1" : "0", "data-text": norm([r.id, r.title, r.kind, r.status, r.caption].join(" ")) },
+              h("td", {}, r.held ? h("input", { type: "checkbox", "aria-label": `Select ${r.id}`, onchange: (e) => { e.target.checked ? selected.add(r.id) : selected.delete(r.id); sync(); } }) : ""),
+              h("td", {}, (r.media ?? []).find((m) => /\.(jpe?g|png|gif|webp|avif)$/i.test(m)) ? h("img", { class: "thumb", src: r.media.find((m) => /\.(jpe?g|png|gif|webp|avif)$/i.test(m)), alt: "", loading: "lazy" }) : ""),
+              h("td", { class: "mono" }, h("a", { href: `#/records/${r.id}` }, r.id)),
+              h("td", {}, r.title, h("div", { class: "meta" }, r.kind, r.passageCount ? ` · ${r.passageCount} passages` : "", unanchored.has(r.id) ? " · names nothing yet" : "", tw.length ? [" · possible duplicate of ", tw.slice(0, 3).map((x, i) => [i ? ", " : "", h("a", { href: `#/records/${x}`, class: "mono" }, x)])] : "")),
+              h("td", {}, h("span", { class: `chip${r.status === "verified" ? " good" : ""}` }, r.status)),
+              h("td", { class: "meta" }, r.kind === "image" ? r.caption || "(no caption)" : ""));
+          })))]
       : h("p", { class: "quiet" }, "No records yet. Add a page or files."),
   ];
 }
@@ -1874,7 +1959,7 @@ function questions(id) {
     h("p", { class: "quiet" }, "Bounded questions: what we know, what we don't, what might answer it. One closes only on evidence; none is deleted."),
     S.questions.length
       ? h("table", { class: "list" }, h("tbody", {}, S.questions.map((q) => h("tr", {}, h("td", {}, h("a", { href: `#/questions/${q.id}` }, q.title)), h("td", {}, h("span", { class: `chip${q.status === "answered" ? " good" : ""}` }, q.status)), h("td", { class: "meta" }, `${(q.evidence ?? []).length} evidence`)))))
-      : h("p", { class: "quiet" }, "No questions yet."),
+      : h("div", { class: "card", id: "questions-empty" }, h("p", {}, "No questions yet. A question is what the museum doesn't know: what we know, what we don't, and what might answer it."), h("div", { class: "actions" }, h("a", { href: "#/questions/new" }, h("button", { type: "button", class: "primary" }, "Open the first question")), h("a", { href: "#/queue" }, h("button", { type: "button" }, "See the questions the machine noticed")))),
   ];
 }
 
@@ -1970,7 +2055,7 @@ function render() {
   dot.className = `dot ${S.check.ok ? "ok" : "bad"}`;
   dot.title = S.check.ok ? "The check passes" : "The check finds problems";
   for (const a of document.querySelectorAll("#nav a")) a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  const screens = { status: statusScreen, phones: phonesDesk, people: peopleDesk, pair: pairScreen, collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
+  const screens = { home: homeDesk, status: statusScreen, phones: phonesDesk, people: peopleDesk, pair: pairScreen, collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
   const nodes = (S.tier === "appraiser" ? appraiserDesk : screens[tab] ?? (S.collector ? collection : queue))(arg);
   // Drawing the same screen again (after a save, a tap, a refresh) keeps the place you were reading.
   const keep = renderedKey === location.hash ? window.scrollY : 0;
@@ -1978,7 +2063,7 @@ function render() {
   if (keep) window.scrollTo(0, keep);
   renderedKey = location.hash;
   unpairedCard(tab);
-  document.title = `${({ "both-stand": "Both Stand", ids: "IDs & export", sync: "GitHub", people: "People", queue: "Queue", status: "Status", phones: "Phones" })[tab] ?? `${tab[0].toUpperCase()}${tab.slice(1)}`} · ${S.museum.title} · Desk`;
+  document.title = `${({ "both-stand": "Both Stand", home: "Home", ids: "IDs & export", sync: "GitHub", people: "People", queue: "Queue", status: "Status", phones: "Phones" })[tab] ?? `${tab[0].toUpperCase()}${tab.slice(1)}`} · ${S.museum.title} · Desk`;
 }
 
 /** MW-OVS-005: a phone signed in with the passcode is not paired, and nothing said so. Shown to the owner on a phone that holds no saved key; never on the laptop or on a paired phone. */

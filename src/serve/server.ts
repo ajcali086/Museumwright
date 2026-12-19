@@ -731,14 +731,17 @@ export function createMuseumServer(opts: ServeOptions) {
       /** Where each scanned photograph is, by hash: its record and a link to show it. */
       function photoMap() {
         const where = new Map<string, { record: string; media: string }>();
-        for (const r of readMuseum(dir).records) {
+        const records = readMuseum(dir).records; // read once: this ran again for every picture, which made a large collection take over half a minute
+        const byMedia = new Map<string, (typeof records)[number]>();
+        for (const r of records) for (const m of r.media ?? []) if (!byMedia.has(m)) byMedia.set(m, r);
+        for (const r of records) {
           const hs = ((r as { source?: { bytes_hashes?: string[] } }).source?.bytes_hashes ?? []).map((h) => h.replace(/^sha256:/, ""));
           (r.media ?? []).forEach((m, i) => hs[i] && m.startsWith("private/media/") && where.set(hs[i], { record: r.id, media: `/desk/api/media?path=${encodeURIComponent(m)}` }));
         }
         // Plain pictures (a pulled page's images) are found by the hash of their file, remembered until the file changes.
         const plain = candidates(dir).list.filter((c) => !c.sealed);
         for (const c of plain) {
-          const rec = readMuseum(dir).records.find((r) => (r.media ?? []).includes(c.show ?? c.rel));
+          const rec = byMedia.get(c.show ?? c.rel);
           const h = plainHash(c.rel);
           if (h && rec && !where.has(h)) where.set(h, { record: rec.id, media: `/desk/api/media?path=${encodeURIComponent(c.show ?? c.rel)}` });
         }
