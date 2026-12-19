@@ -111,6 +111,59 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
     assert.ok((await page.locator("article.row .name").allInnerTexts()).includes(name));
   });
 
+  it("keeps several names in one go, saying what it will do first (the designer's review: bulk keep)", async () => {
+    await nav(/Queue/).click();
+    await page.getByRole("heading", { name: "Queue" }).waitFor();
+    await page.getByRole("button", { name: /Waiting/ }).click();
+    await page.locator("#queue-kind").selectOption("name");
+    await page.locator("#select-all").check();
+    assert.equal(await page.locator("#bulk-keep").isDisabled(), false);
+    await page.locator("#bulk-keep").click();
+    const go = page.getByRole("button", { name: /^Keep \d+ as new entit/ });
+    await go.waitFor();
+    const n = Number(/Keep (\d+)/.exec(await go.innerText())![1]);
+    assert.ok(n >= 1);
+    await go.click();
+    await page.locator("#notice.ok", { hasText: new RegExp(`Kept ${n} name`) }).waitFor({ timeout: 60_000 });
+  });
+
+  it("records can be searched, filtered, flagged as possible duplicates and verified together (the designer's review)", async () => {
+    await nav(/Records/).click();
+    await page.getByRole("heading", { name: /^Records/ }).waitFor();
+    const total = await page.locator("#records-body tr").count();
+    assert.ok(total >= 3, `${total} records`);
+    await page.locator("#records-search").fill("zzzz-no-such-record");
+    assert.equal(await page.locator("#records-body tr:not([hidden])").count(), 0);
+    await page.locator("#records-search").fill("");
+    assert.equal(await page.locator("#records-body tr:not([hidden])").count(), total);
+    assert.equal(await page.locator("#records-bar").evaluate((e) => getComputedStyle(e).position), "sticky");
+    await page.locator("#records-status").selectOption("unverified");
+    const open = await page.locator("#records-body tr:not([hidden])").count();
+    if (open) {
+      await page.locator("#records-select-all").check();
+      const n = await page.locator("#records-body tr:not([hidden]) input[type=checkbox]:checked").count();
+      if (n) {
+        assert.match(await page.locator("#bulk-verify").innerText(), new RegExp(`Mark ${n} verified`));
+        page.once("dialog", (d) => d.accept());
+        await page.locator("#bulk-verify-note").fill("Checked against the originals at the museum desk.");
+        await page.locator("#bulk-verify").click();
+        await page.locator("#notice.ok", { hasText: new RegExp(`Marked ${n} record`) }).waitFor({ timeout: 60_000 });
+      }
+    }
+  });
+
+  it("has a Home that says where things stand and goes to the work (the designer's review: no home)", async () => {
+    await nav(/Home/).click();
+    await page.locator("#home-cards").waitFor();
+    assert.ok((await page.locator("#home-cards .home-card").count()) >= 5);
+    assert.match(await page.locator("#home-cards").innerText(), /Waiting for you[\s\S]*The check[\s\S]*Records/);
+    assert.doesNotMatch(await page.locator("main").innerText(), /null|undefined/);
+    await page.locator("#museum-title").click();
+    await page.locator("#home-cards").waitFor();
+    await page.locator('#home-cards a[href="#/queue"]').click();
+    await page.getByRole("heading", { name: "Queue" }).waitFor();
+  });
+
   it("takes in a phone's photo with a note", async () => {
     await nav(/Add/).click();
     await page.getByRole("heading", { name: "Add to the archive" }).waitFor();

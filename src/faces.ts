@@ -160,30 +160,51 @@ export function group(faces: Located[], s: FaceState): Group[] {
     if (p && s.people.some((x) => x.id === p)) byPerson.set(p, [...(byPerson.get(p) ?? []), f]);
     else loose.push(f);
   }
-  let groups: Group[] = [...byPerson].map(([person, fs]): Group => ({ person, faces: fs })).concat(loose.map((f): Group => ({ faces: [f] })));
-  const link = (a: Group, b: Group) => {
-    let sum = 0;
-    for (const x of a.faces) for (const y of b.faces) sum += cosine(x.emb, y.emb);
-    return sum / (a.faces.length * b.faces.length);
-  };
-  const blocked = (a: Group, b: Group) => (!!a.person && !!b.person) || a.faces.some((x) => b.faces.some((y) => pairApart(x.key, y.key)));
+  const start: Group[] = [...byPerson].map(([person, fs]): Group => ({ person, faces: fs })).concat(loose.map((f): Group => ({ faces: [f] })));
+  // Average linkage, as before, but keeping the sum of similarities between every two groups instead of recomputing it for every pair on every round
+  // (400 similar faces took twenty seconds; this takes a fraction of one). Ties and order are unchanged: the first best pair in the groups' order wins.
+  const n = start.length;
+  const sum = Array.from({ length: n }, () => new Float64Array(n));
+  const apartM = Array.from({ length: n }, () => new Uint8Array(n));
+  const faceAt = start.map((g) => g.faces);
+  for (let a = 0; a < n; a++)
+    for (let b = a + 1; b < n; b++) {
+      let t = 0;
+      let ap = 0;
+      for (const x of faceAt[a]) for (const y of faceAt[b]) { t += cosine(x.emb, y.emb); if (pairApart(x.key, y.key)) ap = 1; }
+      sum[a][b] = sum[b][a] = t;
+      apartM[a][b] = apartM[b][a] = ap;
+    }
+  const size = start.map((g) => g.faces.length);
+  const person = start.map((g) => g.person);
+  const members = start.map((g) => g.faces.slice());
+  let live = start.map((_, k) => k);
   for (;;) {
     let best = -1;
     let at: [number, number] | null = null;
-    for (let i = 0; i < groups.length; i++)
-      for (let j = i + 1; j < groups.length; j++) {
-        if (blocked(groups[i], groups[j])) continue;
-        const l = link(groups[i], groups[j]);
-        if (l >= s.threshold && l > best) {
-          best = l;
-          at = [i, j];
-        }
+    for (let x = 0; x < live.length; x++) {
+      const a = live[x];
+      for (let y = x + 1; y < live.length; y++) {
+        const b = live[y];
+        if ((person[a] && person[b]) || apartM[a][b]) continue;
+        const l = sum[a][b] / (size[a] * size[b]);
+        if (l >= s.threshold && l > best) { best = l; at = [x, y]; }
       }
+    }
     if (!at) break;
-    const [i, j] = at;
-    groups[i] = { person: groups[i].person ?? groups[j].person, faces: [...groups[i].faces, ...groups[j].faces] };
-    groups = groups.filter((_, n) => n !== j);
+    const a = live[at[0]];
+    const b = live[at[1]];
+    for (const k of live) {
+      if (k === a || k === b) continue;
+      sum[a][k] = sum[k][a] = sum[a][k] + sum[b][k];
+      apartM[a][k] = apartM[k][a] = apartM[a][k] | apartM[b][k];
+    }
+    members[a] = [...members[a], ...members[b]];
+    size[a] += size[b];
+    person[a] = person[a] ?? person[b];
+    live = live.filter((k) => k !== b);
   }
+  const groups: Group[] = live.map((k) => ({ ...(person[k] ? { person: person[k] } : {}), faces: members[k] }));
   return groups.map((g) => ({ ...g, faces: g.faces.sort((a, b) => a.key.localeCompare(b.key)) })).sort((a, b) => b.faces.length - a.faces.length || a.faces[0].key.localeCompare(b.faces[0].key));
 }
 

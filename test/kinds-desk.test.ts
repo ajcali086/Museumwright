@@ -170,6 +170,39 @@ describe("proposal kinds at the desk, in Chromium", { skip: noBrowser }, () => {
     model?.server.close();
   });
 
+  it("the queue scales: search, one kind, group, select all shown, a bar that stays in view, and keep-names in bulk (the designer's review, 2026-12-19)", async () => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 700 } });
+    await page.goto(`${b.url}/desk/`);
+    await page.getByLabel("Passcode").fill("lanternfish");
+    await page.getByLabel(/Your name/).fill("Andrew");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("heading", { name: "Queue" }).waitFor();
+    const total = await page.locator("#queue-list article.row").count();
+    assert.ok(total >= 5, `${total} rows`);
+    assert.match(await page.locator("#queue-shown").innerText(), new RegExp(`${total} of ${total}`));
+    const visible = () => page.locator("#queue-list article.row:not([hidden])").count();
+    await page.locator("#queue-kind").selectOption("contradiction");
+    const oneKind = await visible();
+    assert.ok(oneKind >= 1 && oneKind < total, "one kind narrows the list");
+    await page.locator("#queue-kind").selectOption("");
+    await page.locator("#queue-search").fill("zzzz-no-such-words");
+    assert.equal(await visible(), 0, "a search with no match hides every row");
+    await page.locator("#queue-search").fill("");
+    assert.equal(await visible(), total, "clearing it brings them back");
+    await page.locator("#queue-kind").selectOption("contradiction");
+    await page.locator("#select-all").check();
+    assert.equal(await page.locator("#queue-list article.row:not([hidden]) input[type=checkbox]:checked").count(), oneKind, "select all takes what is shown");
+    assert.match(await page.locator("#bulk-hold").innerText(), new RegExp(`Hold back ${oneKind}`));
+    assert.equal(await page.locator("#queue-list article.row[hidden] input[type=checkbox]:checked").count(), 0, "and not what is hidden");
+    assert.equal(await page.locator("#bulk-bar").evaluate((e) => getComputedStyle(e).position), "sticky");
+    await page.locator("#select-all").uncheck();
+    await page.locator("#queue-kind").selectOption("");
+    await page.locator("#queue-group").selectOption("kind");
+    assert.ok((await page.locator(".qgroup h3").count()) >= 3, "grouped by kind");
+    await page.locator("#queue-group").selectOption("none");
+    await page.close();
+  });
+
   it("lets a contradiction stand, judges a duplicate distinct, and visitors see the Both Stand entry", async () => {
     const errors: string[] = [];
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
