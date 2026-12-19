@@ -151,6 +151,14 @@ export type Group = { faces: Located[]; person?: string };
  * start in that person's group.
  */
 export function group(faces: Located[], s: FaceState): Group[] {
+  // The same faces and the same choices give the same groups, and the grouping is the slow part (about 5 s at 1,500 faces): it is worked out once, not on every open (overseer gate recheck M9).
+  const fingerprint = `${faces.length}|${faces.map((f) => `${f.key}~${f.emb.length}~${f.emb[0]}~${f.emb[f.emb.length - 1]}`).join(",")}|${JSON.stringify([s.threshold, s.assigned, s.apart, s.people])}`;
+  if (cached?.fingerprint !== fingerprint) cached = { fingerprint, groups: groupFresh(faces, s) };
+  return cached.groups.map((g) => ({ ...g, faces: [...g.faces] }));
+}
+let cached: { fingerprint: string; groups: Group[] } | undefined;
+
+function groupFresh(faces: Located[], s: FaceState): Group[] {
   const apart = new Set(s.apart.map(([a, b]) => (a < b ? `${a}|${b}` : `${b}|${a}`)));
   const pairApart = (a: string, b: string) => apart.has(a < b ? `${a}|${b}` : `${b}|${a}`);
   const byPerson = new Map<string, Located[]>();

@@ -17,7 +17,7 @@
  * another item throws, and no partial data comes back.
  */
 import { createCipheriv, createHmac, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, scryptSync, timingSafeEqual, type KeyObject } from "node:crypto";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomCode } from "./codes.ts";
 
@@ -249,29 +249,43 @@ export const writeLocations = (dir: string, key: Buffer, l: Location[]) =>
 
 export type AuditEntry = { t: string; who: string; tier: string; action: string; item?: string; field?: string; prev: string; hash: string };
 const auditFile = (dir: string) => join(dir, "private/audit.log");
-const lastHash = (dir: string) => {
-  if (!existsSync(auditFile(dir))) return "0".repeat(64);
-  const lines = readFileSync(auditFile(dir), "utf8").trim().split("\n");
-  return (JSON.parse(lines[lines.length - 1]) as AuditEntry).hash;
-};
+/** The lines that read as entries, and how many didn't: a line cut short by a crash is reported, never a reason to lock anyone out. */
+function parsedAudit(dir: string): { entries: AuditEntry[]; torn: number } {
+  if (!existsSync(auditFile(dir))) return { entries: [], torn: 0 };
+  const entries: AuditEntry[] = [];
+  let torn = 0;
+  for (const l of readFileSync(auditFile(dir), "utf8").split("\n").filter((x) => x.trim())) {
+    try {
+      const e = JSON.parse(l) as AuditEntry;
+      if (typeof e?.hash === "string" && typeof e?.prev === "string") entries.push(e);
+      else torn++;
+    } catch {
+      torn++;
+    }
+  }
+  return { entries, torn };
+}
+const lastHash = (dir: string) => parsedAudit(dir).entries.at(-1)?.hash ?? "0".repeat(64);
 
 /** Who, when, what kind of act, on which item and which field: never a value. Each line commits to the one before it. */
 export function audit(dir: string, e: { who: string; tier: string; action: string; item?: string; field?: string }) {
   const base = { t: new Date().toISOString(), who: e.who.slice(0, 80), tier: e.tier, action: e.action, ...(e.item ? { item: e.item } : {}), ...(e.field ? { field: e.field } : {}), prev: lastHash(dir) };
   const hash = createHash("sha256").update(JSON.stringify(base)).digest("hex");
   mkdirSync(join(dir, "private"), { recursive: true });
-  appendFileSync(auditFile(dir), JSON.stringify({ ...base, hash }) + "\n", { mode: 0o600 });
+  // A torn last line has no newline: start this one on its own line, so it isn't glued to the wreckage.
+  const f = auditFile(dir);
+  const glue = existsSync(f) && statSync(f).size > 0 && readFileSync(f).at(-1) !== 0x0a ? "\n" : "";
+  appendFileSync(f, glue + JSON.stringify({ ...base, hash }) + "\n", { mode: 0o600 });
 }
-export function readAudit(dir: string): { entries: AuditEntry[]; intact: boolean } {
-  if (!existsSync(auditFile(dir))) return { entries: [], intact: true };
-  const entries = readFileSync(auditFile(dir), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as AuditEntry);
+export function readAudit(dir: string): { entries: AuditEntry[]; intact: boolean; torn: number } {
+  const { entries, torn } = parsedAudit(dir);
   let prev = "0".repeat(64);
   let intact = true;
   for (const { hash, ...rest } of entries) {
     if (rest.prev !== prev || createHash("sha256").update(JSON.stringify(rest)).digest("hex") !== hash) intact = false;
     prev = hash;
   }
-  return { entries, intact };
+  return { entries, intact, torn };
 }
 
 /**
@@ -312,6 +326,7 @@ export function recentAnchors(dir: string, n = 5): { anchor: string; at: string;
 }
 
 export function verifyAnchor(dir: string, anchor: AuditAnchor, key?: Buffer): { ok: boolean; why: string } {
+  if (anchor.mac === undefined && key) return { ok: false, why: "This anchor isn't signed, and this vault signs its anchors. An anchor with its signature removed can't be trusted." };
   if (anchor.mac !== undefined) {
     if (!key) return { ok: false, why: "This anchor is signed; it needs the vault unlocked to be checked." };
     const want = Buffer.from(macOf(key, anchor), "hex");
@@ -329,7 +344,7 @@ export function verifyAnchor(dir: string, anchor: AuditAnchor, key?: Buffer): { 
 /* ── the encrypted backup ────────────────────────────────────────── */
 
 const MAGIC = "MWBACKUP1\n";
-const PARTS = ["private/media", "private/ocr", "private/faces", "private/both-stand", "private/register", "private/audit.log"];
+const PARTS = ["private/media", "private/originals", "private/ocr", "private/faces", "private/both-stand", "private/register", "private/audit.log"];
 
 function filesUnder(dir: string, rel: string): string[] {
   const p = join(dir, rel);
@@ -340,8 +355,11 @@ function filesUnder(dir: string, rel: string): string[] {
     return [];
   }
   if (st.isSymbolicLink()) throw new VaultError(`${rel} is a link, not a file. A backup takes only what is really inside private/, so nothing was backed up. Remove the link and try again.`);
-  if (!st.isDirectory()) return [rel];
-  return readdirSync(p).filter((f) => !/\.(next|tmp)$/.test(f)).sort().flatMap((f) => filesUnder(dir, `${rel}/${f}`));
+  if (st.isDirectory()) return readdirSync(p).filter((f) => !/\.(next|tmp)$/.test(f)).sort().flatMap((f) => filesUnder(dir, `${rel}/${f}`));
+  // Only plain files: a pipe would hang the read, a device or socket isn't data, and a file with another name for it elsewhere (a hard link) may be someone else's.
+  if (!st.isFile()) throw new VaultError(`${rel} isn't a plain file (a pipe, device or socket), so nothing was backed up. Remove it and try again.`);
+  if (st.nlink > 1) throw new VaultError(`${rel} has another name elsewhere on this computer (a hard link), so it may not be only the museum's. Nothing was backed up; copy it over a fresh file and try again.`);
+  return [rel];
 }
 
 /**
@@ -351,6 +369,11 @@ function filesUnder(dir: string, rel: string): string[] {
  * fresh machine with nothing else. Without either, it reveals nothing but its size.
  */
 export function makeBackup(dir: string, key: Buffer): Buffer {
+  try {
+    if (lstatSync(join(dir, "private")).isSymbolicLink()) throw new VaultError("private/ is a link, not a folder. A backup takes only what is really inside the museum, so nothing was backed up.");
+  } catch (e) {
+    if (e instanceof VaultError) throw e;
+  }
   const parts: Buffer[] = [];
   for (const rel of PARTS.flatMap((r) => filesUnder(dir, r))) {
     const bytes = readFileSync(join(dir, rel));
@@ -430,6 +453,7 @@ export function restoreBackup(file: Buffer, dir: string, secret: { passcode?: st
   const staging = join(root, `.private.restoring-${randomBytes(6).toString("hex")}`);
   try {
     mkdirSync(staging, { mode: 0o700 });
+    writeFileSync(join(staging, ".gitignore"), "*\n"); // a restore killed part-way must never be committed with the museum
     const put = (rel: string, bytes: Buffer) => {
       const to = join(staging, rel.replace(/^private\//, ""));
       mkdirSync(dirname(to), { recursive: true });
@@ -437,7 +461,8 @@ export function restoreBackup(file: Buffer, dir: string, secret: { passcode?: st
     };
     put("private/vault.json", vaultBytes);
     for (const f of out) put(f.rel, f.bytes);
-    if (privExists) rmSync(priv, { recursive: false, force: false }); // empty, checked above
+    rmSync(join(staging, ".gitignore"));
+    if (privExists) rmdirSync(priv); // empty, checked above (rmdir: a folder, not a file)
     renameSync(staging, priv);
   } catch (e) {
     rmSync(staging, { recursive: true, force: true });

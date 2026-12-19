@@ -116,7 +116,12 @@
       if (core(g.label).length === 1) {
         const follow = new Map();
         for (const q of g.members) {
-          for (const m of String(q.span?.text ?? "").matchAll(new RegExp(`${g.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+([A-Z][a-z]{2,})`, "g"))) follow.set(m[1], (follow.get(m[1]) ?? 0) + 1);
+          // The label may be in capitals in the passage ("SAM CALICURA"): match it any case, then take a capitalised word after it, and compare surnames by their plain form.
+          for (const m of String(q.span?.text ?? "").matchAll(new RegExp(`${g.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+([A-Za-z]{3,})`, "gi"))) {
+            if (!/^[A-Z]/.test(m[1])) continue;
+            const surname = m[1][0] + m[1].slice(1).toLowerCase();
+            follow.set(surname, (follow.get(surname) ?? 0) + 1);
+          }
         }
         const several = [...follow].filter(([, n]) => n >= 1);
         if (several.length >= 2) g.flags.push({ other: several.map(([s]) => `${g.label} ${s}`).join(", "), count: several.reduce((a, [, n]) => a + n, 0), why: `the passages put different surnames after “${g.label}”: it may be more than one man` });

@@ -130,16 +130,40 @@ export class Desk {
     return undefined;
   }
 
+  /** Guesses from one client are taken one at a time, in order (overseer gate recheck M3: sixty at once all read "no misses yet"), and no more than five wait. */
+  private lanes = new Map<string, { tail: Promise<unknown>; waiting: number }>();
+  /** Wrong guesses made while the whole box is under attack answer one at a time, five seconds apart, with a short queue. */
+  private hot: { tail: Promise<unknown>; waiting: number } = { tail: Promise.resolve(), waiting: 0 };
+
   async signIn(passcode: string, name: string, museum?: string, client = ""): Promise<string> {
     if (!this.read().passcode) throw new DeskError(409, "The desk has no passcode yet. Use the setup code.");
+    const lane = this.lanes.get(client) ?? { tail: Promise.resolve(), waiting: 0 };
+    if (lane.waiting >= 5) throw new DeskError(429, "Too many sign-in attempts at once. Wait a minute.");
+    this.lanes.set(client, lane);
+    lane.waiting++;
+    const run = lane.tail.then(() => this.attempt(passcode, name, museum, client));
+    lane.tail = run.catch(() => undefined).finally(() => {
+      lane.waiting--;
+      if (!lane.waiting && this.lanes.get(client) === lane) this.lanes.delete(client);
+    });
+    return run;
+  }
+
+  private async attempt(passcode: string, name: string, museum: string | undefined, client: string): Promise<string> {
     // Slower after each of this client's own misses, so a passcode can't be guessed at speed from one place.
     const mine = this.missesOf(client);
     if (mine) await this.sleep(Math.min(5000, 250 * 2 ** Math.min(mine, 5)));
     const tier = this.tierOf(passcode);
     if (!tier) {
-      // The backstop: when the whole box is being guessed at (over 60 wrong guesses a minute from anywhere), every wrong guess waits, whoever sends it. A right one never does.
-      if (this.heat() >= 60) await this.sleep(5000);
       this.miss(client);
+      // The backstop: when the whole box is being guessed at (over 60 wrong guesses a minute from anywhere), wrong guesses are let through one at a time, each after five seconds, and a queue of more than twenty is refused. A right one never waits.
+      if (this.heat() >= 60) {
+        if (this.hot.waiting >= 20) throw new DeskError(429, "Too many sign-in attempts. Wait a minute.");
+        this.hot.waiting++;
+        const turn = this.hot.tail.then(() => this.sleep(5000));
+        this.hot.tail = turn.catch(() => undefined);
+        try { await turn; } finally { this.hot.waiting--; }
+      }
       throw new DeskError(403, "Wrong passcode.");
     }
     this.misses.delete(client);

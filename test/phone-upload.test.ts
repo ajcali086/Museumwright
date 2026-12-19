@@ -95,10 +95,9 @@ describe("uploading from a paired phone, in Chromium", { skip: noBrowser }, () =
     await shot(phone, "phone-collection");
 
     // one item, two photographs, both sealed on disk, nothing public
-    const state = (await phone.evaluate(() => fetch("/desk/api/state").then((r) => r.json()))) as { records: { id: string; kind: string; visibility?: string; media?: string[] }[] };
-    const items = state.records.filter((r) => r.kind === "object");
-    assert.equal(items.length, 1, "the back joined the front: one item");
-    assert.equal(items[0].visibility ?? "private", "private");
+    const state = (await phone.evaluate(() => fetch("/desk/api/state").then((r) => r.json()))) as { privateStub: { records: { id: string; kind: string }[] } };
+    const items = state.privateStub.records.filter((r) => r.kind === "object");
+    assert.equal(items.length, 1, "the back joined the front: one item (the phone is told it exists, nothing more)");
     const files = readdirSync(join(dir, "private/media"));
     assert.equal(files.length, 2);
     for (const f of files) assert.equal(isSealed(readFileSync(join(dir, "private/media", f))), true, `${f} is sealed`);
@@ -108,7 +107,7 @@ describe("uploading from a paired phone, in Chromium", { skip: noBrowser }, () =
     // the phone does not see them back: private photographs open only at the laptop (Shuck, 2026-12-19)
     assert.equal(await phone.locator(".item img").count(), 0);
     const first = readdirSync(join(dir, "private/media"))[0];
-    assert.equal(await phone.evaluate((f) => fetch(`/desk/api/media?path=private/media/${f}`).then((r) => r.status), first), 403);
+    assert.equal(await phone.evaluate((f) => fetch(`/desk/api/media?path=private/media/${f}`).then((r) => r.status), first), 404);
     assert.deepEqual(errors, []);
     await ctx.close();
     await ownerCtx.close();

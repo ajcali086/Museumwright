@@ -406,6 +406,8 @@ function queue() {
  * held or dismissed without a list of exactly what will happen, and every batch can be put back exactly. */
 
 const localDay = (iso) => { const t = Date.parse(iso); return Number.isNaN(t) ? String(iso ?? "") : new Date(String(iso).length <= 10 ? `${iso}T12:00:00` : t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }); };
+/** A moment in this computer's own time, with the zone named: the museum keeps these in UTC, and a bare "14:05" means nothing until you know which. */
+const localTime = (iso) => { const t = Date.parse(iso); return Number.isNaN(t) ? String(iso ?? "") : new Date(t).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" }); };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const MEANINGS = { place: "the place", aircraft: "the aircraft", unsure: "not clear", one: "" };
 
@@ -1506,7 +1508,7 @@ function registerDesk() {
   out.push(log);
   call("audit").then((a) => {
     if (a.ok === false) return;
-    log.append(h("p", { class: a.intact ? "meta" : "warn" }, a.intact ? "The log is intact." : "The log has been altered."), h("table", { class: "plain" }, a.entries.slice(-40).reverse().map((e) => h("tr", {}, h("td", {}, e.t.slice(0, 16).replace("T", " ")), h("td", {}, e.who), h("td", {}, e.tier), h("td", {}, [e.action, e.item, e.field].filter(Boolean).join(" · "))))));
+    log.append(h("p", { class: a.intact ? "meta" : "warn" }, a.intact ? "The log is intact." : "The log has been altered."), h("table", { class: "plain" }, a.entries.slice(-40).reverse().map((e) => h("tr", {}, h("td", { title: e.t }, localTime(e.t)), h("td", {}, e.who), h("td", {}, e.tier), h("td", {}, [e.action, e.item, e.field].filter(Boolean).join(" · "))))));
   });
   return out;
 }
@@ -1944,7 +1946,7 @@ function sync() {
         h("div", { class: "actions" }, act("pull", "Take GitHub's commits"), act("push", "Send the box's commits")))),
     g.dirty.length ? [h("h2", {}, "Changes no commit holds"), h("pre", { class: "log" }, g.dirty.join("\n")), discard] : null,
     h("h2", {}, "History"),
-    h("table", { class: "list" }, h("tbody", {}, g.log.map((c) => h("tr", {}, h("td", { class: "mono" }, c.hash), h("td", {}, c.subject), h("td", { class: "meta" }, `${c.author} · ${c.date.slice(0, 16).replace("T", " ")}`))))),
+    h("table", { class: "list" }, h("tbody", {}, g.log.map((c) => h("tr", {}, h("td", { class: "mono" }, c.hash), h("td", {}, c.subject), h("td", { class: "meta" }, `${c.author} · ${localTime(c.date)}`))))),
   ];
 }
 
@@ -2196,7 +2198,7 @@ function site() {
     h("p", { class: "quiet" }, "What visitors on this network see, built from the museum after every change the check lets stand. The queue never reaches it."),
     st.built
       ? [h("h2", {}, "Visitors see"), h("div", { class: "stats" }, stat(st.records, "records"), stat(st.entities, "entities"), stat(st.questions, "questions"), stat(st.evidence, "evidence links")),
-          h("p", { class: "meta" }, `Built ${st.at.slice(0, 16).replace("T", " ")} · ${Math.ceil(st.bytes / 1024)} KB`)]
+          h("p", { class: "meta" }, `Built ${localTime(st.at)} · ${Math.ceil(st.bytes / 1024)} KB`)]
       : h("p", { class: "refusal" }, "The site isn't built yet."),
     h("h2", {}, "Only the desk sees"),
     h("div", { class: "stats" }, stat(waiting, "proposals waiting"), stat(S.queue.filter((q) => q.status === "held").length, "held back"), stat(S.unanchored.length, "records naming nothing yet")),

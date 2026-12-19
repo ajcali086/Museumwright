@@ -104,9 +104,10 @@ describe("photographs are sealed at rest", () => {
     await c.req("tier-set", { tier: "operator", passcode: "operator passcode ok" });
     const op = client(b.url);
     assert.equal((await op.req("login", { passcode: "operator passcode ok", name: "Op" })).status, 200);
-    assert.equal((await op.req("media?path=private/media/r-0001.jpg")).status, 423, "the operator has no key, so no photograph");
+    assert.equal((await op.req("media?path=private/media/r-0001.jpg")).status, 404, "a private item's photograph is as missing to the operator until the owner allows it");
     assert.equal(((await op.req("state")).body.records as { id: string }[]).some((r) => r.id === "r-0001"), false, "by default the operator doesn't see the owner's private items at all");
     assert.equal((await c.req("register-private-share", { tier: "operator", on: true })).status, 200);
+    assert.equal((await op.req("media?path=private/media/r-0001.jpg")).status, 423, "once allowed, the operator still has no key, so no photograph");
     const st = (await op.req("state")).body;
     const item = st.records.find((r: { id: string }) => r.id === "r-0001");
     assert.deepEqual(item.media, [], "no thumbnail address for a session without the key");
