@@ -8,3 +8,6 @@ public/data/
 
 # Private by default: values, locations and original photographs of a collection never leave the box in the clear.
 private/
+
+# A restore in progress (or killed part-way) is staged beside private/; it holds wrapped keys and the audit log.
+.private.restoring-*/

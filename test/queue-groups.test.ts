@@ -174,3 +174,10 @@ describe("keeping a name once, and putting a batch back exactly", () => {
     assert.equal(git("rev-parse", "HEAD"), head, "nothing was reverted");
   });
 });
+
+describe("the two-men flag when the name is in capitals (overseer gate recheck L15)", () => {
+  it("flags SAM followed by two different surnames just as it does Sam", () => {
+    const g = Q.groupNames([q("a", "SAM", "SAM CALICURA signed it"), q("b", "SAM", "SAM RODIA wrote back"), q("c", "SAM", "then said")]);
+    assert.ok(g.find((x: any) => x.label.toUpperCase() === "SAM").flags.length >= 1);
+  });
+});

@@ -109,14 +109,14 @@ export function locationSave(dir: string, key: Buffer, id: string | undefined, n
 }
 
 /** Where everything is: each location, with the items kept there. */
-export function locationsView(dir: string, key: Buffer) {
+export function locationsView(dir: string, key: Buffer, hidden: Set<string> = new Set()) {
   const places = readLocations(dir, key);
   const held = new Map<string, string[]>();
-  for (const id of registerIds(dir).filter((x) => !x.startsWith("_"))) {
+  for (const id of registerIds(dir).filter((x) => !x.startsWith("_") && !hidden.has(x))) {
     const where = readRegister(dir, key, id).fields.location;
     if (typeof where === "string") held.set(where, [...(held.get(where) ?? []), id]);
   }
-  return { locations: places.map((l) => ({ ...l, items: held.get(l.id) ?? [] })), unplaced: readMuseum(dir).records.filter((r) => Array.isArray(r.source?.bytes_hashes) && !Object.values(Object.fromEntries(places.map((l) => [l.id, held.get(l.id) ?? []]))).flat().includes(r.id)).map((r) => r.id) };
+  return { locations: places.map((l) => ({ ...l, items: held.get(l.id) ?? [] })), unplaced: readMuseum(dir).records.filter((r) => !hidden.has(r.id) && Array.isArray(r.source?.bytes_hashes) && !Object.values(Object.fromEntries(places.map((l) => [l.id, held.get(l.id) ?? []]))).flat().includes(r.id)).map((r) => r.id) };
 }
 
 export { emptyRegister };
