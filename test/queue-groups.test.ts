@@ -180,4 +180,42 @@ describe("the two-men flag when the name is in capitals (overseer gate recheck L
     const g = Q.groupNames([q("a", "SAM", "SAM CALICURA signed it"), q("b", "SAM", "SAM RODIA wrote back"), q("c", "SAM", "then said")]);
     assert.ok(g.find((x: any) => x.label.toUpperCase() === "SAM").flags.length >= 1);
   });
+
+  it("keeps a 1969 football man and a 1939 aviator under one name apart (the Sam queue conflated them)", async () => {
+    await import(queuePath);
+    const Q = (globalThis as any).MWQueue;
+    const p = (id: string, text: string) => ({ id, kind: "name", proposed_text: "Sam", span: { text, record: `r-${id}` } });
+    const g = Q.groupNames([p("a", "Sam, quarterback, led the varsity to the 1969 title"), p("b", "Sam, pilot, flew the squadron in 1939"), p("c", "Sam was there")])[0];
+    const by = Object.fromEntries(g.parts.map((x: any) => [x.meaning, x]));
+    assert.equal(by.sport.mentions[0].q.id, "a");
+    assert.equal(by.aircraft.mentions[0].q.id, "b");
+    assert.match(by.sport.mentions[0].why, /1969/);
+    assert.equal(by.unsure.mentions[0].q.id, "c", "an undated, cueless mention is not guessed");
+  });
+
+  it("with no cue words, passages decades apart still split by era, each saying why", async () => {
+    await import(queuePath);
+    const Q = (globalThis as any).MWQueue;
+    const p = (id: string, text: string) => ({ id, kind: "name", proposed_text: "Sam", span: { text, record: `r-${id}` } });
+    const g = Q.groupNames([p("a", "Sam wrote in 1969"), p("b", "Sam married in 1939"), p("c", "Sam in 1941"), p("d", "no date")])[0];
+    assert.deepEqual(g.parts.map((x: any) => [x.meaning, x.mentions.length]), [["the 1930s–1940s", 2], ["the 1960s", 1], ["unsure", 1]]);
+    const one = Q.groupNames([p("a", "Sam in 1939"), p("b", "Sam in 1941")])[0];
+    assert.equal(one.parts.length, 1, "close dates stay together");
+  });
+
+  it("duplicate detection: a bare title, or one title on two different photographs, is not a duplicate (the false positives)", async () => {
+    await import(queuePath);
+    const Q = (globalThis as any).MWQueue;
+    const r = (id: string, title: string, hashes: string[] = []) => ({ id, title, source: { bytes_hashes: hashes } });
+    const t = Q.twinsOf([
+      r("a", "Letter", []), r("b", "Letter", []),
+      r("c", "IMG_0412"), r("d", "IMG_0412"),
+      r("e", "Wedding portrait of the Calicura family", ["h1"]), r("f", "Wedding portrait of the Calicura family", ["h2"]),
+      r("g", "Mill ledger, 1921"), r("h", "Mill ledger, 1921"),
+      r("i", "Back of a card", ["h9"]), r("j", "Something else entirely", ["h9"]),
+    ]);
+    assert.deepEqual(Object.keys(t).sort(), ["g", "h", "i", "j"], JSON.stringify(t));
+    assert.equal(Q.genericTitle("Photograph 3"), true);
+    assert.equal(Q.genericTitle("Mill ledger, 1921"), false);
+  });
 });

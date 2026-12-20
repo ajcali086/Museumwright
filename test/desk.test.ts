@@ -196,7 +196,7 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
   it("checks green, and the museum's viewer shows the kept name, never the queue", async () => {
     await nav(/Check/).click();
     await page.getByRole("heading", { name: "Check" }).waitFor();
-    assert.match(await page.locator("main").innerText(), /The model check passes/);
+    assert.match(await page.locator("main").innerText(), /structure check passes/);
     const visitor = await browser.newPage();
     await visitor.goto(`${url}/#/entities`);
     await visitor.getByRole("link", { name: "Watts Towers" }).waitFor();

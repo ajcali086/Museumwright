@@ -137,6 +137,18 @@ function diffView(diff) {
   );
 }
 
+/** Changes to the museum's own machinery are not text the owner reads line by line: say what changes in words, and keep the exact lines one click away. */
+const PLAIN_PREVIEW = new Set(["tools-update", "both-stand-seal-move", "both-stand-migrate"]);
+function plainDiff(diff) {
+  const fresh = diff.filter((d) => d.before === null).length;
+  return [
+    h("p", {}, `${diff.length} file${diff.length === 1 ? "" : "s"} will be written${fresh ? `, ${fresh} of them new` : ""}. Nothing else changes, and your records are not touched.`),
+    h("ul", { class: "plan-list" }, diff.slice(0, 30).map((d) => h("li", {}, h("span", { class: "mono" }, d.path), h("span", { class: "meta" }, d.before === null ? " · new" : " · replaced with the newer version")))),
+    diff.length > 30 ? h("p", { class: "meta" }, `and ${diff.length - 30} more`) : null,
+    h("details", {}, h("summary", {}, "Show the exact lines (for someone who maintains the museum)"), ...diffView(diff)),
+  ];
+}
+
 /**
  * Preview, then write: the change is shown in `slot`; "Write it" sends the
  * same request without `preview` and the check has the last word.
@@ -155,7 +167,7 @@ async function previewThenWrite(slot, path, body, button) {
     if (r.ok !== false) await refresh();
     else slot.append(h("div", { class: "refusal" }, r.refusal));
   } }, "Write it");
-  slot.append(h("p", { class: "meta" }, p.summary), path === "apply" ? h("p", { class: "warn", id: "apply-warning" }, "This changes the record's own text. The old wording stays in the museum's history, and anything pushed to GitHub keeps both.") : null, ...diffView(p.diff), h("div", { class: "actions" }, write, h("button", { type: "button", onclick: () => slot.replaceChildren() }, "Cancel")));
+  slot.append(h("p", { class: "meta" }, p.summary), path === "apply" ? h("p", { class: "warn", id: "apply-warning" }, "This changes the record's own text. The old wording stays in the museum's history, and anything pushed to GitHub keeps both.") : null, ...(PLAIN_PREVIEW.has(path) ? plainDiff(p.diff) : diffView(p.diff)), h("div", { class: "actions" }, write, h("button", { type: "button", onclick: () => slot.replaceChildren() }, "Cancel")));
 }
 
 /* ── the gate ─────────────────────────────────────────────────── */
@@ -409,7 +421,7 @@ const localDay = (iso) => { const t = Date.parse(iso); return Number.isNaN(t) ? 
 /** A moment in this computer's own time, with the zone named: the museum keeps these in UTC, and a bare "14:05" means nothing until you know which. */
 const localTime = (iso) => { const t = Date.parse(iso); return Number.isNaN(t) ? String(iso ?? "") : new Date(t).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" }); };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const MEANINGS = { place: "the place", aircraft: "the aircraft", unsure: "not clear", one: "" };
+const MEANINGS = { place: "the place", aircraft: "the aircraft", sport: "the sport (football)", unsure: "not clear", one: "" };
 
 function undoBanner() {
   return nq.undo ? h("div", { class: "card ok-card", id: "names-undo" }, h("p", {}, `Done: ${nq.undo.summary} (${plural(nq.undo.done, "mention", "mentions")}).`), h("div", { class: "actions" },
@@ -428,7 +440,11 @@ function namesView(allRows) {
   for (const g of all) { g.parts = Q.splitByMeaning(g, nq.moved); }
   const kindOf = (g) => nq.kinds[g.key] ?? g.kind;
   const view = all.filter((g) => Q.matches(g, nq.search) && (nq.filter === "all" || (nq.filter === "flagged" && g.flags.length) || (nq.filter === "split" && g.parts.length > 1) || (nq.filter === "repeated" && g.members.length > 1)));
-  const sorted = view.slice().sort(nq.sort === "az" ? (a, b) => a.label.localeCompare(b.label) : nq.sort === "newest" ? (a, b) => String(b.members.map((q) => q.date).sort().at(-1)).localeCompare(String(a.members.map((q) => q.date).sort().at(-1))) : (a, b) => b.members.length - a.members.length || a.label.localeCompare(b.label));
+  const where = new Map(view.map((g) => [g.key, Q.matchWhere(g, nq.search)]));
+  // A name that is itself the search comes before one that only turns up in the words around other mentions.
+  const byWhere = (a, b) => (where.get(a.key) === "name" ? 0 : 1) - (where.get(b.key) === "name" ? 0 : 1);
+  const cmp = nq.sort === "az" ? (a, b) => a.label.localeCompare(b.label) : nq.sort === "newest" ? (a, b) => String(b.members.map((q) => q.date).sort().at(-1)).localeCompare(String(a.members.map((q) => q.date).sort().at(-1))) : (a, b) => b.members.length - a.members.length || a.label.localeCompare(b.label);
+  const sorted = view.slice().sort((a, b) => (nq.search.trim() ? byWhere(a, b) : 0) || cmp(a, b));
   const PAGE = 25;
   const pages = Math.max(1, Math.ceil(sorted.length / PAGE));
   nq.page = Math.min(nq.page, pages - 1);
@@ -491,25 +507,31 @@ function namesView(allRows) {
     const variants = g.variants.length > 1 ? h("div", { class: "variants" }, h("p", { class: "meta" }, "Spellings folded into this name (untick one to leave it out):"), g.variants.map((v) => h("label", { class: "check" },
       h("input", { type: "checkbox", checked: v.proposals.every((q) => !nq.exclude.has(q.id)), onchange: (e) => { for (const q of v.proposals) e.target.checked ? nq.exclude.delete(q.id) : nq.exclude.add(q.id); } }),
       `${v.text} (${v.proposals.length})`, v.folded === "same" ? "" : h("span", { class: "chip", title: "One letter different: proposed as the same name, for you to confirm" }, "a slip?")))) : null;
-    const flags = g.flags.length ? h("div", { class: "flags" }, g.flags.map((f) => h("p", { class: "warn flag" }, `Kept separate: ${f.why}.`))) : null;
+    const flags = g.flags.length ? h("div", { class: "flags" }, g.flags.map((f) => h("p", { class: "warn flag" }, `Kept separate: ${f.why}${/different surnames/.test(f.why) ? `. Found: ${f.other}` : ""}.`))) : null;
     const mentionRow = (m, part) => h("li", { class: "mention" },
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: !nq.exclude.has(m.q.id), onchange: (e) => { e.target.checked ? nq.exclude.delete(m.q.id) : nq.exclude.add(m.q.id); } }),
         h("span", {}, highlighted(m.q.span?.text, m.q.proposed_text))),
       h("div", { class: "meta" }, h("a", { href: `#/records/${m.q.span?.record}` }, m.q.span?.recordTitle ?? m.q.span?.record), ` · ${m.q.id} · noticed ${localDay(m.q.date)}`, m.q.reason ? ` · ${m.q.reason}` : "", m.why ? ` · ${m.why}` : "", m.q.holds ? "" : " · its passage doesn't spell this name this way, so it can't be kept"),
-      split ? h("select", { "aria-label": "Move this mention", onchange: (e) => { if (e.target.value) { nq.moved[m.q.id] = e.target.value; redraw(); } } }, h("option", { value: "" }, "Move to…"), ["place", "aircraft"].filter((k) => k !== part.meaning).map((k) => h("option", { value: k }, MEANINGS[k]))) : null);
+      split ? h("select", { "aria-label": "Move this mention", onchange: (e) => { if (e.target.value) { nq.moved[m.q.id] = e.target.value; redraw(); } } }, h("option", { value: "" }, "Move to…"), [...new Set([...g.parts.map((p) => p.meaning), "place", "aircraft", "sport"])].filter((k) => k !== part.meaning && k !== "unsure" && k !== "one").map((k) => h("option", { value: k }, MEANINGS[k] ?? k))) : null);
     const act = (part) => h("div", { class: "actions" },
       h("button", { type: "button", class: "primary", "data-act": "keep", onclick: () => confirmPlan(slot, [keepPlan(g, part)], { verb: "Keep", past: "Kept" }) }, "Keep…"),
       h("button", { type: "button", "data-act": "hold", onclick: () => confirmPlan(slot, [decidePlan(g, "held", part)], { verb: "Hold back", past: "Held back" }) }, "Hold back…"),
       h("button", { type: "button", class: "danger", "data-act": "reject", onclick: () => confirmPlan(slot, [decidePlan(g, "rejected", part)], { verb: "Reject", past: "Rejected", danger: true }) }, "Reject…"));
+    // Mentions nothing in the passage places: no Keep (it would have to guess which one it is), but they are never stuck. Move them, or decide they are not yet or not names.
+    const unsureActs = (part) => h("div", { class: "actions", "data-unsure-actions": "1" },
+      h("span", { class: "meta" }, "Not clear which. Move them to one above, or:"),
+      h("select", { "aria-label": "Move all of these", onchange: (e) => { if (e.target.value) { for (const m of part.mentions) nq.moved[m.q.id] = e.target.value; redraw(); } } }, h("option", { value: "" }, "Move all to…"), g.parts.filter((p) => p.meaning !== "unsure" && p.meaning !== "one").map((p) => h("option", { value: p.meaning }, MEANINGS[p.meaning] ?? p.meaning))),
+      h("button", { type: "button", "data-act": "hold", onclick: () => confirmPlan(slot, [decidePlan(g, "held", part)], { verb: "Hold back", past: "Held back" }) }, "Hold back…"),
+      h("button", { type: "button", class: "danger", "data-act": "reject", onclick: () => confirmPlan(slot, [decidePlan(g, "rejected", part)], { verb: "Reject", past: "Rejected", danger: true }) }, "Reject…"));
     return h("article", { class: "card name-card", "data-group": g.key },
-      h("div", { class: "head-row" }, split ? h("span") : pick, h("h3", {}, g.label), h("span", { class: "chip" }, `${plural(g.members.length, "mention", "mentions")} · ${plural(recs, "record", "records")}`), split ? h("span", { class: "chip", "data-split": "1" }, "means more than one thing") : null),
+      h("div", { class: "head-row" }, split ? h("span") : pick, h("h3", {}, g.label), h("span", { class: "chip" }, `${plural(g.members.length, "mention", "mentions")} · ${plural(recs, "record", "records")}`), split ? h("span", { class: "chip", "data-split": "1" }, "means more than one thing") : null, where.get(g.key) === "passage" ? h("span", { class: "chip", "data-found-in": "passage", title: "None of this name's spellings match what you typed; the words are in the passages around its mentions." }, "found in the passages, not the name") : null),
       split ? null : h("label", { class: "field" }, h("span", { class: "meta" }, "It is a"), kindSel(kindOf(g), (e) => { nq.kinds[g.key] = e.target.value; })),
       variants, flags,
       g.parts.map((part) => h("section", { class: "part", "data-part": part.meaning },
         split ? h("h4", {}, `${MEANINGS[part.meaning] ?? part.meaning} (${part.mentions.length})`, h("span", { class: "meta" }, part.meaning === "unsure" ? " · you decide" : " · sorted by what the passages around them say")) : null,
-        split && part.meaning !== "unsure" ? h("label", { class: "field" }, h("span", { class: "meta" }, "It is a"), kindSel(nq.kinds[`${g.key}/${part.meaning}`] ?? (part.meaning === "place" ? "place" : "organization"), (e) => { nq.kinds[`${g.key}/${part.meaning}`] = e.target.value; })) : null,
+        split && part.meaning !== "unsure" ? h("label", { class: "field" }, h("span", { class: "meta" }, "It is a"), kindSel(nq.kinds[`${g.key}/${part.meaning}`] ?? (part.meaning === "place" ? "place" : part.meaning === "aircraft" ? "organization" : kindOf(g)), (e) => { nq.kinds[`${g.key}/${part.meaning}`] = e.target.value; })) : null,
         h("details", { open: g.members.length <= 3 }, h("summary", {}, `Show the ${plural(part.mentions.length, "mention", "mentions")}`), h("ul", { class: "mentions" }, part.mentions.slice(0, 60).map((m) => mentionRow(m, part)), part.mentions.length > 60 ? h("li", { class: "meta" }, `and ${part.mentions.length - 60} more (all are included in what you decide)`) : null)),
-        split && part.meaning === "unsure" ? null : act(split ? part : undefined))),
+        split && part.meaning === "unsure" ? unsureActs(part) : act(split ? part : undefined))),
       split ? null : null,
       slot);
   };
@@ -636,7 +658,7 @@ function kindActions(q, slot, open) {
   const reject = h("button", { type: "button", class: "danger", onclick: (e) => previewThenWrite(slot, "decide", { ids: [q.id], status: "rejected" }, e.currentTarget) }, "Reject");
   if (q.kind === "duplicate" && q.status === "accepted")
     return h("div", { class: "actions" }, h("span", { class: "meta" }, "Marked for merging. Merge, keeping:"),
-      [q.pair.a, q.pair.b].map((id) => h("button", { type: "button", class: "primary", onclick: (e) => previewThenWrite(slot, "merge", { id: q.id, keep: id }, e.currentTarget) }, `${id}…`)));
+      [q.pair.a, q.pair.b].map((id) => { const r = S.records.find((x) => x.id === id); return h("button", { type: "button", class: "primary", title: id, onclick: (e) => previewThenWrite(slot, "merge", { id: q.id, keep: id }, e.currentTarget) }, `${r?.title ?? id} (${id}${r ? `, ${(r.passages ?? []).length} passage${(r.passages ?? []).length === 1 ? "" : "s"}` : ""})…`); }));
   if (!open) return null;
   const keepWith = (label, panel) => h("button", { type: "button", class: "primary", disabled: !q.holds, onclick: () => slot.replaceChildren(panel()) }, label);
   const direct = (label) => h("button", { type: "button", class: "primary", disabled: !q.holds, onclick: (e) => previewThenWrite(slot, "keep", { id: q.id }, e.currentTarget) }, label);
@@ -1132,6 +1154,19 @@ function captionsCard() {
   return box;
 }
 
+/** People at scale: 148 people and hundreds of proposals are never all drawn at once. */
+const pv = { search: "", cluster: 0, match: 0, people: 0 };
+const PEOPLE_PAGE = 20;
+function pagerFor(total, key, redraw, label) {
+  const pages = Math.max(1, Math.ceil(total / PEOPLE_PAGE));
+  pv[key] = Math.min(pv[key], pages - 1);
+  const from = total ? pv[key] * PEOPLE_PAGE + 1 : 0, to = Math.min(total, (pv[key] + 1) * PEOPLE_PAGE);
+  return { start: pv[key] * PEOPLE_PAGE, end: pv[key] * PEOPLE_PAGE + PEOPLE_PAGE, bar: total > PEOPLE_PAGE ? h("div", { class: "actions", "data-pager": key },
+    h("span", { class: "meta" }, `${label} ${from}–${to} of ${total}`),
+    h("button", { type: "button", disabled: pv[key] === 0, onclick: () => { pv[key]--; redraw(); } }, "Previous"),
+    h("button", { type: "button", disabled: pv[key] >= pages - 1, onclick: () => { pv[key]++; redraw(); } }, "Next")) : null };
+}
+
 function peopleDesk() {
   const out = [h("h1", {}, "People in photographs")];
   if (S.tier !== "owner") return [h("p", { class: "quiet" }, "People in photographs are the owner's, at the desk.")];
@@ -1149,6 +1184,8 @@ function peopleDesk() {
     const parts = [];
     // Two people with one name must be told apart: by how many photographs, and by the short id.
     const dupNames = new Set(v.people.map((x) => x.name.toLowerCase()).filter((n, i, a) => a.indexOf(n) !== i));
+    // Three men called Frank must not look alike in a list: the name, how many photographs hold them, and their number, every time.
+    const mergeLabel = (x) => `${x.name} — ${x.photographs} photograph${x.photographs === 1 ? "" : "s"} (${x.id})`;
     const personLabel = (x) => `${x.name}${dupNames.has(x.name.toLowerCase()) ? ` (${x.photographs} photograph${x.photographs === 1 ? "" : "s"}, ${x.id})` : ""}`;
     const job = v.job;
     const trouble = h("div", { class: "card", id: "faces-trouble-card" }, h("details", { id: "faces-trouble" }, h("summary", {}, "Having trouble?"),
@@ -1176,7 +1213,8 @@ function peopleDesk() {
     const matches = v.proposals.filter((p) => p.kind === "match");
     parts.push(h("h2", {}, `Who is this? (${cluster.length})`));
     if (!cluster.length) parts.push(h("p", { class: "quiet" }, "Nothing to name. When two or more photographs seem to show the same person, they appear here."));
-    for (const p of cluster) {
+    const clusterPage = pagerFor(cluster.length, "cluster", draw, "Showing");
+    for (const p of cluster.slice(clusterPage.start, clusterPage.end)) {
       const input = h("input", { placeholder: "Who is it?", "aria-label": "Who is it?", autocomplete: "off" });
       const known = v.people.length ? h("select", { "aria-label": "Or an existing person" }, h("option", { value: "" }, "…or someone already named"), ...v.people.map((x) => h("option", { value: x.id }, personLabel(x)))) : null;
       parts.push(h("div", { class: "card", "data-proposal": p.id },
@@ -1189,27 +1227,35 @@ function peopleDesk() {
           act("faces-name", payload);
         } }, "That's them"))));
     }
+    parts.push(clusterPage.bar);
     parts.push(h("h2", {}, `Is this someone you've named? (${matches.length})`));
     if (!matches.length) parts.push(h("p", { class: "quiet" }, "No new photographs look like someone you have named."));
-    for (const p of matches) parts.push(h("div", { class: "card", "data-proposal": p.id },
+    const matchPage = pagerFor(matches.length, "match", draw, "Showing");
+    for (const p of matches.slice(matchPage.start, matchPage.end)) parts.push(h("div", { class: "card", "data-proposal": p.id },
       h("div", { style: "display:flex;gap:12px;align-items:center" }, faceCrop(p.faces[0]), h("div", {}, h("strong", {}, `Is this ${p.name}?`), h("p", { class: "meta" }, "A suggestion only. It changes nothing until you say yes."))),
       h("div", { class: "actions" },
         h("button", { type: "button", class: "primary", "data-yes": p.id, onclick: () => act("faces-answer", { keys: [p.faces[0].key], person: p.person, yes: true }) }, "Yes"),
         h("button", { type: "button", "data-no": p.id, onclick: () => act("faces-answer", { keys: [p.faces[0].key], person: p.person, yes: false }) }, "No, not them"))));
+    parts.push(matchPage.bar);
+    const needle = pv.search.trim().toLowerCase();
+    const found = needle ? v.people.filter((x) => `${x.name} ${x.id}`.toLowerCase().includes(needle)) : v.people;
+    const peoplePage = pagerFor(found.length, "people", draw, "Showing");
     parts.push(h("h2", {}, `People you've named (${v.people.length})`));
+    if (v.people.length > 5) parts.push(h("label", { class: "field" }, h("span", { class: "meta" }, "Find a person by name or number"), h("input", { type: "search", id: "people-search", value: pv.search, autocomplete: "off", oninput: (e) => { pv.search = e.target.value; pv.people = 0; const at = e.target.selectionStart; draw().then(() => { const el = document.getElementById("people-search"); el?.focus(); el?.setSelectionRange(at, at); }); } })), needle ? h("p", { class: "meta", id: "people-found" }, `${found.length} of ${v.people.length} match “${pv.search.trim()}”.`) : null);
     if (!v.people.length) parts.push(h("p", { class: "quiet" }, "No one yet."));
     if (dupNames.size) parts.push(h("p", { class: "meta", id: "people-duplicate-names" }, `${[...dupNames].length} name${dupNames.size === 1 ? " is" : "s are"} used by more than one person here (${[...v.people.filter((x) => dupNames.has(x.name.toLowerCase())).map((x) => `${x.name}: ${x.photographs} photograph${x.photographs === 1 ? "" : "s"}, ${x.id}`)].join("; ")}). If they are the same person, use "Same person as…" on one of them.`));
-    for (const p of v.people) {
-      const merge = v.people.length > 1 ? h("select", { "aria-label": `Fold ${p.name} into…` }, h("option", { value: "" }, "Same person as…"), ...v.people.filter((x) => x.id !== p.id).map((x) => h("option", { value: x.id }, x.name))) : null;
+    for (const p of found.slice(peoplePage.start, peoplePage.end)) {
+      const merge = v.people.length > 1 ? h("select", { "aria-label": `Fold ${p.name} into…` }, h("option", { value: "" }, "Same person as…"), ...v.people.filter((x) => x.id !== p.id).map((x) => h("option", { value: x.id }, mergeLabel(x)))) : null;
       parts.push(h("div", { class: "card", "data-person": p.id },
         h("strong", {}, p.name), h("span", { class: "meta" }, `  ${p.photographs} photograph${p.photographs === 1 ? "" : "s"}. Private: not shown to visitors.`),
         h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin:8px 0" }, ...p.faces.map((f) => h("div", {}, faceCrop(f, 64), h("button", { type: "button", class: "link", title: "Take this one out. It won't be grouped with them again.", onclick: () => act("faces-separate", { keys: [f.key] }) }, "Not them")))),
         h("div", { class: "actions" },
           merge,
-          merge ? h("button", { type: "button", onclick: () => merge.value && confirm(`Treat ${p.name} and the person you picked as one?`) && act("faces-merge", { keep: merge.value, gone: p.id }) }, "Merge") : null,
+          merge ? h("button", { type: "button", onclick: () => merge.value && confirm(`Treat ${mergeLabel(p)} and ${mergeLabel(v.people.find((x) => x.id === merge.value))} as one person? ${p.name} will be folded into the one you picked.`) && act("faces-merge", { keep: merge.value, gone: p.id }) }, "Merge") : null,
           h("button", { type: "button", onclick: () => { const n = prompt("Their name", p.name); if (n) act("faces-rename", { id: p.id, name: n }); } }, "Rename"),
           h("button", { type: "button", class: "danger", "data-forget": p.id, onclick: (e) => forgetDialog(p, e.target.closest(".card"), act) }, "Forget"))));
     }
+    parts.push(peoplePage.bar);
     parts.push(h("p", { class: "meta" }, "It gets stricter or looser slowly as you answer. ", h("details", { id: "faces-strictness" }, h("summary", {}, "Show the number"), `Matching strictness: ${v.threshold} (kept between ${v.bounds[0]} and ${v.bounds[1]}). `, v.cutoffChanges.length ? h("button", { type: "button", class: "link", id: "faces-revert", onclick: () => act("faces-revert", {}) }, "Undo the last change") : null)));
     // The work comes first; the counting sheet and the reader's checks come after it.
     if (v.people.length) parts.push(countingCard(v));
@@ -1508,7 +1554,19 @@ function registerDesk() {
   out.push(log);
   call("audit").then((a) => {
     if (a.ok === false) return;
-    log.append(h("p", { class: a.intact ? "meta" : "warn" }, a.intact ? "The log is intact." : "The log has been altered."), h("table", { class: "plain" }, a.entries.slice(-40).reverse().map((e) => h("tr", {}, h("td", { title: e.t }, localTime(e.t)), h("td", {}, e.who), h("td", {}, e.tier), h("td", {}, [e.action, e.item, e.field].filter(Boolean).join(" · "))))));
+    let shown = 40;
+    const table = h("table", { class: "plain" });
+    const more = h("button", { type: "button", id: "log-more" }, "Show 100 more");
+    const how = h("p", { class: "meta", id: "log-count", "aria-live": "polite" });
+    const paint = () => {
+      const rows = a.entries.slice().reverse().slice(0, shown);
+      table.replaceChildren(...rows.map((e) => h("tr", {}, h("td", { title: e.t }, localTime(e.t)), h("td", {}, e.who), h("td", {}, e.tier), h("td", {}, [e.action, e.item, e.field].filter(Boolean).join(" · ")))));
+      how.textContent = `Showing the latest ${rows.length} of ${a.entries.length} entries.`;
+      more.hidden = rows.length >= a.entries.length;
+    };
+    more.onclick = () => { shown += 100; paint(); };
+    paint();
+    log.append(h("p", { class: a.intact ? "meta" : "warn" }, a.intact ? "The log is intact." : "The log has been altered."), how, table, more);
   });
   return out;
 }
@@ -1573,8 +1631,8 @@ function bothStand() {
     const slot = h("div");
     panels.push(h("section", { class: "panel", id: "bs-tools" },
       h("h2", {}, "Update the museum's tools"),
-      h("p", {}, `This museum's publishing tools are older than the desk's (${notes.toolFiles.length} file${notes.toolFiles.length === 1 ? "" : "s"} differ). Until they are updated, no new Both Stand entry can be written, because an older tool would publish it. Nothing changes until you confirm the list.`),
-      h("div", { class: "actions" }, h("button", { type: "button", id: "bs-tools-go", onclick: (e) => previewThenWrite(slot, "tools-update", {}, e.currentTarget) }, "Show the files…")), slot));
+      h("p", {}, `This museum's publishing tools are older than the desk's (${notes.toolFiles.length} file${notes.toolFiles.length === 1 ? "" : "s"} differ). Both Stand is paused for now: a new entry can't be saved until they are brought up to date, because the older tools could publish it by mistake. Your existing entries are safe. Press the button to see what will be replaced; nothing changes until you confirm.`),
+      h("div", { class: "actions" }, h("button", { type: "button", id: "bs-tools-go", onclick: (e) => previewThenWrite(slot, "tools-update", {}, e.currentTarget) }, "See what will be replaced…")), slot));
   }
   const mv = S.sealedMove;
   if (mv && mv.canSeal && mv.waiting.length) {
@@ -1655,8 +1713,11 @@ function add() {
     h("label", { class: "field" }, h("span", {}, "Page address"), h("input", { type: "url", name: "url", required: true, placeholder: "https://…" })),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "propose", checked: true }), "Suggest names in the page (found by pattern; a connected local model, if any, reads more of them)"),
     h("details", {}, h("summary", {}, "Advanced"), h("label", { class: "field" }, h("span", {}, "Local model (llama.cpp server)"), h("input", { type: "text", name: "modelUrl", value: S.modelUrl }))),
-    h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Pull it in")),
+    h("div", { class: "actions" }, h("button", { type: "submit", class: "primary", id: "pull-go", disabled: true, title: "Give a page address first" }, "Pull it in")),
   );
+  { const go = pull.querySelector("#pull-go"), url = pull.querySelector("input[name=url]");
+    const ready = () => { const ok = /^https?:\/\/\S+\.\S+/i.test(url.value.trim()); go.disabled = !ok; go.title = ok ? "" : "Give a page address first"; };
+    url.addEventListener("input", ready); ready(); }
   pull.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = new FormData(pull);
@@ -1672,12 +1733,14 @@ function add() {
   const picked = h("ul", { class: "files" });
   const notes = new Map();
   const chosen = () => [...files.files, ...camera.files];
-  const listPicked = () => picked.replaceChildren(...chosen().map((f) =>
+  const listPicked = () => { const go = document.getElementById("upload-go"); if (go) { go.disabled = !chosen().length; go.title = chosen().length ? "" : "Choose a file or take a photo first"; } return listPicked2(); };
+  const listPicked2 = () => picked.replaceChildren(...chosen().map((f) =>
     h("li", {}, h("span", { class: "mono" }, `${f.name} (${Math.ceil(f.size / 1024)} KB)`),
       h("input", { type: "text", placeholder: "Note (optional)", value: notes.get(f.name) ?? "", oninput: (e) => notes.set(f.name, e.target.value) }))));
   files.addEventListener("change", listPicked);
   camera.addEventListener("change", listPicked);
-  const proposeFiles = h("input", { type: "checkbox", name: "propose" });
+  // Same default as pulling a page: both suggest names (you still decide each one in the Queue).
+  const proposeFiles = h("input", { type: "checkbox", name: "propose", checked: true });
   const upload = h("form", { class: "card" },
     h("h2", {}, "Add files, or capture with a phone"),
     h("p", { class: "meta" }, "Photos and scans become pictures with their captions. A PDF's typed text becomes searchable passages. Text files become documents. Works without the internet. On a phone, “Take a photo” opens the camera."),
@@ -1686,7 +1749,7 @@ function add() {
     picked,
     h("p", { class: "meta" }, "A note is saved, dated, on the record it belongs to. It is not the caption."),
     h("label", { class: "check" }, proposeFiles, "Suggest names in their text (by pattern; a connected local model reads more)"),
-    h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Take them in")),
+    h("div", { class: "actions" }, h("button", { type: "submit", class: "primary", id: "upload-go", disabled: true, title: "Choose a file or take a photo first" }, "Take them in")),
   );
   upload.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1729,8 +1792,9 @@ function homeDesk() {
     h("h1", {}, S.museum?.title ?? "Home"),
     h("p", { class: "quiet" }, "Where things stand. Nothing here changes anything; each card goes to the screen where you do the work."),
     h("div", { class: "grid2", id: "home-cards" },
+      S.site?.exposure?.undecided?.length ? h("div", { class: "card home-card warn", id: "home-exposure" }, h("h2", {}, "Visitors can see records nobody has decided on"), h("p", { class: "big-number" }, String(S.site.exposure.undecided.length)), h("p", { class: "meta" }, "unverified, or may be sensitive, and not marked public or private. Nothing is sent to GitHub until you decide."), h("a", { href: "#/site" }, "Decide on the Site screen")) : null,
       card("Waiting for you", waiting, `proposals in the queue${held ? `, and ${held} held back` : ""}`, "#/queue", "Open the queue"),
-      card("The check", S.check.ok ? "Passes" : `${S.check.problems.length} problem${S.check.problems.length === 1 ? "" : "s"}`, S.check.ok ? "Nothing in the museum contradicts itself or its rules." : "Something in the museum doesn't hold together.", "#/check", "See the check"),
+      card("The check", S.check.ok ? "Passes" : `${S.check.problems.length} problem${S.check.problems.length === 1 ? "" : "s"}`, S.check.ok ? "The files follow the museum's rules. That says nothing about whether the records are true or safe to publish." : "Something in the museum doesn't hold together.", "#/check", "See the check"),
       card("Records", S.records.length, `${S.unanchored.length} name nothing yet`, "#/records", "Open the records"),
       card("Disagreements standing", standing, "kept side by side, neither decided", "#/both-stand", "Open Both Stand"),
       card("Open questions", open, "what the museum doesn't know yet", "#/questions", "Open the questions"),
@@ -1743,11 +1807,10 @@ function records(id) {
   if (id === "new") return recordNew();
   if (id) return record(id);
   const unanchored = new Set(S.unanchored);
-  // Possible duplicates: the same title, or the very same photograph (its hash), under another record.
+  // Possible duplicates: see MWQueue.twinsOf. `norm` is still the search's own tidying.
   const norm = (t) => String(t ?? "").toLowerCase().replace(/\s+/g, " ").trim();
-  const byKey = new Map();
-  for (const r of S.records) for (const k of [norm(r.title) && `t:${norm(r.title)}`, ...(r.source?.bytes_hashes ?? []).map((x) => `h:${x}`)].filter(Boolean)) byKey.set(k, [...(byKey.get(k) ?? []), r.id]);
-  const twins = (r) => [...new Set([`t:${norm(r.title)}`, ...(r.source?.bytes_hashes ?? []).map((x) => `h:${x}`)].flatMap((k) => byKey.get(k) ?? []).filter((x) => x !== r.id))];
+  const twinMap = MWQueue.twinsOf(S.records);
+  const twins = (r) => twinMap[r.id] ?? [];
   const selected = new Set();
   const slot = h("div");
   const note = h("input", { type: "text", id: "bulk-verify-note", placeholder: "Why these are verified: where they came from, who confirmed", "aria-label": "Why these are verified", style: "flex:1 1 18rem" });
@@ -1765,7 +1828,17 @@ function records(id) {
   } }, "Mark verified");
   const count = h("span", { class: "meta", id: "records-shown" });
   const selAll = h("input", { type: "checkbox", id: "records-select-all", "aria-label": "Select every record shown" });
-  const sync = () => { const n = verifiable().length; verify.disabled = !n; verify.textContent = n ? `Mark ${n} verified` : "Mark verified"; };
+  const sync = () => {
+    const n = verifiable().length;
+    verify.disabled = !n;
+    verify.textContent = n ? `Mark ${n} verified` : "Mark verified";
+    // Say what "select all" took, and what it left: only records you hold can be verified, and verified ones stay as they are.
+    const picked = S.records.filter((r) => selected.has(r.id));
+    const already = picked.filter((r) => r.status === "verified").length;
+    const unheld = [...document.querySelectorAll("#records-body tr:not([hidden])")].filter((tr) => !tr.querySelector("input[type=checkbox]")).length;
+    selNote.textContent = picked.length ? `${picked.length} selected · ${n} can be marked verified${already ? ` · ${already} already verified` : ""}${unheld ? ` · ${unheld} shown can't be selected (not held)` : ""}` : "";
+  };
+  const selNote = h("span", { class: "meta", id: "records-selected", "aria-live": "polite" });
   const apply = () => {
     const q = norm(recordsSearch);
     let shown = 0;
@@ -1796,7 +1869,7 @@ function records(id) {
     S.privateStub ? h("p", { class: "meta", id: "private-stub" }, `${S.privateStub.count} private record${S.privateStub.count === 1 ? " is" : "s are"} kept on the laptop. ${S.privateStub.note}`) : null,
     S.records.length
       ? [tools,
-         h("div", { class: "bulkbar", id: "records-bar" }, h("label", { class: "check" }, selAll, "Select all shown"), count, h("span", { class: "actions", style: "flex:1 1 24rem" }, note, verify)),
+         h("div", { class: "bulkbar", id: "records-bar" }, h("label", { class: "check" }, selAll, "Select all shown"), count, selNote, h("span", { class: "actions", style: "flex:1 1 24rem" }, note, verify)),
          slot,
          h("table", { class: "list" }, h("thead", {}, h("tr", {}, ["", "", "ID", "What", "Status", "Caption"].map((t) => h("th", {}, t)))),
           h("tbody", { id: "records-body" }, S.records.map((r) => {
@@ -1901,7 +1974,7 @@ function checkDesk() {
   return [
     h("h1", {}, "Check"),
     h("p", { class: "quiet" }, "The museum's own check:model, the same refusal CI runs. Every desk write passes it or is taken back."),
-    S.check.ok ? h("p", { class: "card" }, "✓ The model check passes.") : [h("p", { class: "refusal" }, `The check finds ${S.check.problems.length} problem${S.check.problems.length === 1 ? "" : "s"}:`), h("ul", {}, S.check.problems.map((p) => h("li", {}, p)))],
+    S.check.ok ? h("div", { class: "card", id: "check-ok" }, h("p", {}, "✓ The structure check passes."), h("p", { class: "meta" }, `This only means the files are well-formed and every citation points at something that exists. It does not mean the records are true: ${S.records.filter((r) => r.status === "verified").length} of ${S.records.length} are marked verified. It does not mean anything is safe to publish${S.site?.exposure?.undecided?.length ? `: ${S.site.exposure.undecided.length} public record${S.site.exposure.undecided.length === 1 ? " is" : "s are"} nobody has decided on (see Site)` : ""}. And it has not looked at your phones, your backups or who can reach this desk.`)) : [h("p", { class: "refusal" }, `The check finds ${S.check.problems.length} problem${S.check.problems.length === 1 ? "" : "s"}:`), h("ul", {}, S.check.problems.map((p) => h("li", {}, p)))],
     h("div", { class: "actions" }, run),
   ];
 }
@@ -1911,7 +1984,9 @@ function sync() {
   const remote = h("form", { class: "card" },
     h("h2", {}, "GitHub"),
     h("label", { class: "field" }, h("span", {}, "Repository (owner/name, or a git URL)"), h("input", { type: "text", name: "repo", value: g.repo ?? "", required: true })),
-    h("label", { class: "field" }, h("span", {}, g.token ? "Token (one is saved; leave empty to keep it)" : "Token (repo scope)"), h("input", { type: "password", name: "token", autocomplete: "off" })),
+    h("label", { class: "field" }, h("span", {}, g.token ? "Token (one is saved; leave empty to keep it)" : "Token for this one repository"), h("input", { type: "password", name: "token", autocomplete: "new-password", "data-lpignore": "true", "data-1p-ignore": "true", placeholder: "paste a token here" })),
+    h("p", { class: "meta" }, "On GitHub make a fine-grained token: Only select repositories, this one only, with Contents set to Read and write and nothing else. A classic “repo” token can reach every repository you own, so don't use one."),
+    g.tokenKind === "classic" ? h("p", { class: "refusal" }, "The saved token is a classic token. It can reach every repository you own. Replace it with a fine-grained one for this repository.") : null,
     h("div", { class: "actions" }, h("button", { type: "submit" }, "Save")),
   );
   remote.addEventListener("submit", async (e) => {
@@ -1925,6 +2000,7 @@ function sync() {
   const act = (action, label) => h("button", { type: "button", class: action === "push" ? "primary" : "", disabled: !g.repo, onclick: async (e) => {
     const done = busy(e.currentTarget, action === "push" ? "Sending…" : "Taking…");
     let r = await call("sync", { action });
+    if (r.needsExposure) { done(); say({ ok: false, refusal: r.refusal }); location.hash = "#/site"; return; }
     if (r.needsConfirm && confirm(`${r.refusal}\n\nSend anyway? OK means the repository is private.`)) r = await call("sync", { action, confirmPrivate: true });
     done();
     say(r);
@@ -2189,6 +2265,29 @@ function evidence() {
 
 /* ── the site: what visitors see ──────────────────────────────── */
 
+function exposureCard() {
+  const ex = S.site?.exposure;
+  if (!ex || !ex.undecided.length) return null;
+  const ids = ex.undecided.map((x) => x.id);
+  const decide = async (visibility, label) => {
+    if (!confirm(`${label} for these ${ids.length} records? They are listed on this screen. You can change any of them later.`)) return;
+    const r = await call("visibility-many", { ids, visibility });
+    say(r);
+    refresh(false);
+  };
+  const flagged = ex.undecided.filter((x) => x.why.length);
+  const row = (x) => h("li", {}, h("strong", {}, x.id), ` ${x.title} `, h("span", { class: "meta" }, `${x.status}${x.why.length ? ` · may be ${x.why.join(", ")}` : ""}`));
+  return h("div", { class: "card warn", role: "alert" },
+    h("h2", {}, "Visitors can see records nobody has decided on"),
+    h("p", {}, `${ex.undecided.length} of the ${ex.publicNow} records on the visitor view are unverified or may be sensitive (children, a will, a dog tag, an address, a plate), and none has been marked public or private. Nothing is sent to GitHub until you decide.`),
+    h("p", { class: "quiet" }, "“May be sensitive” is only a guess from the words. A record can be sensitive without being listed, so look through the list."),
+    h("div", { class: "row" },
+      h("button", { type: "button", class: "primary", onclick: () => decide("private", "Keep off the visitor view") }, `Keep all ${ids.length} off the visitor view`),
+      h("button", { type: "button", onclick: () => decide("public", "Show") }, "I have looked at all of them: show them")),
+    flagged.length ? h("details", { open: true }, h("summary", {}, `${flagged.length} that may be sensitive`), h("ul", {}, ...flagged.map(row))) : null,
+    h("details", {}, h("summary", {}, `All ${ids.length}`), h("ul", {}, ...ex.undecided.map(row))));
+}
+
 function site() {
   const st = S.site;
   const waiting = S.queue.filter((q) => q.status === "proposed").length;
@@ -2196,6 +2295,7 @@ function site() {
   return [
     h("div", { class: "head-row" }, h("h1", {}, "Site"), h("a", { href: "/", target: "_blank", rel: "noopener" }, h("button", { type: "button", class: "primary" }, "Open the museum ↗"))),
     h("p", { class: "quiet" }, "What visitors on this network see, built from the museum after every change the check lets stand. The queue never reaches it."),
+    exposureCard(),
     st.built
       ? [h("h2", {}, "Visitors see"), h("div", { class: "stats" }, stat(st.records, "records"), stat(st.entities, "entities"), stat(st.questions, "questions"), stat(st.evidence, "evidence links")),
           h("p", { class: "meta" }, `Built ${localTime(st.at)} · ${Math.ceil(st.bytes / 1024)} KB`)]
@@ -2254,7 +2354,7 @@ function render() {
   document.getElementById("queue-count").textContent = String(S.queue.filter((q) => q.status === "proposed" || (q.status === "accepted" && ((q.kind ?? "text") === "text" || q.kind === "duplicate"))).length || "");
   const dot = document.getElementById("check-dot");
   dot.className = `dot ${S.check.ok ? "ok" : "bad"}`;
-  dot.title = S.check.ok ? "The check passes" : "The check finds problems";
+  dot.title = S.check.ok ? "The structure check passes (it does not say the records are true or safe to publish)" : "The check finds problems";
   for (const a of document.querySelectorAll("#nav a")) a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   const screens = { home: homeDesk, status: statusScreen, phones: phonesDesk, people: peopleDesk, pair: pairScreen, collection, item: itemPage, register: registerDesk, locations: locationsDesk, appraiser: appraiserDesk, queue, add, records, entities, questions, "both-stand": bothStand, evidence, check: checkDesk, site, sync, ids };
   const nodes = (S.tier === "appraiser" ? appraiserDesk : screens[tab] ?? (S.collector ? collection : queue))(arg);
@@ -2611,7 +2711,7 @@ function statusScreen() {
     h("p", { class: "meta" }, "Log of what the app did (no collection text, values or passcodes):"), h("p", { class: "mono" }, a.logFile ?? "")));
 
   const login = h("input", { type: "checkbox", id: "login-item", checked: !!a.startAtLogin, onchange: async () => { const r = await call("app-login-item", { on: login.checked }); login.checked = !!r.startAtLogin; } });
-  out.push(h("div", { class: "card" }, h("h2", {}, "Start at login"), h("label", { class: "check" }, login, " Start Museumwright when I sign in to this computer (off unless you turn it on)")));
+  out.push(h("div", { class: "card" }, h("h2", {}, "Start with this computer"), h("label", { class: "check" }, login, " Start the archive by itself when I sign in to this computer"), h("p", { class: "meta", id: "login-state" }, `Right now this is ${a.startAtLogin ? "on" : "off"}. It only starts the archive: you still sign in to the desk with your passcode, and Stop server above still stops it.`)));
 
   out.push(h("div", { class: "card" }, h("h2", {}, "Stop the server"), h("p", { class: "meta" }, "Stops the archive on purpose. Everything is already saved. Phones can't reach it until you open Museumwright again."),
     h("div", { class: "actions" }, h("button", { class: "danger", id: "stop-server", onclick: async () => {
