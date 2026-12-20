@@ -436,12 +436,15 @@ const COMMANDS: Record<string, Command> = {
       ["--example", "no photographs of yours: make a few stand-in ones from the museum's own public records (SYNTHETIC; needs ImageMagick's convert). Checks the harness, proves nothing about your things"],
       ["--show", "also print the words read and the words each match shares, on this terminal only (they can be private; they are never in --out)"],
       ["--out <file>", "also write the report as JSON: ids, counts, levels and field names, never a word"],
+      ["--labels <file>", "tune the match levels on a labelled sample: JSON of file name to the record it really is (or null). Levels are picked on part of it and judged on a hold-out it never saw: precision, recall and false queues. Proposes levels; nothing is filed"],
+      ["--holdout <share>", "with --labels: the share kept back to judge on (default 0.3)"],
+      ["--levels <list>", "use these levels instead of the provisional ones, e.g. possible=0.2,likely=0.3. With --labels, nothing is tuned: a test, for photographs from a box not used in tuning"],
     ],
     run: async (pos, flags) => {
       // Only read, so a museum made by hand (no meta/sequences.json) will do: it needs its records.
       const dir = resolve(str(flags, "museum") ?? ".");
       if (!existsSync(join(dir, "src/model/records"))) throw new Plain(`${dir} has no src/model/records, so there's nothing to compare with. Give a museum folder:  --museum <folder>`);
-      const { fieldTest, describe, makeExample } = await import("./fieldtest.ts");
+      const { fieldTest, describe, makeExample, evaluate, describeEvaluation, readLabels, parseLevels } = await import("./fieldtest.ts");
       const { readdirSync, statSync, writeFileSync, mkdtempSync } = await import("node:fs");
       const { extname } = await import("node:path");
       const { tmpdir } = await import("node:os");
@@ -463,8 +466,32 @@ const COMMANDS: Record<string, Command> = {
       }
       const { ocrAvailable } = await import("./ocr.ts");
       if (!ocrAvailable()) throw new Plain("No text reader is installed (tesseract), so nothing can be read from a photograph. Install it, or set MW_OCR_CMD.");
-      const report = await fieldTest(dir, files, { label, corpus, build: process.env.MW_BUILD ?? "source", shown: flags.show === true });
+      const labelsAt = str(flags, "labels");
+      const levelsAt = str(flags, "levels");
+      let levels;
+      try {
+        levels = levelsAt ? parseLevels(levelsAt) : undefined;
+      } catch (e) {
+        throw new Plain(`${(e as Error).message}. Write it like  --levels possible=0.2,likely=0.3`);
+      }
+      const report = await fieldTest(dir, files, { label, corpus, build: process.env.MW_BUILD ?? "source", shown: flags.show === true, levels, keepTop: !!labelsAt });
       console.log(describe(report, flags.show === true));
+      if (labelsAt) {
+        if (!existsSync(labelsAt)) throw new Plain(`${labelsAt} isn't there.`);
+        let raw: Record<string, unknown>;
+        try {
+          raw = JSON.parse(readFileSync(labelsAt, "utf8"));
+        } catch {
+          throw new Plain(`${labelsAt} isn't JSON. Write it like  {"merit.jpg": "merit", "portrait.jpg": null}  (file name to the record it really is, or null for none).`);
+        }
+        const { labels, unknown } = readLabels(raw, files, report.photos.map((p) => p.id));
+        if (unknown.length) console.log(`\n${unknown.length} label${unknown.length === 1 ? "" : "s"} name no photograph in this run; left out.`);
+        if (!labels.size) throw new Plain("None of the labels name a photograph in this run, so there's nothing to judge.");
+        const share = str(flags, "holdout");
+        const holdout = share === undefined ? undefined : Number(share);
+        if (holdout !== undefined && !(holdout > 0 && holdout < 1)) throw new Plain("--holdout is the share kept back, between 0 and 1, like 0.3");
+        console.log("\n" + describeEvaluation(evaluate(report, labels, { holdout, levels }), report));
+      }
       const out = str(flags, "out");
       if (out) {
         writeFileSync(out, JSON.stringify({ ...report, photos: report.photos.map(({ text: _t, documents, ...rest }) => ({ ...rest, documents: documents.map(({ words: _w, ...d }) => d) })) }, null, 2) + "\n");
