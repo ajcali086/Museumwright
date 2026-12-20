@@ -125,6 +125,14 @@ describe("the local admin, in Chromium, no remote", { skip: noBrowser }, () => {
   });
 
   it("site: visitors see the museum as it now stands, with no GitHub and nothing from the queue", async () => {
+    // Unverified records are held off the visitor view until the owner shows them.
+    const vm = await page.evaluate(async () => {
+      const post = (path: string, body: unknown) => fetch(`/desk/api/${path}`, { method: "POST", headers: { "content-type": "application/json", "x-mw-desk": "1" }, body: JSON.stringify(body), credentials: "same-origin" }).then((r) => r.json());
+      const recs = (await (await fetch("/desk/api/state", { credentials: "same-origin" })).json()).records;
+      return await post("visibility-many", { ids: recs.filter((r: { visibility?: string }) => r.visibility === undefined).map((r: { id: string }) => r.id), visibility: "public" });
+    });
+    assert.equal(vm.ok, true, JSON.stringify(vm));
+    await page.reload();
     await go("site", "Site");
     assert.match(await page.locator("main").innerText(), /Visitors see\s+2\s+records\s+1\s+entities\s+1\s+questions\s+1\s+evidence links/);
     assert.match(await page.locator("#check-dot").getAttribute("class") ?? "", /\bok\b/);

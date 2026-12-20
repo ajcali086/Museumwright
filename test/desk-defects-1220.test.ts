@@ -25,7 +25,7 @@ describe("the desk, after the 0.1.16 retest", { skip: noBrowser }, () => {
     const dir = freshMuseum("defects-1220");
     write(dir, "src/model/records/r-0001.json", { id: "r-0001", kind: "document", title: "Verified plain", held: true, status: "verified", passages: [{ id: "p1", text: "A mill." }] });
     write(dir, "src/model/records/r-0002.json", { id: "r-0002", kind: "document", title: "Her children, named", held: true, status: "unverified", passages: [{ id: "p1", text: "Her daughter Ann." }] });
-    write(dir, "src/model/records/r-0003.json", { id: "r-0003", kind: "document", title: "Dog tag found", held: true, status: "unverified", passages: [{ id: "p1", text: "Dog tag, 1943." }] });
+    write(dir, "src/model/records/r-0003.json", { id: "r-0003", kind: "document", title: "Dog tag found", held: true, status: "verified", passages: [{ id: "p1", text: "Dog tag, 1943." }] });
     for (const a of [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fx"]]) execFileSync("git", a, { cwd: dir, stdio: "pipe" });
     b = await box(dir, tmp("defects-1220-state"));
     browser = await chromium.launch({ executablePath });
@@ -47,15 +47,15 @@ describe("the desk, after the 0.1.16 retest", { skip: noBrowser }, () => {
     await page.goto(`${b.url}/desk/#/site`);
     await page.getByRole("alert").waitFor();
     const text = await page.getByRole("alert").innerText();
-    assert.match(text, /2 of the 3 records/);
-    assert.match(text, /r-0002[\s\S]*child or minor/);
+    assert.match(text, /1 of the 2 records/);
     assert.match(text, /r-0003[\s\S]*dog tag/i);
+    assert.match(await page.locator("#held-back").innerText(), /1 unverified record is kept off the visitor view/);
     assert.match(text, /Nothing is sent to GitHub until you decide/);
   });
 
   it("keeping them off needs a yes, and then the warning is gone and the records are private", async () => {
     page.once("dialog", (d) => d.accept());
-    await page.getByRole("button", { name: /Keep all 2 off the visitor view/ }).click();
+    await page.getByRole("button", { name: /Keep all 1 off the visitor view/ }).click();
     await page.locator("#notice.ok").waitFor({ timeout: 30_000 });
     await page.getByRole("alert").waitFor({ state: "detached" });
   });
@@ -76,6 +76,6 @@ describe("the desk, after the 0.1.16 retest", { skip: noBrowser }, () => {
     const t = await page.locator("#check-ok").innerText();
     assert.match(t, /structure check passes/);
     assert.match(t, /does not mean the records are true/);
-    assert.match(t, /1 of 3 are marked verified/);
+    assert.match(t, /2 of 3 are marked verified/);
   });
 });

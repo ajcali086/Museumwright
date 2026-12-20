@@ -11,7 +11,7 @@ import { before, describe, it } from "node:test";
 import { freshMuseum, run } from "./helpers.ts";
 
 const write = (dir: string, path: string, data: unknown) => writeFileSync(join(dir, path), JSON.stringify(data, null, 2) + "\n");
-const base = { rights_holder: "unknown", held: true, status: "unverified", credit: "" };
+const base = { rights_holder: "unknown", held: true, status: "verified", credit: "" };
 
 describe("visibility", () => {
   let dir: string;

@@ -11,7 +11,7 @@ import { after, before, describe, it } from "node:test";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { devServer, executablePath, noBrowser } from "./admin/browser.ts";
 import { angiePage } from "./fixtures/angie/page.ts";
-import { freshMuseum, jsonIn, mw, serve, stubModel } from "./helpers.ts";
+import { freshMuseum, jsonIn, mw, serve, showAll, stubModel } from "./helpers.ts";
 
 describe("the viewer, opened in Chromium", { skip: noBrowser }, () => {
   let browser: Browser;
@@ -68,6 +68,7 @@ describe("the viewer, opened in Chromium", { skip: noBrowser }, () => {
       dir = freshMuseum("viewer-pulled");
       const pulled = await mw(["pull", `${site.url}/post/angie`, "--propose", "--model-url", model.url, "--museum", dir]);
       assert.equal(pulled.code, 0, pulled.out);
+      showAll(dir); // a pulled page is unverified: the owner decides to show it
       queue = jsonIn(join(dir, "src/data/corrections"));
       assert.ok(queue.length > 0);
       writeFileSync(join(dir, "src/model/entities/watts-towers.json"), JSON.stringify({ id: "0a1b2c3d", slug: "watts-towers", kind: "place", label: "Watts Towers", anchors: ["r-0001"] }, null, 2));

@@ -1792,7 +1792,7 @@ function homeDesk() {
     h("h1", {}, S.museum?.title ?? "Home"),
     h("p", { class: "quiet" }, "Where things stand. Nothing here changes anything; each card goes to the screen where you do the work."),
     h("div", { class: "grid2", id: "home-cards" },
-      S.site?.exposure?.undecided?.length ? h("div", { class: "card home-card warn", id: "home-exposure" }, h("h2", {}, "Visitors can see records nobody has decided on"), h("p", { class: "big-number" }, String(S.site.exposure.undecided.length)), h("p", { class: "meta" }, "unverified, or may be sensitive, and not marked public or private. Nothing is sent to GitHub until you decide."), h("a", { href: "#/site" }, "Decide on the Site screen")) : null,
+      S.site?.exposure?.undecided?.length ? h("div", { class: "card home-card warn", id: "home-exposure" }, h("h2", {}, "Visitors can see sensitive records nobody has decided on"), h("p", { class: "big-number" }, String(S.site.exposure.undecided.length)), h("p", { class: "meta" }, "verified, may be sensitive, and not marked public or private. Nothing is sent to GitHub until you decide."), h("a", { href: "#/site" }, "Decide on the Site screen")) : null,
       card("Waiting for you", waiting, `proposals in the queue${held ? `, and ${held} held back` : ""}`, "#/queue", "Open the queue"),
       card("The check", S.check.ok ? "Passes" : `${S.check.problems.length} problem${S.check.problems.length === 1 ? "" : "s"}`, S.check.ok ? "The files follow the museum's rules. That says nothing about whether the records are true or safe to publish." : "Something in the museum doesn't hold together.", "#/check", "See the check"),
       card("Records", S.records.length, `${S.unanchored.length} name nothing yet`, "#/records", "Open the records"),
@@ -2267,25 +2267,32 @@ function evidence() {
 
 function exposureCard() {
   const ex = S.site?.exposure;
-  if (!ex || !ex.undecided.length) return null;
-  const ids = ex.undecided.map((x) => x.id);
-  const decide = async (visibility, label) => {
+  if (!ex || (!ex.undecided.length && !ex.heldBack?.length)) return null;
+  const decide = async (ids, visibility, label) => {
     if (!confirm(`${label} for these ${ids.length} records? They are listed on this screen. You can change any of them later.`)) return;
     const r = await call("visibility-many", { ids, visibility });
     say(r);
     refresh(false);
   };
-  const flagged = ex.undecided.filter((x) => x.why.length);
   const row = (x) => h("li", {}, h("strong", {}, x.id), ` ${x.title} `, h("span", { class: "meta" }, `${x.status}${x.why.length ? ` · may be ${x.why.join(", ")}` : ""}`));
-  return h("div", { class: "card warn", role: "alert" },
-    h("h2", {}, "Visitors can see records nobody has decided on"),
-    h("p", {}, `${ex.undecided.length} of the ${ex.publicNow} records on the visitor view are unverified or may be sensitive (children, a will, a dog tag, an address, a plate), and none has been marked public or private. Nothing is sent to GitHub until you decide.`),
-    h("p", { class: "quiet" }, "“May be sensitive” is only a guess from the words. A record can be sensitive without being listed, so look through the list."),
-    h("div", { class: "row" },
-      h("button", { type: "button", class: "primary", onclick: () => decide("private", "Keep off the visitor view") }, `Keep all ${ids.length} off the visitor view`),
-      h("button", { type: "button", onclick: () => decide("public", "Show") }, "I have looked at all of them: show them")),
-    flagged.length ? h("details", { open: true }, h("summary", {}, `${flagged.length} that may be sensitive`), h("ul", {}, ...flagged.map(row))) : null,
-    h("details", {}, h("summary", {}, `All ${ids.length}`), h("ul", {}, ...ex.undecided.map(row))));
+  const held = ex.heldBack ?? [];
+  const heldIds = held.map((x) => x.id), ids = ex.undecided.map((x) => x.id);
+  return [
+    held.length ? h("div", { class: "card", id: "held-back" },
+      h("h2", {}, `${held.length} unverified record${held.length === 1 ? " is" : "s are"} kept off the visitor view`),
+      h("p", {}, "Visitors see a record only once you verify it or mark it public. Until then it stays out, along with anything that rests only on it."),
+      held.filter((x) => x.why.length).length ? h("p", { class: "quiet" }, `${held.filter((x) => x.why.length).length} of them may be sensitive (children, a will, a dog tag, an address, a plate): another reason to look before showing any.`) : null,
+      h("details", {}, h("summary", {}, `List all ${held.length}`), h("ul", {}, ...held.map(row))),
+      h("div", { class: "row" }, h("button", { type: "button", onclick: () => decide(heldIds, "private", "Mark private") }, `Mark all ${held.length} private`), h("button", { type: "button", onclick: () => decide(heldIds, "public", "Show") }, "I have looked at all of them: show them"))) : null,
+    ids.length ? h("div", { class: "card warn", role: "alert" },
+      h("h2", {}, "Verified records that may be sensitive are on the visitor view"),
+      h("p", {}, `${ids.length} of the ${ex.publicNow} records visitors can see may be sensitive and none has been marked public or private. Nothing is sent to GitHub until you decide.`),
+      h("p", { class: "quiet" }, "“May be sensitive” is only a guess from the words. A record can be sensitive without being listed, so look through the list."),
+      h("div", { class: "row" },
+        h("button", { type: "button", class: "primary", onclick: () => decide(ids, "private", "Keep off the visitor view") }, `Keep all ${ids.length} off the visitor view`),
+        h("button", { type: "button", onclick: () => decide(ids, "public", "Show") }, "I have looked at all of them: show them")),
+      h("details", { open: true }, h("summary", {}, `${ids.length} that may be sensitive`), h("ul", {}, ...ex.undecided.map(row)))) : null,
+  ];
 }
 
 function site() {

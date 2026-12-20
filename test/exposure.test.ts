@@ -50,24 +50,31 @@ describe("records nobody decided on never reach the visitor view silently", () =
     assert.deepEqual(sensitiveKinds("A mill by the river."), []);
   });
 
-  it("counts the undecided: unverified, or may be sensitive, with no visibility of its own", () => {
+  it("unverified records with no visibility of their own are held off the visitor view; only verified sensitive ones are undecided", () => {
     const e = exposure(dir);
-    assert.deepEqual(e.undecided.map((x) => x.id), ["r-0002", "r-0003"]);
-    assert.equal(e.publicNow, 4);
-    assert.equal(e.unverified, 1);
-    assert.equal(e.sensitive, 2);
+    assert.deepEqual(e.heldBack.map((x) => x.id), ["r-0002"]);
+    assert.deepEqual(e.undecided.map((x) => x.id), ["r-0003"]);
+    assert.equal(e.publicNow, 3);
+  });
+
+  it("the visitor view itself leaves out the unverified record before anyone decides anything (the 158 on the visitor view)", () => {
+    execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", join(dir, "scripts/build-public.ts")], { cwd: dir, stdio: "pipe" });
+    const ids = JSON.parse(readFileSync(join(dir, "public/data/museum.json"), "utf8")).records.map((x: { id: string }) => x.id);
+    assert.ok(!ids.includes("r-0002"), "unverified, no visibility: not published");
+    assert.ok(ids.includes("r-0001") && ids.includes("r-0004"), "verified, and explicitly public: published");
   });
 
   it("the Site screen is told, so the warning shows even while the site is not built", async () => {
     const s = (await owner.req("state")).body;
-    assert.equal(s.site.exposure.undecided.length, 2);
+    assert.equal(s.site.exposure.undecided.length, 1);
+    assert.equal(s.site.exposure.heldBack.length, 1);
   });
 
   it("a push is refused while records are undecided (the unverified family papers sent to GitHub)", async () => {
     const r = await owner.req("sync", { action: "push" });
     assert.equal(r.body.ok, false, JSON.stringify(r.body));
     assert.equal(r.body.needsExposure, true);
-    assert.match(r.body.refusal, /2 records nobody has decided on/);
+    assert.match(r.body.refusal, /1 verified record nobody has decided on/);
     assert.throws(() => git(bare, "rev-parse", "--verify", "main"), "nothing reached the remote");
   });
 
@@ -83,20 +90,20 @@ describe("records nobody decided on never reach the visitor view silently", () =
     await owner.req("tier-set", { tier: "family", passcode: "family passcode ok" });
     const f = await fam.req("login", { passcode: "family passcode ok" });
     void f;
-    const no = await fam.req("visibility-many", { ids: ["r-0002", "r-0003"], visibility: "public" });
+    const no = await fam.req("visibility-many", { ids: ["r-0003"], visibility: "public" });
     assert.notEqual(no.status, 200);
-    const r = await owner.req("visibility-many", { ids: ["r-0002", "r-0003"], visibility: "private" });
+    const r = await owner.req("visibility-many", { ids: ["r-0003"], visibility: "private" });
     assert.equal(r.body.ok, true, JSON.stringify(r.body));
-    assert.equal(JSON.parse(readFileSync(join(dir, "src/model/records/r-0002.json"), "utf8")).visibility, "private");
+    assert.equal(JSON.parse(readFileSync(join(dir, "src/model/records/r-0003.json"), "utf8")).visibility, "private");
     assert.equal(exposure(dir).undecided.length, 0);
     const slice = JSON.parse(readFileSync(join(dir, "public/data/museum.json"), "utf8"));
-    assert.ok(!slice.records.some((x: { id: string }) => x.id === "r-0002"), "the kept-off record is not on the visitor view");
+    assert.ok(!slice.records.some((x: { id: string }) => x.id === "r-0003"), "the kept-off record is not on the visitor view");
     const p = await owner.req("sync", { action: "push" });
     assert.equal(p.body.ok, true, JSON.stringify(p.body));
   });
 
   it("saying 'I looked' (marking public) also decides, and a record the owner left unmarked after a new import is caught again", async () => {
-    write(dir, "src/model/records/r-0009.json", { id: "r-0009", kind: "document", title: "New import", held: true, status: "unverified", passages: [{ id: "p1", text: "x" }] });
+    write(dir, "src/model/records/r-0009.json", { id: "r-0009", kind: "document", title: "New import", held: true, status: "verified", passages: [{ id: "p1", text: "The car's licence plate is on file." }] });
     git(dir, "add", "-A"); git(dir, "commit", "-qm", "import");
     assert.deepEqual(exposure(dir).undecided.map((x) => x.id), ["r-0009"]);
     assert.equal((await owner.req("sync", { action: "push" })).body.needsExposure, true);
