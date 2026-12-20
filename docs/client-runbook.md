@@ -525,3 +525,11 @@ on the laptop), see Section 6, "name doesn't resolve".
 
 **Keep the laptop awake** while using the phone: lid open, or "prevent sleep
 when plugged in". The desk locks itself after 15 minutes idle; that is normal.
+
+## Field test: what would my photographs queue and match?
+
+`mw field-test <photo-or-folder>... --museum <museum folder>` reads each photograph's words (the same reader the desk uses) and compares them, read-only, with a museum: documents and notes it already holds (a weighted word overlap, rare words counting more), objects' front/back facts (year, number, set, player), names it keeps and names it doesn't, and which of the photographs look like a front and back of one thing. It writes nothing to the museum and decides nothing: every match is a prompt to look.
+
+- Worked example, no photographs of yours needed: `mw field-test --example --museum ../spirit-of-martinez`. It makes a few stand-in photographs from that museum's own public words (needs ImageMagick's `convert`) and says SYNTHETIC: it checks the plumbing, not how well your things will read. The museum may be hand-made (no `meta/sequences.json`): its words are read from titles, notes and document fields.
+- Your own photographs stay on your computer. The terminal shows counts, levels and field names; add `--show` to also see the words read and the words each match shares (on that terminal only). `--out report.json` writes the counts, never a word.
+- Label every number: REAL (your photographs, with the date and build) or SYNTHETIC. Front/back pairing and set/player matching need the collection's keyword library (collector pack); a museum without one only gets year and number.

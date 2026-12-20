@@ -343,7 +343,8 @@ export function verifyAnchor(dir: string, anchor: AuditAnchor, key?: Buffer): { 
 
 /* ── the encrypted backup ────────────────────────────────────────── */
 
-const MAGIC = "MWBACKUP1\n";
+const MAGIC = "MWBACKUP1\n"; // one key for every backup (still opened)
+const MAGIC2 = "MWBACKUP2\n"; // a fresh key for each backup, wrapped by the vault key
 const PARTS = ["private/media", "private/originals", "private/ocr", "private/faces", "private/both-stand", "private/register", "private/audit.log"];
 
 function filesUnder(dir: string, rel: string): string[] {
@@ -369,6 +370,30 @@ function filesUnder(dir: string, rel: string): string[] {
  * fresh machine with nothing else. Without either, it reveals nothing but its size.
  */
 export function makeBackup(dir: string, key: Buffer): Buffer {
+  const plain = backupPlain(dir);
+  // Rolling key: every backup is sealed under a key made for it alone, and only that key is wrapped by the vault key. The id binds the two,
+  // so a wrap from one backup can't be paired with another's contents. One backup's key opens that backup and no other.
+  const id = randomBytes(8).toString("hex");
+  const dataKey = randomBytes(32);
+  const wrap = seal(key, `mw-backup-key|${id}`, dataKey);
+  const data = seal(dataKey, `mw-backup|${id}`, plain);
+  const vault = readFileSync(vaultFile(dir));
+  const v = Buffer.alloc(4);
+  v.writeUInt32BE(vault.length, 0);
+  return Buffer.concat([Buffer.from(MAGIC2), v, vault, Buffer.from(JSON.stringify({ id, wrap, data }))]);
+}
+
+/** The first format: every backup under the vault key itself. Kept so the older files can still be made in tests and opened. */
+export function makeBackupV1(dir: string, key: Buffer): Buffer {
+  const parts = backupPlain(dir);
+  const vault = readFileSync(vaultFile(dir));
+  const sealed = seal(key, "mw-backup", parts);
+  const v = Buffer.alloc(4);
+  v.writeUInt32BE(vault.length, 0);
+  return Buffer.concat([Buffer.from(MAGIC), v, vault, Buffer.from(JSON.stringify(sealed))]);
+}
+
+function backupPlain(dir: string): Buffer {
   try {
     if (lstatSync(join(dir, "private")).isSymbolicLink()) throw new VaultError("private/ is a link, not a folder. A backup takes only what is really inside the museum, so nothing was backed up.");
   } catch (e) {
@@ -383,11 +408,7 @@ export function makeBackup(dir: string, key: Buffer): Buffer {
     head.writeBigUInt64BE(BigInt(bytes.length), 4 + Buffer.byteLength(rel));
     parts.push(head, bytes);
   }
-  const vault = readFileSync(vaultFile(dir));
-  const sealed = seal(key, "mw-backup", Buffer.concat(parts));
-  const v = Buffer.alloc(4);
-  v.writeUInt32BE(vault.length, 0);
-  return Buffer.concat([Buffer.from(MAGIC), v, vault, Buffer.from(JSON.stringify(sealed))]);
+  return Buffer.concat(parts);
 }
 
 /**
@@ -409,12 +430,16 @@ function plainRel(rel: string): boolean {
  * The destination must be a real folder whose private/ is absent or an empty real folder: nothing is merged, and no link is followed.
  */
 export function restoreBackup(file: Buffer, dir: string, secret: { passcode?: string; recovery?: string }) {
-  if (file.subarray(0, MAGIC.length).toString() !== MAGIC) throw new VaultError("That isn't a Museumwright backup.");
+  const magic = file.subarray(0, MAGIC.length).toString();
+  if (magic !== MAGIC && magic !== MAGIC2) throw new VaultError("That isn't a Museumwright backup.");
   const n = file.readUInt32BE(MAGIC.length);
   const vaultBytes = file.subarray(MAGIC.length + 4, MAGIC.length + 4 + n);
   const v = JSON.parse(vaultBytes.toString("utf8")) as VaultFile;
   const key = secret.recovery ? unwrap("recovery", normalizeRecovery(secret.recovery), v.kdf, v.recovery) : unwrap("owner", secret.passcode ?? "", v.kdf, v.owner);
-  const plain = open(key, "mw-backup", JSON.parse(file.subarray(MAGIC.length + 4 + n).toString("utf8")) as Sealed);
+  const body = JSON.parse(file.subarray(MAGIC.length + 4 + n).toString("utf8"));
+  const plain = magic === MAGIC2
+    ? open(open(key, `mw-backup-key|${String(body.id)}`, body.wrap as Sealed), `mw-backup|${String(body.id)}`, body.data as Sealed)
+    : open(key, "mw-backup", body as Sealed);
   const out: { rel: string; bytes: Buffer }[] = [];
   const seen = new Set<string>();
   for (let at = 0; at < plain.length; ) {
