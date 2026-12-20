@@ -36,14 +36,28 @@ describe("passcode throttling", () => {
     await desk.signIn("the owner's passcode", "Owner", undefined, "c");
     assert.deepEqual(waits, []);
   });
-  it("when the whole box is being guessed at from many places, every wrong guess waits, and a right one still doesn't", async () => {
+  it("when the whole box is being guessed at from many places, every attempt from elsewhere takes its turn BEFORE it is checked (200 addresses, one guess each)", async () => {
     const { desk, waits } = setUp();
     for (let i = 0; i < 70; i++) await wrong(desk, `client-${i}`);
     waits.length = 0;
     await wrong(desk, "client-new");
     assert.ok(waits.includes(5000), "a wrong guess waits under the box-wide backstop");
+    // The turn comes first: a right guess from elsewhere waits too, so the check is no faster than one every five seconds.
     waits.length = 0;
     await desk.signIn("the owner's passcode", "Owner", undefined, "client-owner");
+    assert.ok(waits.includes(5000), "a guess is not checked until its turn, whether it is right or wrong");
+    // The owner at this computer is not made to wait.
+    waits.length = 0;
+    await desk.signIn("the owner's passcode", "Owner", undefined, "127.0.0.1");
     assert.deepEqual(waits, []);
+  });
+  it("the checks under attack are one at a time: the queue is bounded and the rest are refused unchecked", async () => {
+    const { desk } = setUp();
+    for (let i = 0; i < 70; i++) await wrong(desk, `client-${i}`);
+    desk.sleep = () => new Promise(() => {}); // never ends: the queue fills
+    const pending = Array.from({ length: 25 }, (_, i) => desk.signIn("guess " + i + " of many", "X", undefined, `fresh-${i}`).catch((e: Error) => e.message));
+    await new Promise((r) => setTimeout(r, 50));
+    void pending; // twenty wait their turn, the rest are refused unchecked
+    assert.match(await desk.signIn("another", "X", undefined, "fresh-late").catch((e: Error) => e.message), /Too many sign-in attempts/);
   });
 });
