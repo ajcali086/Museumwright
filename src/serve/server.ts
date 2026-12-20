@@ -54,6 +54,7 @@ import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields
 import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { anyWithheld, describeWithheld, repoVisibility, withheld } from "./withheld.ts";
+import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
 import { candidates, diagnosticReport, faceEngine, scanPhotographs, selfTest, type ProbeResult, type ScanProgress } from "../facescan.ts";
@@ -91,6 +92,9 @@ const TYPES: Record<string, string> = {
 };
 
 export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: { cert: string; key: string; ca: string }; /** The address a phone should use to reach this desk, for the pairing screen. */ publicUrl?: string; museum: string; state?: string; modelUrl?: string; quiet?: boolean; /** Idle time before the desk locks (default 15 minutes). */ idleMs?: number; /** Tests only: who a request counts as, for rate limits. */ clientOf?: (req: IncomingMessage) => string; /** Set by the packaged app: where its data is, phone access, stop, backup now. */ app?: AppHooks; /** Tests only: whether a request comes from the computer this runs on. */ thisComputer?: (req: IncomingMessage) => boolean; /** Tests only: how the visibility of the GitHub repository is read. */ repoVisibility?: (repo: string) => Promise<"public" | "private" | "unknown">; /** The phone setup page, when the program runs one: where it is and the certificate fingerprint a phone must match before it installs anything. */ bootstrap?: () => { url: string; fingerprint: string; https: string } | undefined };
+
+/** What a saved GitHub token is, from its look alone (never the token). A classic one reaches every repository its owner has. */
+const tokenKind = (t?: string): "fine-grained" | "classic" | "unknown" | undefined => (!t ? undefined : t.startsWith("github_pat_") ? "fine-grained" : /^gh[pousr]_/.test(t) ? "classic" : "unknown");
 
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
@@ -324,11 +328,11 @@ export function createMuseumServer(opts: ServeOptions) {
       bothStandNotes: limited ? { weights: {}, toolsCurrent: true, toolFiles: [], waiting: [] } : bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
       links: readLinks(dir),
       evidence: m.evidence,
-      site: site(),
+      site: { ...site(), exposure: limited ? undefined : exposure(dir) },
       ids: { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones },
       // A problem that names something withheld from this session is withheld with it (it can quote the words).
       check: { ok: c.ok, problems: limited ? c.problems.filter((p) => !withheldPairs.some((t) => p.includes(t))) : c.problems },
-      git: { log: limited ? G.log(dir).map(({ hash, author, date }) => ({ hash, author, date, subject: "A saved change" })) : G.log(dir), dirty: limited ? [] : G.dirty(dir), ...G.sync(dir), repo: s.remote?.repo ?? null, token: !!s.remote?.token },
+      git: { log: limited ? G.log(dir).map(({ hash, author, date }) => ({ hash, author, date, subject: "A saved change" })) : G.log(dir), dirty: limited ? [] : G.dirty(dir), ...G.sync(dir), repo: s.remote?.repo ?? null, token: !!s.remote?.token, tokenKind: tokenKind(s.remote?.token) },
       modelUrl: opts.modelUrl ?? process.env.MW_MODEL_URL ?? DEFAULT_MODEL_URL,
     };
   }
@@ -1394,6 +1398,28 @@ export function createMuseumServer(opts: ServeOptions) {
             }
             return settle(dir, path === "pair" ? `Pair ${b.id} into ${b.into}` : `Show ${b.id} as ${b.visibility}`, who);
           }
+          case "visibility-many": {
+            needMuseum();
+            if (tier !== "owner") throw new DeskError(403, "Only the owner decides what visitors see.");
+            if (G.dirty(dir).length) throw new DeskError(409, "The museum has changes no commit holds. Commit or discard them on the Sync desk first.");
+            const ids = Array.isArray(b.ids) ? (b.ids as unknown[]).map((x) => String(x)) : [];
+            if (!ids.length || ids.length > 1000) throw new DeskError(400, "Name the records (1 to 1000).");
+            const v = str(b.visibility, "private, public or public-no-value");
+            try {
+              for (const id of ids) {
+                if (!/^[\w.-]+$/.test(id)) throw new Error(`${id} isn't a record.`);
+                if (itemsIn(dir).some((r) => r.id === id)) { setVisibility(dir, id, v, desk.key(token)); continue; }
+                // A record that is not a photographed item (a hand-made museum's): its own file says it.
+                const file = join(dir, "src/model/records", `${id}.json`);
+                if (!existsSync(file)) throw new Error(`${id} isn't a record.`);
+                if (!["private", "public", "public-no-value"].includes(v)) throw new Error("Visibility is private, public or public-no-value.");
+                const rec = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+                rec.visibility = v;
+                writeFileSync(file, JSON.stringify(rec, null, 2) + "\n");
+              }
+            } catch (e) { G.discard(dir); throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message); }
+            return settle(dir, `Show ${ids.length} record${ids.length === 1 ? "" : "s"} as ${v}`, who);
+          }
           case "triage-revert": {
             needMuseum();
             if (tier !== "owner") throw new DeskError(403, "Only the owner changes how the desk ranks.");
@@ -1507,7 +1533,8 @@ export function createMuseumServer(opts: ServeOptions) {
             G.setRemote(dir, repo);
             const prev = desk.read().remote;
             desk.write({ ...desk.read(), remote: { repo, token: tokenV === undefined ? prev?.token : tokenV || undefined } });
-            return { ok: true, summary: `GitHub: ${repo}` };
+            const kind = tokenKind(tokenV);
+            return { ok: true, summary: `GitHub: ${repo}${kind === "classic" ? ". That is a classic token: it can reach every repository you own. Make a fine-grained token for this one repository instead." : ""}` };
           }
           case "sync": {
             needMuseum();
@@ -1530,6 +1557,9 @@ export function createMuseumServer(opts: ServeOptions) {
                 if (seen === "public") throw new DeskError(409, `${remote.repo} is a public repository, and this museum holds ${what}. Sending would publish them. Make the repository private on GitHub first, or release or delete those.`);
                 if (seen === "unknown" && b.confirmPrivate !== true) return { ok: false, needsConfirm: true, refusal: `Museumwright can't tell whether ${remote.repo} is private, and this museum holds ${what}. Sending puts them on that repository. Only continue if it is private.` };
               }
+              // The visitor view shows every record nobody has decided on, unverified ones and ones that may be sensitive included: the owner decides first.
+              const ex = exposure(dir);
+              if (ex.undecided.length && b.exposureOk !== true) return { ok: false, needsExposure: true, refusal: `${describeExposure(ex)} would reach the visitor view. Nothing was sent. Keep them off it, or say you have looked, on the Site screen.` };
               const r = G.pushRemote(dir, remote.token);
               if (!r.ok) throw new DeskError(502, /rejected|non-fast-forward|fetch first/i.test(r.out) ? "GitHub has commits the box doesn't. Take them first (Pull), then push." : `Couldn't reach GitHub: ${r.out}`);
               return { ok: true, summary: "Sent the box's commits to GitHub" };

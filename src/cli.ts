@@ -13,6 +13,7 @@
  * default; `mw <command> --help` shows examples first.
  */
 import { anyWithheld, describeWithheld, repoVisibility, withheld } from "./serve/withheld.ts";
+import { describeExposure, exposure } from "./serve/exposure.ts";
 import { ocrAvailable } from "./ocr.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statfsSync } from "node:fs";
@@ -39,7 +40,7 @@ type Command = {
   run: (pos: string[], flags: Flags) => Promise<number>;
 };
 
-const BOOLEAN = new Set(["synthetic", "example", "show", "help", "yes", "verbose", "propose", "commit", "print-data", "no-browser", "at-login", "no-update-check", "private-ok"]);
+const BOOLEAN = new Set(["synthetic", "example", "show", "help", "yes", "verbose", "propose", "commit", "print-data", "no-browser", "at-login", "no-update-check", "private-ok", "exposure-ok"]);
 
 function parseArgs(argv: string[]) {
   const pos: string[] = [];
@@ -477,11 +478,13 @@ const COMMANDS: Record<string, Command> = {
     summary: "trade commits with GitHub",
     usage: "mw sync",
     examples: ["mw sync", "mw sync --museum ../mill-museum"],
-    options: [["--museum <folder>", "the museum (default: this folder)"], ["--private-ok", "send even though it can't be told whether the repository is private"]],
+    options: [["--museum <folder>", "the museum (default: this folder)"], ["--private-ok", "send even though it can't be told whether the repository is private"], ["--exposure-ok", "send even though some records are unverified or may be sensitive and undecided"]],
     run: async (_pos, flags) => {
       const dir = museumHere(flags);
       const guard = async () => {
         // MW-OVS-007: what the owner keeps private never goes to a public repository.
+        const ex = exposure(dir);
+        if (ex.undecided.length && !flags["exposure-ok"]) throw new Plain(`${describeExposure(ex)} would reach the visitor view. Nothing was sent.\n  Decide them on the Site screen (keep off, or say you looked), or:  mw sync --exposure-ok`);
         const w = withheld(dir);
         if (!anyWithheld(w)) return;
         const origin = G.git(dir, ["remote", "get-url", "origin"]).out;

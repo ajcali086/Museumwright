@@ -208,7 +208,7 @@ describe("mw serve", () => {
     const bare = join(root, "remote.git");
     git(root, "init", "-q", "--bare", "-b", "main", bare);
     assert.equal((await c.req("remote", { repo: bare })).body.ok, true);
-    const push = await c.req("sync", { action: "push" });
+    const push = await c.req("sync", { action: "push", exposureOk: true });
     assert.equal(push.body.ok, true, JSON.stringify(push.body));
     assert.equal(git(bare, "rev-parse", "main"), git(b.dir, "rev-parse", "HEAD"));
     assert.deepEqual([(await c.req("state")).body.git.ahead, (await c.req("state")).body.git.behind], [0, 0]);
@@ -227,7 +227,7 @@ describe("mw serve", () => {
     git(other, "-c", "user.name=Sveltia", "-c", "user.email=s@s", "commit", "-qam", "Again");
     git(other, "push", "-q", "origin", "main");
     await c.req("note", { id: "r-0002", note: "Meanwhile, on the box." });
-    const pushRefused = await c.req("sync", { action: "push" });
+    const pushRefused = await c.req("sync", { action: "push", exposureOk: true });
     assert.match(pushRefused.body.refusal, /GitHub has commits the box doesn't/);
     const pullRefused = await c.req("sync", { action: "pull" });
     assert.match(pullRefused.body.refusal, /both moved on/);
