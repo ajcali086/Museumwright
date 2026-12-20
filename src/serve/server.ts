@@ -263,6 +263,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id));
     // A phone, or the owner's passcode from another device, is told a private record exists (its id and kind, so what it just photographed can have its back added) and nothing of what is in it. Stubs are not records: they are listed apart and counted nowhere.
     const privateStub = phone && hiddenIds.size ? { count: hiddenIds.size, note: "Private records are kept on the laptop and open only there.", records: full.records.filter((r) => hiddenIds.has(r.id)).map((r) => ({ id: r.id, kind: r.kind })) } : undefined;
+    const hiddenLinks = new Set(readLinks(dir).filter((l) => [l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))).map((l) => l.id));
     const m = !hiddenIds.size ? full : {
       ...full,
       records: full.records.filter((r) => !hiddenIds.has(r.id)),
@@ -332,7 +333,8 @@ export function createMuseumServer(opts: ServeOptions) {
       site: { ...site(), exposure: limited ? undefined : exposure(dir) },
       ids: { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones },
       // A problem that names something withheld from this session is withheld with it (it can quote the words).
-      check: { ok: c.ok, problems: limited ? c.problems.filter((p) => !withheldPairs.some((t) => p.includes(t))) : c.problems },
+      // A problem line can quote a private record, or a link to one (retest finding 3): it is withheld by the same rule as the record, for everyone who can't open it.
+      check: { ok: c.ok, problems: c.problems.filter((p) => !(limited && withheldPairs.some((t) => p.includes(t))) && ![...hiddenIds, ...hiddenLinks].some((id) => new RegExp(`(^|[^\\w-])${id}([^\\w-]|$)`).test(p))) },
       git: { log: limited ? G.log(dir).map(({ hash, author, date }) => ({ hash, author, date, subject: "A saved change" })) : G.log(dir), dirty: limited ? [] : G.dirty(dir), ...G.sync(dir), repo: s.remote?.repo ?? null, token: !!s.remote?.token, tokenKind: tokenKind(s.remote?.token) },
       modelUrl: opts.modelUrl ?? process.env.MW_MODEL_URL ?? DEFAULT_MODEL_URL,
     };
@@ -1535,16 +1537,22 @@ export function createMuseumServer(opts: ServeOptions) {
             return { ok: true, summary: "Discarded the uncommitted changes" };
           case "remote": {
             needMuseum();
+            // Where the museum's own commits go, and the token that goes with them, are the owner's at the laptop: an operator who could point the remote at their own server and ask for a pull would be sent the saved token (retest 2026-12-20, finding 1).
+            if (!atLaptop(req, token, tier)) throw new DeskError(403, "Only the owner, at the laptop, sets where the museum is sent.");
             const repo = str(b.repo, "the repository").trim();
             const tokenV = typeof b.token === "string" ? b.token.trim() : undefined;
             G.setRemote(dir, repo);
             const prev = desk.read().remote;
-            desk.write({ ...desk.read(), remote: { repo, token: tokenV === undefined ? prev?.token : tokenV || undefined } });
+            // A saved token belongs to the repository it was saved for: a different repository without a new token starts with none.
+            const sameRepo = prev?.repo === repo;
+            desk.write({ ...desk.read(), remote: { repo, token: tokenV === undefined ? (sameRepo ? prev?.token : undefined) : tokenV || undefined } });
             const kind = tokenKind(tokenV);
             return { ok: true, summary: `GitHub: ${repo}${kind === "classic" ? ". That is a classic token: it can reach every repository you own. Make a fine-grained token for this one repository instead." : ""}` };
           }
           case "sync": {
             needMuseum();
+            // Pulling or pushing uses the saved token, and "I've looked" lets undecided records out: the owner at the laptop only (retest findings 1 and 2).
+            if (!atLaptop(req, token, tier)) throw new DeskError(403, "Only the owner, at the laptop, sends or takes the museum's commits.");
             const remote = desk.read().remote;
             if (!remote) throw new DeskError(409, "Set the GitHub repository first.");
             if (b.action === "pull") {
