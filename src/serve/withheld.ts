@@ -8,7 +8,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export type Withheld = { pairs: string[]; records: string[] };
+export type Withheld = { pairs: string[]; records: string[]; heldBack: string[] };
 
 const files = (dir: string, folder: string) => (existsSync(join(dir, folder)) ? readdirSync(join(dir, folder)).filter((f) => f.endsWith(".json")).map((f) => `${folder}/${f}`) : []);
 const read = (dir: string, rel: string): Record<string, unknown> | undefined => { try { return JSON.parse(readFileSync(join(dir, rel), "utf8")); } catch { return undefined; } };
@@ -21,14 +21,16 @@ export function withheld(dir: string): Withheld {
     return !(b.released === true && !sealed);
   });
   const records = files(dir, "src/model/records").filter((f) => read(dir, f)?.visibility === "private");
-  return { pairs, records };
+  // Unverified records with no visibility of their own are held off the visitor view (ruling 2026-12-20); a public repository would publish them all the same (retest of 15c0a7e).
+  const heldBack = files(dir, "src/model/records").filter((f) => { const r = read(dir, f); return !!r && r.visibility === undefined && r.status !== "verified" && r.status !== "not-held"; });
+  return { pairs, records, heldBack };
 }
 
-export const anyWithheld = (w: Withheld) => w.pairs.length + w.records.length > 0;
+export const anyWithheld = (w: Withheld) => w.pairs.length + w.records.length + w.heldBack.length > 0;
 
 /** Plain words for what would be shared. */
 export function describeWithheld(w: Withheld): string {
-  const parts = [w.pairs.length ? `${w.pairs.length} Both Stand entr${w.pairs.length === 1 ? "y" : "ies"} you have not released or that ${w.pairs.length === 1 ? "has" : "have"} a sealed side` : "", w.records.length ? `${w.records.length} record${w.records.length === 1 ? "" : "s"} you marked private` : ""].filter(Boolean);
+  const parts = [w.pairs.length ? `${w.pairs.length} Both Stand entr${w.pairs.length === 1 ? "y" : "ies"} you have not released or that ${w.pairs.length === 1 ? "has" : "have"} a sealed side` : "", w.records.length ? `${w.records.length} record${w.records.length === 1 ? "" : "s"} you marked private` : "", w.heldBack.length ? `${w.heldBack.length} unverified record${w.heldBack.length === 1 ? "" : "s"} kept off the visitor view` : ""].filter(Boolean);
   return parts.join(" and ");
 }
 
