@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { settle } from "../src/serve/actions.ts";
 import { angiePage } from "./fixtures/angie/page.ts";
-import { serve, stubModel, tmp } from "./helpers.ts";
+import { serve, showAllVia, stubModel, tmp } from "./helpers.ts";
 import { box, client, type Box } from "./admin/box.ts";
 
 process.env.MW_NOW = "2026-10-04T12:00:00Z";
@@ -98,6 +98,7 @@ describe("mw serve", () => {
     assert.ok(s.queue.every((q: { holds: boolean; status: string }) => q.holds && q.status === "proposed"));
     assert.equal(s.git.log[0].subject, `Pull ${site.url}/post/angie`);
     assert.deepEqual(s.git.dirty, []);
+    assert.equal((await showAllVia(c))?.ok, true); // a pulled page is unverified: the owner decides to show it
   });
 
   it("previews a keep without writing it, then keeps it: an entity anchored to the record that spells it", async () => {

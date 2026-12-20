@@ -32,6 +32,12 @@ type Row = Record<string, unknown>;
  * is the backstop.
  */
 export const HIDDEN = "private";
+/**
+ * Unverified records are off the visitor view by default (ruling, 2026-12-20, after the 0.1.16 retest found 158 of them public).
+ * A record with no visibility of its own is public only when it is verified; the owner's explicit `public` or `public-no-value`
+ * is the way to show an unverified one. A record with no status counts as unverified.
+ */
+export const heldOffByDefault = (r: Row) => r.visibility === undefined && r.status !== "verified" && r.status !== "not-held";
 const recordOf = (span: string) => (span.startsWith("plate:") ? span.slice(6) : span.split("#")[0]);
 
 export function publicSlice(base: URL) {
@@ -40,7 +46,7 @@ export function publicSlice(base: URL) {
   );
   const [museum, allEvidence, allLinks] = PUBLIC_FILES.map((path) => readJson<unknown>(base, path, null));
   const secret = privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack));
-  const hidden = new Set(allRecords.filter((r) => r.visibility === HIDDEN).map((r) => String(r.id)));
+  const hidden = new Set(allRecords.filter((r) => r.visibility === HIDDEN || heldOffByDefault(r)).map((r) => String(r.id)));
   const out = (id: unknown) => typeof id === "string" && hidden.has(recordOf(id));
   const cites = (c: unknown) => out((c as { span?: string } | undefined)?.span);
 

@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -121,4 +121,20 @@ export async function stubModel(names: [string, string][], tasks?: TaskAnswer): 
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, server, prompts };
+}
+
+/** The owner's explicit decision to show every record that has no visibility of its own (unverified ones are held off the visitor view until then). Files only. */
+export function showAll(dir: string) {
+  const folder = join(dir, "src/model/records");
+  for (const f of readdirSync(folder).filter((x) => x.endsWith(".json"))) {
+    const r = JSON.parse(readFileSync(join(folder, f), "utf8"));
+    if (r.visibility === undefined) writeFileSync(join(folder, f), JSON.stringify({ ...r, visibility: "public" }, null, 2) + "\n");
+  }
+}
+
+/** The same decision through the desk, for a box under test. */
+export async function showAllVia(c: { req: (path: string, body?: unknown) => Promise<{ body: any }> }) {
+  const recs = (await c.req("state")).body.records as { id: string; visibility?: string }[];
+  const ids = recs.filter((r) => r.visibility === undefined).map((r) => r.id);
+  if (ids.length) return (await c.req("visibility-many", { ids, visibility: "public" })).body;
 }

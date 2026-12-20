@@ -5,6 +5,7 @@
  * museum's rules say no. Nothing here needs GitHub, the web, or Sveltia.
  */
 import assert from "node:assert/strict";
+import { showAllVia } from "./helpers.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -146,6 +147,7 @@ describe("the local admin, no remote", () => {
   });
 
   it("the site shows what the museum holds now, and none of the queue", async () => {
+    assert.equal((await showAllVia(c))?.ok, true); // unverified records are held off the visitor view until the owner shows them
     const slice = await (await fetch(`${b.url}/data/museum.json`)).text();
     assert.match(slice, /for the mill race\./);
     assert.match(slice, /"label": "Ezra Pound"/);

@@ -13,7 +13,7 @@ import { box, client, type Box } from "./admin/box.ts";
 import { executablePath, noBrowser } from "./admin/browser.ts";
 import { answers } from "./fixtures/angie/answers.ts";
 import { angiePage } from "./fixtures/angie/page.ts";
-import { serve, stubModel, tmp } from "./helpers.ts";
+import { serve, showAllVia, stubModel, tmp } from "./helpers.ts";
 
 process.env.MW_NOW = "2026-10-04T12:00:00Z";
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -39,6 +39,7 @@ describe("proposal kinds at the desk", () => {
     await c.req("create", { mode: "new", name: "Kinds Museum" });
     const pulled = await c.req("pull", { url: `${site.url}/post/angie`, propose: true, modelUrl: model.url });
     assert.equal(pulled.body.ok, true, JSON.stringify(pulled.body));
+    assert.equal((await showAllVia(c))?.ok, true);
   });
   after(() => {
     b.server.close();
@@ -161,6 +162,7 @@ describe("proposal kinds at the desk, in Chromium", { skip: noBrowser }, () => {
     await c.req("setup", { code: b.setupCode, passcode: "lanternfish", name: "Andrew" });
     await c.req("create", { mode: "new", name: "Kinds Museum" });
     await c.req("pull", { url: `${site.url}/post/angie`, propose: true, modelUrl: model.url });
+    await showAllVia(c);
     browser = await chromium.launch({ executablePath });
   });
   after(async () => {
