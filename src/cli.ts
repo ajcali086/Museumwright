@@ -39,7 +39,7 @@ type Command = {
   run: (pos: string[], flags: Flags) => Promise<number>;
 };
 
-const BOOLEAN = new Set(["synthetic", "help", "yes", "verbose", "propose", "commit", "print-data", "no-browser", "at-login", "no-update-check", "private-ok"]);
+const BOOLEAN = new Set(["synthetic", "example", "show", "help", "yes", "verbose", "propose", "commit", "print-data", "no-browser", "at-login", "no-update-check", "private-ok"]);
 
 function parseArgs(argv: string[]) {
   const pos: string[] = [];
@@ -421,6 +421,53 @@ const COMMANDS: Record<string, Command> = {
       } catch (e) {
         if (e instanceof VaultError) throw new Plain(`${e.message}\n  Nothing was written.`);
         throw e;
+      }
+      return 0;
+    },
+  },
+
+  "field-test": {
+    summary: "read real photographs and see what they would queue and what they might match in a museum (nothing is written)",
+    usage: "mw field-test <photos> (see --help)",
+    examples: ["mw field-test ~/Pictures/box-of-things --museum ../spirit-of-martinez", "mw field-test --example --museum ../spirit-of-martinez"],
+    options: [
+      ["--museum <folder>", "the museum to compare with (default: this folder). It is only read"],
+      ["--example", "no photographs of yours: make a few stand-in ones from the museum's own public records (SYNTHETIC; needs ImageMagick's convert). Checks the harness, proves nothing about your things"],
+      ["--show", "also print the words read and the words each match shares, on this terminal only (they can be private; they are never in --out)"],
+      ["--out <file>", "also write the report as JSON: ids, counts, levels and field names, never a word"],
+    ],
+    run: async (pos, flags) => {
+      // Only read, so a museum made by hand (no meta/sequences.json) will do: it needs its records.
+      const dir = resolve(str(flags, "museum") ?? ".");
+      if (!existsSync(join(dir, "src/model/records"))) throw new Plain(`${dir} has no src/model/records, so there's nothing to compare with. Give a museum folder:  --museum <folder>`);
+      const { fieldTest, describe, makeExample } = await import("./fieldtest.ts");
+      const { readdirSync, statSync, writeFileSync, mkdtempSync } = await import("node:fs");
+      const { extname } = await import("node:path");
+      const { tmpdir } = await import("node:os");
+      let files: string[] = [];
+      let label: "REAL" | "SYNTHETIC" = "REAL";
+      let corpus = "your photographs";
+      if (flags.example) {
+        const folder = mkdtempSync(join(tmpdir(), "mw-field-"));
+        files = makeExample(dir, folder);
+        if (!files.length) throw new Plain("Couldn't make stand-in photographs: this needs ImageMagick's convert on the PATH, and records with some text in the museum.");
+        label = "SYNTHETIC";
+        corpus = "stand-ins made from the museum's own public records";
+      } else {
+        for (const p of pos) {
+          if (!existsSync(p)) throw new Plain(`${p} isn't there.`);
+          files.push(...(statSync(p).isDirectory() ? readdirSync(p).filter((f) => /\.(jpe?g|png|webp|tiff?|bmp)$/i.test(extname(f))).sort().map((f) => join(p, f)) : [p]));
+        }
+        if (!files.length) throw new Plain("Give photographs, or a folder of them:  mw field-test <folder> --museum <museum>   (or --example)");
+      }
+      const { ocrAvailable } = await import("./ocr.ts");
+      if (!ocrAvailable()) throw new Plain("No text reader is installed (tesseract), so nothing can be read from a photograph. Install it, or set MW_OCR_CMD.");
+      const report = await fieldTest(dir, files, { label, corpus, build: process.env.MW_BUILD ?? "source", shown: flags.show === true });
+      console.log(describe(report, flags.show === true));
+      const out = str(flags, "out");
+      if (out) {
+        writeFileSync(out, JSON.stringify({ ...report, photos: report.photos.map(({ text: _t, documents, ...rest }) => ({ ...rest, documents: documents.map(({ words: _w, ...d }) => d) })) }, null, 2) + "\n");
+        console.log(`Report (counts only): ${out}`);
       }
       return 0;
     },
