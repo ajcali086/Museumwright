@@ -326,7 +326,8 @@ export function createMuseumServer(opts: ServeOptions) {
       bothStand: pairsOf(),
       sealedMove: limited || !seesPrivate ? undefined : { canSeal: vaultExists(dir), waiting: toMove(dir, readBothStand(dir) as never, readBothStandGit(dir) as never).map((e) => e.id) },
       bothStandNotes: limited ? { weights: {}, toolsCurrent: true, toolFiles: [], waiting: [] } : bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
-      links: readLinks(dir),
+      // A link to a private record says the record exists and what it is joined to: hidden with it, as the evidence and the queue are.
+      links: readLinks(dir).filter((l) => ![l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))),
       evidence: m.evidence,
       site: { ...site(), exposure: limited ? undefined : exposure(dir) },
       ids: { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones },
@@ -338,6 +339,9 @@ export function createMuseumServer(opts: ServeOptions) {
   }
 
   /** What visitors see right now: the public slice as last built, against the museum as it stands. */
+  /** The items each session has itself photographed (never persisted): the only private ones it may add a back to. */
+  const madeHere = new Map<string, Set<string>>();
+
   function site() {
     const file = join(dir, "public/data/museum.json");
     if (!existsSync(file)) return { built: false };
@@ -1258,6 +1262,8 @@ export function createMuseumServer(opts: ServeOptions) {
     const preview = b.preview === true;
     // No write reaches a record the session may not open (overseer gate recheck M8): a stub is read-only, and an id is no way round the owner's choice.
     // A photograph a phone adds to its own new item (ingest, by the owner tier) is the one thing a session does to a record it can't read.
+    // The exception has an edge: a back added to a private item is for one this session itself photographed, never one named by its id (retest finding 2).
+    if (path === "ingest" && tier === "owner" && typeof b.attach === "string" && !mayOpenPrivate(req, token, tier) && privateIds().has(b.attach) && !madeHere.get(token ?? "")?.has(b.attach)) throw new DeskError(404, `No item ${b.attach}.`);
     if (method === "POST" && !(path === "ingest" && tier === "owner") && !mayOpenPrivate(req, token, tier)) {
       const hid = privateIds();
       if (hid.size) {
@@ -1328,6 +1334,7 @@ export function createMuseumServer(opts: ServeOptions) {
             try {
               const out = await batch(dir, folder, { propose: b.propose === true, attach: typeof b.attach === "string" ? b.attach : undefined, key: desk.key(token), modelUrl: opts.modelUrl || process.env.MW_MODEL_URL || DEFAULT_MODEL_URL }, log);
               made = out.new;
+              if (token) madeHere.set(token, new Set([...(madeHere.get(token) ?? []), ...made]));
               log.say(`claimed ${out.new.length} new IDs; ${out.unchanged.length} unchanged`);
               // A curator's word on a file ("what this is") is a dated note on its record, never its caption.
               const notes = (b.notes ?? {}) as Record<string, string>;

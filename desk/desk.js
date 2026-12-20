@@ -1566,7 +1566,7 @@ function registerDesk() {
     };
     more.onclick = () => { shown += 100; paint(); };
     paint();
-    log.append(h("p", { class: a.intact ? "meta" : "warn" }, a.intact ? "The log is intact." : "The log has been altered."), how, table, more);
+    log.append(h("p", { class: a.intact && !a.torn ? "meta" : "warn", id: "log-integrity" }, !a.intact ? "The log has been altered." : a.torn ? `${a.torn} damaged line${a.torn === 1 ? "" : "s"} in the log could not be read and ${a.torn === 1 ? "was" : "were"} skipped. The lines that can be read agree with each other, but the log is not whole.` : "The log is intact."), how, table, more);
   });
   return out;
 }

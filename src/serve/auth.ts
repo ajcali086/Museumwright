@@ -153,17 +153,17 @@ export class Desk {
     // Slower after each of this client's own misses, so a passcode can't be guessed at speed from one place.
     const mine = this.missesOf(client);
     if (mine) await this.sleep(Math.min(5000, 250 * 2 ** Math.min(mine, 5)));
+    // The backstop (retest finding 3): when the whole box is being guessed at (over 60 wrong guesses a minute), EVERY attempt from another computer takes its turn BEFORE it is checked, one at a time, five seconds apart, and a queue of more than twenty is refused. Checking first and delaying only the answer let 200 addresses each get a guess checked. The owner at this computer is not made to wait; anyone else may, for as long as the guessing lasts.
+    if (!/^(127\.|::1$|::ffff:127\.)/.test(client) && this.heat() >= 60) {
+      if (this.hot.waiting >= 20) throw new DeskError(429, "Too many sign-in attempts. Wait a minute.");
+      this.hot.waiting++;
+      const turn = this.hot.tail.then(() => this.sleep(5000));
+      this.hot.tail = turn.catch(() => undefined);
+      try { await turn; } finally { this.hot.waiting--; }
+    }
     const tier = this.tierOf(passcode);
     if (!tier) {
       this.miss(client);
-      // The backstop: when the whole box is being guessed at (over 60 wrong guesses a minute from anywhere), wrong guesses are let through one at a time, each after five seconds, and a queue of more than twenty is refused. A right one never waits.
-      if (this.heat() >= 60) {
-        if (this.hot.waiting >= 20) throw new DeskError(429, "Too many sign-in attempts. Wait a minute.");
-        this.hot.waiting++;
-        const turn = this.hot.tail.then(() => this.sleep(5000));
-        this.hot.tail = turn.catch(() => undefined);
-        try { await turn; } finally { this.hot.waiting--; }
-      }
       throw new DeskError(403, "Wrong passcode.");
     }
     this.misses.delete(client);
