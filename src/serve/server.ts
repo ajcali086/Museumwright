@@ -1233,7 +1233,7 @@ export function createMuseumServer(opts: ServeOptions) {
       // The owner's own copy is everything; any other session, or the owner asking for a shareable one, gets it without what is kept private.
       const w = withheld(dir);
       const shareable = !atLaptop(req, token, tier) || new URL(req.url ?? "", "http://x").searchParams.get("shareable") === "1";
-      return res.end(G.archive(dir, shareable ? [...w.pairs, ...w.records] : []));
+      return res.end(G.archive(dir, shareable ? [...w.pairs, ...w.records, ...w.heldBack] : []));
     }
     if (path === "upload" && method === "POST") {
       // One file per request, streamed into the intake folder, outside the museum until it is ingested.
