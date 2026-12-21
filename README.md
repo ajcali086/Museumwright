@@ -151,7 +151,7 @@ content. Each step is verified before the next, and init stops at the
 first that fails:
 
 1. **folders**: `src/model/{records,entities,questions}`, `evidence.json`,
-   `src/data/corrections`, `public/images/uploads`, `meta/`; empty.
+   `src/data/corrections`, `media/uploads`, `meta/`; empty.
 2. **config**: `src/cms/config.yml` with the universal collections only:
    corrections, records, entities, questions, evidence.
 3. **workbench**: `public/admin` (Sveltia 0.227.2, pinned, as Spirit's),
@@ -176,7 +176,7 @@ first commit on `main`, unless `--no-install` / `--no-git`.
 | Questions   | `src/model/questions`   | Nothing                                                      |
 | Evidence    | `src/model/evidence.json` | Nothing                                                    |
 | Corrections | `src/data/corrections`  | Nothing, unless `--propose`                                  |
-| Media       | `public/images/uploads` | The files fetched, named for their record                   |
+| Media       | `media/uploads`         | The files fetched, named for their record                   |
 
 - **pull**: the page is a `document` record, its text as passages
   (`p1`, `p2`, …); each image it shows is an `image` record, `found_in`

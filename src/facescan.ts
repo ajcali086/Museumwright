@@ -146,7 +146,7 @@ export function candidates(dir: string): { list: Candidate[]; census: Census } {
     // An item shown to the public has stripped copies of its photographs in public/images: the sealed original is the one looked at, so a face is not found twice.
     const isItem = r.kind === "object" && Array.isArray(r.source?.bytes_hashes);
     for (const m of r.media ?? []) {
-      const ok = (isItem ? /^private\/media\//.test(m) : /^(private\/media|public\/images)\//.test(m)) && !m.includes("..");
+      const ok = (isItem ? /^private\/media\//.test(m) : /^(private\/media|public\/images|media\/uploads)\//.test(m)) && !m.includes("..");
       if (!ok) continue;
       if (!IMAGE.test(m)) {
         census.unsupported++;

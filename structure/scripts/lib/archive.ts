@@ -29,7 +29,7 @@ export function archiveHtml(slice: { museum: unknown; records: Row[] }): string 
   const cards = items
     .map((r) => {
       const fields = Object.entries(r.fields as Record<string, unknown>);
-      const media = ((r.media as string[] | undefined) ?? []).map((p) => `<img src="/${esc(p.replace(/^public\//, ""))}" alt="Photograph of item ${esc(r.id)}" loading="lazy">`).join("");
+      const media = ((r.media as string[] | undefined) ?? []).map((p) => `<img src="/${esc(p.replace(/^public\//, "").replace(/^media\/uploads\//, "images/uploads/"))}" alt="Photograph of item ${esc(r.id)}" loading="lazy">`).join("");
       return `<article class="item" id="${esc(r.id)}"><div class="photos">${media}</div><h2>${esc(label(String(r.subtype)))}</h2>${fields.length ? `<dl>${fields.map(([k, v]) => `<dt>${esc(label(k))}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}</article>`;
     })
     .join("\n");

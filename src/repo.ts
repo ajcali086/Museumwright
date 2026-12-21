@@ -28,14 +28,22 @@ export type Item = {
   build: (id: string, ref: Ref) => Record<string, unknown>;
   /** Inputs it can't stand without (a proposal's record): if one is tombstoned, it isn't written. */
   requires?: string[];
-  /** A file to hold: written to public/images/uploads/<id>.<ext>. */
+  /** A file to hold: written to media/uploads/<id>.<ext> (public/images/uploads in a museum not yet moved). */
   media?: { bytes: Uint8Array; ext: string };
   /** Where the file goes instead of public/images/uploads: private/media for a draft item, which no build ever publishes. */
   dest?: string;
 };
 
 const FOLDERS = { record: "src/model/records", correction: "src/data/corrections" } as const;
-export const UPLOADS = "public/images/uploads";
+/**
+ * Where held files live: committed, but outside public/, so the host never deploys a file just because it is there. The build copies
+ * only the files of records a visitor may see into public/images/uploads (MW-OVS-018; Andrew, 2026-12-21: "uploads out, deploy").
+ */
+export const UPLOADS = "media/uploads";
+/** Where held files lived before: inside public/, deployed as they were. A museum keeps this until the owner moves it (planUploadsMove). */
+export const LEGACY_UPLOADS = "public/images/uploads";
+/** This museum's uploads folder: media/uploads, or public/images/uploads in a museum not yet moved. */
+export const uploadsOf = (dir: string) => (existsSync(join(dir, UPLOADS)) || !existsSync(join(dir, LEGACY_UPLOADS)) ? UPLOADS : LEGACY_UPLOADS);
 /** Where the files as received are kept when public images are stripped. Git ignores it. */
 export const ORIGINALS = "private/originals";
 /** Photographs of items, as received. Git ignores private/; a public copy is made, stripped, only when the owner shows the item. */
@@ -107,7 +115,8 @@ export function commit(dir: string, plan: Item[], log: RunLog): Outcome {
 
   // The claims first: an ID, once handed out, is never handed out again.
   if (out.new.length) writeJson(seqPath, seq);
-  mkdirSync(join(dir, UPLOADS), { recursive: true });
+  const uploads = uploadsOf(dir);
+  mkdirSync(join(dir, uploads), { recursive: true });
   // A museum may ask that public images carry no metadata: the original is kept in private/, the public file is stripped.
   const museumFile = join(dir, "src/model/museum.json");
   const strip = existsSync(museumFile) && readJson<{ media_policy?: string }>(museumFile).media_policy === "strip";
@@ -118,9 +127,12 @@ export function commit(dir: string, plan: Item[], log: RunLog): Outcome {
     } else if (item.media && strip && isStrippable(item.media.ext)) {
       mkdirSync(join(dir, ORIGINALS), { recursive: true });
       writeFileSync(join(dir, ORIGINALS, `${id}.${item.media.ext}`), item.media.bytes);
-      writeFileSync(join(dir, UPLOADS, `${id}.${item.media.ext}`), stripMetadata(item.media.bytes, item.media.ext));
-    } else if (item.media) writeFileSync(join(dir, UPLOADS, `${id}.${item.media.ext}`), item.media.bytes);
-    writeJson(join(dir, FOLDERS[item.type], `${id}.json`), item.build(id, ref));
+      writeFileSync(join(dir, uploads, `${id}.${item.media.ext}`), stripMetadata(item.media.bytes, item.media.ext));
+    } else if (item.media) writeFileSync(join(dir, uploads, `${id}.${item.media.ext}`), item.media.bytes);
+    const built = item.build(id, ref);
+    // A museum not yet moved keeps its files where they were, and its records point there.
+    if (uploads !== UPLOADS && Array.isArray(built.media)) built.media = (built.media as unknown[]).map((m) => (typeof m === "string" && m.startsWith(`${UPLOADS}/`) ? `${uploads}/${m.slice(UPLOADS.length + 1)}` : m));
+    writeJson(join(dir, FOLDERS[item.type], `${id}.json`), built);
   }
   return out;
 }

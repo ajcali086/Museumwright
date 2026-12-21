@@ -41,13 +41,13 @@ describe("MW-OVS-018 the box and the shareable copy keep a hidden record's files
 
   before(async () => {
     dir = freshMuseum("ovs018-edges");
-    write(dir, "src/model/records/r-0001.json", { ...base, status: "verified", id: "r-0001", title: "Letter", media: ["public/images/uploads/r-0001.txt"], passages: [{ id: "p1", text: "shown words" }] });
-    write(dir, "src/model/records/r-0002.json", { ...base, status: "unverified", id: "r-0002", title: "Diary", media: ["public/images/uploads/r-0002.txt"], passages: [{ id: "p1", text: "held words" }] });
-    write(dir, "src/model/records/r-0003.json", { ...base, status: "verified", visibility: "private", id: "r-0003", title: "Will", media: ["public/images/uploads/will-scan.txt"], passages: [{ id: "p1", text: "private words" }] });
-    writeFileSync(join(dir, "public/images/uploads/r-0001.txt"), "SHOWN-FILE\n");
-    writeFileSync(join(dir, "public/images/uploads/r-0002.txt"), "HELD-FILE\n");
-    writeFileSync(join(dir, "public/images/uploads/r-0002-1.jpg"), "HELD-SECOND\n");
-    writeFileSync(join(dir, "public/images/uploads/will-scan.txt"), "PRIVATE-FILE\n");
+    write(dir, "src/model/records/r-0001.json", { ...base, status: "verified", id: "r-0001", title: "Letter", media: ["media/uploads/r-0001.txt"], passages: [{ id: "p1", text: "shown words" }] });
+    write(dir, "src/model/records/r-0002.json", { ...base, status: "unverified", id: "r-0002", title: "Diary", media: ["media/uploads/r-0002.txt"], passages: [{ id: "p1", text: "held words" }] });
+    write(dir, "src/model/records/r-0003.json", { ...base, status: "verified", visibility: "private", id: "r-0003", title: "Will", media: ["media/uploads/will-scan.txt"], passages: [{ id: "p1", text: "private words" }] });
+    writeFileSync(join(dir, "media/uploads/r-0001.txt"), "SHOWN-FILE\n");
+    writeFileSync(join(dir, "media/uploads/r-0002.txt"), "HELD-FILE\n");
+    writeFileSync(join(dir, "media/uploads/r-0002-1.jpg"), "HELD-SECOND\n");
+    writeFileSync(join(dir, "media/uploads/will-scan.txt"), "PRIVATE-FILE\n");
     const seq = JSON.parse(readFileSync(join(dir, "meta/sequences.json"), "utf8"));
     seq.record.next = 4;
     write(dir, "meta/sequences.json", seq);
@@ -68,7 +68,13 @@ describe("MW-OVS-018 the box and the shareable copy keep a hidden record's files
   after(() => b?.server.close());
 
   it("lists the hidden records' files, and not the shown one's", () => {
-    assert.deepEqual([...hiddenFiles(dir)].sort(), ["public/images/uploads/r-0002-1.jpg", "public/images/uploads/r-0002.txt", "public/images/uploads/will-scan.txt"]);
+    assert.deepEqual([...hiddenFiles(dir)].sort(), ["media/uploads/r-0002-1.jpg", "media/uploads/r-0002.txt", "media/uploads/will-scan.txt", "public/images/uploads/r-0002.txt", "public/images/uploads/will-scan.txt"]);
+  });
+
+  // Andrew, 2026-12-21: "uploads out, deploy". The host deploys public/; the build copies only what a visitor may see.
+  it("the build copies the shown record's file into public/ for the host, and no hidden one", () => {
+    assert.equal(readFileSync(join(dir, "public/images/uploads/r-0001.txt"), "utf8"), "SHOWN-FILE\n");
+    for (const f of ["r-0002.txt", "r-0002-1.jpg", "will-scan.txt"]) assert.ok(!existsSync(join(dir, "public/images/uploads", f)), f);
   });
 
   for (const path of ["/images/uploads/r-0002.txt", "/images/uploads/R-0002.TXT", "/images/uploads/r-0002%2etxt", "/images/x/../uploads/r-0002.txt", "/images/uploads/./r-0002.txt", "/images/uploads/r-0002-1.jpg", "/images/uploads/will-scan.txt"])
@@ -84,8 +90,8 @@ describe("MW-OVS-018 the box and the shareable copy keep a hidden record's files
   });
 
   it("the shareable copy leaves the hidden files out and keeps the shown one", () => {
-    for (const f of ["r-0002.txt", "r-0002-1.jpg", "will-scan.txt"]) assert.ok(!existsSync(join(copy, "public/images/uploads", f)), f);
-    assert.ok(existsSync(join(copy, "public/images/uploads/r-0001.txt")));
+    for (const f of ["r-0002.txt", "r-0002-1.jpg", "will-scan.txt"]) for (const u of ["media/uploads", "public/images/uploads"]) assert.ok(!existsSync(join(copy, u, f)), `${u}/${f}`);
+    assert.ok(existsSync(join(copy, "media/uploads/r-0001.txt")));
   });
 
   // MW-OVS-022 keeps the hidden list between requests: it must still follow a record the owner hides (run last; it changes the fixture).

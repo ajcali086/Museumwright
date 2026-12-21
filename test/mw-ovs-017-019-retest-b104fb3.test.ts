@@ -17,9 +17,8 @@
  *
  * Each fails on b104fb3, passes after a fix.
  *
- * Build's note: the deploy check ("is not left in public/ for the host to deploy after a build") runs but is marked
- * todo. Uploads live inside public/, and moving them is a design question for Shuck (ruling pending, 2026-12-21);
- * the box and the shareable copy are fixed. Drop the todo when that ruling lands and is built.
+ * Build's note: the deploy check ran as todo until the ruling on where uploads live ("uploads out, deploy", Andrew,
+ * 2026-12-21). Held files now live in media/uploads, and each build keeps a hidden record's file out of public/.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -107,7 +106,7 @@ describe("retest of b104fb3: ways round the MW-OVS-011 and MW-OVS-016 fixes", ()
       const r = await getRaw(b, "/images/uploads/r-0002.txt");
       assert.ok(!(r.status === 200 && r.text.includes(SECRET)), `GET /images/uploads/r-0002.txt answered ${r.status} with the diary's words`);
     });
-    it("is not left in public/ for the host to deploy after a build", { todo: "deploy side of MW-OVS-018: where uploads live awaits Shuck's ruling" }, () => {
+    it("is not left in public/ for the host to deploy after a build", () => {
       const hit = files(join(dir, "public")).find((f) => !f.includes("/admin/") && readFileSync(f).toString("latin1").includes(SECRET));
       assert.equal(hit, undefined, `public/ holds the diary's words in ${hit}`);
     });

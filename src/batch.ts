@@ -3,7 +3,7 @@
  * file has none to give); a PDF is a document record, its text layer as
  * passages, its scanned pages as image records found in it; a text or log
  * file is a document record, its paragraphs as passages. Each file is
- * held, copied into public/images/uploads. Anything else is skipped, and
+ * held, copied into media/uploads. Anything else is skipped, and
  * the skip is logged. Inputs are keyed by their bytes: a renamed file is
  * the same input.
  */

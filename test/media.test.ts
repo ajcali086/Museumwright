@@ -94,7 +94,7 @@ describe("mw add with media_policy strip", () => {
     policy(dir, "strip");
     const r = await mw(["add", intake("strip-in"), "--no-propose"], {}, dir);
     assert.equal(r.code, 0, r.out);
-    const pub = readFileSync(join(dir, "public/images/uploads/r-0001.jpg"));
+    const pub = readFileSync(join(dir, "media/uploads/r-0001.jpg"));
     const orig = readFileSync(join(dir, "private/originals/r-0001.jpg"));
     assert.deepEqual(metadataIn(pub, "jpg"), []);
     assert.ok(metadataIn(orig, "jpg").includes("GPS"));
@@ -107,13 +107,13 @@ describe("mw add with media_policy strip", () => {
     policy(dir, "strip"); // the file went in verbatim, then the museum asked for strip
     const r = run(dir, "scripts/check-model.ts");
     assert.notEqual(r.code, 0);
-    assert.match(r.out, /r-0001: public\/images\/uploads\/r-0001\.jpg carries .*GPS/);
+    assert.match(r.out, /r-0001: media\/uploads\/r-0001\.jpg carries .*GPS/);
   });
 
   it("without the policy, files are held as received", async () => {
     const dir = freshMuseum("verbatim");
     await mw(["add", intake("verbatim-in"), "--no-propose"], {}, dir);
-    assert.ok(metadataIn(readFileSync(join(dir, "public/images/uploads/r-0001.jpg")), "jpg").includes("GPS"));
+    assert.ok(metadataIn(readFileSync(join(dir, "media/uploads/r-0001.jpg")), "jpg").includes("GPS"));
     assert.equal(existsSync(join(dir, "private")), false);
   });
 });
