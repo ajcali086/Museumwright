@@ -160,6 +160,12 @@ jobs:
             echo
             echo "A black window opens and stays open while Museumwright runs. Closing it stops the archive (your collection, under Documents, is saved). Use Status → Stop server to stop cleanly."
             echo
+            echo "### An internal checkpoint, not a cleared release"
+            echo "- **Not privacy-green.** The independent privacy screen check is still open."
+            echo "- **No third-party sensitive identity.** Until privacy is cleared, don't keep anyone else's sensitive identity material in it (ID documents, service numbers, wills, addresses of living people)."
+            echo "- **Ergo is unmeasured.** The Ergo base isn't in this build, and no hardware has been measured for it."
+            echo "- **Qwen is docs only.** The local AI control plane and model picker are written down in docs/decision-log.md, not built."
+            echo
             echo "### New in this build"
             echo "**What reaches the visitor view.** Unverified records now stay off the visitor view by default (a museum's own scripts get this with Desk, Update the museum's tools; an older museum keeps its old behaviour until then). The Site screen shows records that are unverified or may be sensitive (a child, a will or estate paper, a service number, an address, an ID or phone number) and still undecided, and a push or \`mw sync\` stops until the owner decides them (or says they looked: \`--exposure-ok\`). A public push never carries records held back. **Fixes from independent retests:** links to private records are filtered out for every view that can't open them; a phone can add a back only to an item it photographed itself; sign-in guesses from the network queue under attack; the sync remote and push are the owner's, at the laptop, and a saved token stays with the repository it was saved for; check messages no longer name hidden records. **Backups:** every backup is sealed under its own fresh key (older backups still open). **The Desk:** Queue search, People pages and search, Records selection notes, duplicate and merge labels, plain previews before tools updates, a home exposure card. **Field test:** \`mw field-test\` reads photographs and reports what would queue and what might match, read-only; the queued count now adds up (new names plus field signals; known names are not queued), a year alone is never a match, and \`--labels\` tunes the match levels on a labelled sample with a hold-out. The levels are provisional."
             echo
