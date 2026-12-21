@@ -5,7 +5,7 @@
  * its export carry them verbatim, so a copy that leaves the owner's hands
  * must be checked (independent privacy attack, 2026-12-18, findings 2 and 4).
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export type Withheld = { pairs: string[]; records: string[]; heldBack: string[] };
@@ -49,12 +49,45 @@ export async function repoVisibility(repo: string): Promise<Visibility> {
   }
 }
 
+/** A file name that belongs to this record: its id, in any case, followed by anything but a letter or digit (MW-OVS-021: "r-0002 copy.txt", "R-0002_back.jpg"). */
+export const namedFor = (name: string, id: string) => name.toLowerCase().startsWith(id.toLowerCase()) && !/[\p{L}\p{N}]/u.test(name.charAt(id.length));
+
+const cache = new Map<string, { sig: string; files: Set<string> }>();
+
 /**
  * The files of the records a visitor may not see (marked private, or unverified and held off): each one's own media and anything in
  * public/images/uploads named for it (intake writes <id>.<ext> there). Holding a record off the visitor view hid its JSON, not its
- * file (MW-OVS-018). Paths are relative to the museum, with forward slashes.
+ * file (MW-OVS-018). Paths are relative to the museum, with forward slashes. Worked out again only when a record file or an upload
+ * changes (names, sizes and modified times), so the box doesn't re-read every record on every request (MW-OVS-022).
  */
-export function hiddenFiles(dir: string, w: Withheld = withheld(dir)): Set<string> {
+export function hiddenFiles(dir: string, w?: Withheld): Set<string> {
+  if (w) return findHidden(dir, w);
+  const sig = signature(dir);
+  const hit = cache.get(dir);
+  if (hit && hit.sig === sig) return hit.files;
+  const files = findHidden(dir, withheld(dir));
+  cache.set(dir, { sig, files });
+  return files;
+}
+
+function signature(dir: string): string {
+  const parts: string[] = [];
+  for (const folder of ["src/model/records", "public/images/uploads"]) {
+    const at = join(dir, folder);
+    if (!existsSync(at)) continue;
+    for (const n of readdirSync(at)) {
+      try {
+        const st = statSync(join(at, n));
+        parts.push(`${folder}/${n}:${st.size}:${st.mtimeMs}`);
+      } catch {
+        parts.push(`${folder}/${n}:?`);
+      }
+    }
+  }
+  return parts.join("\n");
+}
+
+function findHidden(dir: string, w: Withheld): Set<string> {
   const out = new Set<string>();
   const uploads = "public/images/uploads";
   const names = existsSync(join(dir, uploads)) ? readdirSync(join(dir, uploads)) : [];
@@ -62,7 +95,7 @@ export function hiddenFiles(dir: string, w: Withheld = withheld(dir)): Set<strin
     const r = read(dir, f);
     const id = String(r?.id ?? "");
     for (const m of Array.isArray(r?.media) ? (r!.media as unknown[]) : []) if (typeof m === "string" && m) out.add(m.replace(/\\/g, "/").replace(/^\.\//, ""));
-    if (id) for (const n of names) if (n.startsWith(`${id}.`) || n.startsWith(`${id}-`)) out.add(`${uploads}/${n}`);
+    if (id) for (const n of names) if (namedFor(n, id)) out.add(`${uploads}/${n}`);
   }
   return out;
 }

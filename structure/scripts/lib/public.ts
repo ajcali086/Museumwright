@@ -82,10 +82,12 @@ export function publicSlice(base: URL) {
     // MW-OVS-017: once a hidden anchor goes, the label stays only if a shown anchor spells it; else a shown alias a shown anchor spells
     // becomes the label; else the entity goes, so a name only a hidden record holds is never published.
     const spelled = (n: unknown) => typeof n === "string" && !!n && kept.some((a) => shownText.get(recordOf(a))?.includes(n));
-    if (spelled(ent.label)) return [ent];
-    const aliases = (ent.aliases as { name: string }[] | undefined) ?? [];
+    // MW-OVS-020: an alias typed with no source rests on no record, so it stays only if a shown anchor spells it.
+    const aliases = ((ent.aliases as { name: string; sources?: unknown[] }[] | undefined) ?? []).filter((a) => (Array.isArray(a.sources) && a.sources.length > 0) || spelled(a.name));
+    const named: Row = Array.isArray(ent.aliases) ? { ...ent, aliases } : ent;
+    if (spelled(ent.label)) return [named];
     const next = aliases.find((a) => spelled(a.name));
-    return next ? [{ ...ent, label: next.name, aliases: aliases.filter((a) => a !== next) }] : [];
+    return next ? [{ ...named, label: next.name, aliases: aliases.filter((a) => a !== next) }] : [];
   });
   const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !out(e.record) && !cites(e.claim));
   // BOTH_STAND_RELEASE_RULE: a pair is public only when the owner released it, never when a side is sealed, never when it rests on a withheld record.

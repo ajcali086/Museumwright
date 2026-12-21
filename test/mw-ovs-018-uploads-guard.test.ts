@@ -14,7 +14,7 @@ import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
 import { nameByShown } from "../src/serve/shareable.ts";
-import { hiddenFiles } from "../src/serve/withheld.ts";
+import { hiddenFiles, namedFor } from "../src/serve/withheld.ts";
 
 process.env.MW_VAULT_FAST = "1";
 const OWNER = "owner passcode ok";
@@ -87,6 +87,15 @@ describe("MW-OVS-018 the box and the shareable copy keep a hidden record's files
     for (const f of ["r-0002.txt", "r-0002-1.jpg", "will-scan.txt"]) assert.ok(!existsSync(join(copy, "public/images/uploads", f)), f);
     assert.ok(existsSync(join(copy, "public/images/uploads/r-0001.txt")));
   });
+
+  // MW-OVS-022 keeps the hidden list between requests: it must still follow a record the owner hides (run last; it changes the fixture).
+  it("refuses a shown record's file as soon as the record is made private", async () => {
+    assert.equal((await get(b, "/images/uploads/r-0001.txt")).status, 200);
+    const f = join(dir, "src/model/records/r-0001.json");
+    writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), visibility: "private" }, null, 2) + "\n");
+    const r = await get(b, "/images/uploads/r-0001.txt");
+    assert.ok(!/SHOWN-FILE/.test(r.text), `answered ${r.status}: ${r.text}`);
+  });
 });
 
 describe("nameByShown: an entity that lost an anchor is named as its shown records spell it", () => {
@@ -95,9 +104,17 @@ describe("nameByShown: an entity that lost an anchor is named as its shown recor
     const e = { label: "Sam", anchors: ["r-0001"] };
     assert.equal(nameByShown(e, ["r-0001"], shown), e);
   });
-  it("swaps in the first alias a shown anchor spells, and drops it from the aliases", () => {
+  it("namedFor: the id in any case, then anything but a letter or digit (MW-OVS-021)", () => {
+    for (const n of ["r-0002.txt", "R-0002.TXT", "r-0002 copy.txt", "r-0002_back.jpg", "r-0002-1.jpg", "r-0002"]) assert.ok(namedFor(n, "r-0002"), n);
+    for (const n of ["r-00021.jpg", "r-0002a.jpg", "r-000.jpg", "xr-0002.jpg"]) assert.ok(!namedFor(n, "r-0002"), n);
+  });
+  it("swaps in the first alias a shown anchor spells, and drops a sourceless alias no shown anchor spells (MW-OVS-020)", () => {
     const e = { label: "Hidden Name", aliases: [{ name: "Nobody" }, { name: "Sam" }], anchors: ["r-0001"] };
-    assert.deepEqual(nameByShown(e, ["r-0001#p1"], shown), { label: "Sam", aliases: [{ name: "Nobody" }], anchors: ["r-0001"] });
+    assert.deepEqual(nameByShown(e, ["r-0001#p1"], shown), { label: "Sam", aliases: [], anchors: ["r-0001"] });
+  });
+  it("keeps an alias that still lists a shown source, and a label a shown anchor spells", () => {
+    const e = { label: "Sam", aliases: [{ name: "Samuel", sources: ["r-0001"] }, { name: "Typed only", sources: [] }], anchors: ["r-0001"] };
+    assert.deepEqual(nameByShown(e, ["r-0001"], shown), { label: "Sam", aliases: [{ name: "Samuel", sources: ["r-0001"] }], anchors: ["r-0001"] });
   });
   it("drops the entity when no name of it is spelled by a shown anchor", () => {
     assert.equal(nameByShown({ label: "Hidden Name", aliases: [{ name: "Nobody" }] }, ["r-0001"], shown), undefined);

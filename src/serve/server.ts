@@ -1649,7 +1649,8 @@ export function createMuseumServer(opts: ServeOptions) {
       }
       if (!isMuseum(dir) || !existsSync(join(dir, "public"))) return serveFile(res, DESK_DIR, "setting-up.html");
       // A record held off the visitor view keeps its file off it too (MW-OVS-018): intake put it at /images/uploads/<id>.<ext>, and ids run in order.
-      const asked = relative(dir, normalize(join(dir, "public", path))).split(sep).join("/").toLowerCase();
+      // Windows opens "name.txt.", "name.txt " and "name.txt::$DATA" as name.txt: compared without them.
+      const asked = relative(dir, normalize(join(dir, "public", path))).split(sep).map((p) => p.replace(/:.*$/, "").replace(/[. ]+$/, "")).join("/").toLowerCase();
       if ([...hiddenFiles(dir)].some((f) => f.toLowerCase() === asked)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
       return serveFile(res, join(dir, "public"), path);
     } catch (e) {
