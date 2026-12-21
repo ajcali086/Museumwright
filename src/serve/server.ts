@@ -13,7 +13,7 @@
  * Offline, nothing is lost; online, the same commits go to GitHub.
  */
 import { networkInterfaces } from "node:os";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { createServer as createHttp, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, extname, join, normalize, relative, resolve, sep } from "node:path";
@@ -54,7 +54,7 @@ import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields
 import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
-import { anyWithheld, describeWithheld, hiddenFiles, repoVisibility, withheld } from "./withheld.ts";
+import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
 import { shareableArchive } from "./shareable.ts";
 import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
@@ -1648,6 +1648,8 @@ export function createMuseumServer(opts: ServeOptions) {
         // Only the owner at the laptop can open a sealed Both Stand entry; every other session reads git alone.
         const t = cookie(req);
         const pairKey = t && atLaptop(req, t, desk.tier(t) ?? "") && vaultExists(dir) ? desk.key(t) : undefined;
+        // MW-OVS-025: a Desk write may change what is hidden; the next public request works it out again.
+        if (req.method !== "GET" && req.method !== "HEAD") res.once("close", () => forgetHidden(dir));
         return await withPairKey(pairKey, () => withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length))));
       }
       if (path.startsWith("/desk/"))
@@ -1668,13 +1670,35 @@ export function createMuseumServer(opts: ServeOptions) {
       const asked = relative(dir, normalize(join(dir, "public", path))).split(sep).map((p) => p.replace(/:.*$/, "").replace(/[. ]+$/, "")).join("/").toLowerCase();
       // /images/uploads/<name> is served from media/uploads when the file is there, so it is judged under both names.
       const alsoHeld = asked.replace(/^public\/images\/uploads\//, "media/uploads/");
-      if ([...hiddenFiles(dir)].some((f) => f.toLowerCase() === asked || f.toLowerCase() === alsoHeld)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+      const hidden = (rel: string) => namedForHidden(dir, rel.split("/").pop() ?? "") || [...hiddenFiles(dir)].some((f) => f.toLowerCase() === rel);
+      if (hidden(asked) || hidden(alsoHeld)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
       // MW-OVS-012: the public museum shares the Desk's origin, so it gets the published page policy, and an SVG is sandboxed (no script).
-      const policy = { "content-security-policy": /\.svgz?$/i.test(path) ? `${MUSEUM_CSP}; sandbox` : MUSEUM_CSP };
+      // MW-OVS-026: anything under /images/ is a picture or a document someone added, never a page or a script. It is sandboxed with no
+      // script, and a page, script or XML there goes out as plain text to download, so nothing a person can upload (the editor, a pull)
+      // runs on the Desk's origin. An SVG stays an image (an <img> never runs its script; opened on its own, the sandbox stops it), so
+      // pictures still show. A PDF keeps the museum's policy unsandboxed: browsers won't show a PDF in a sandboxed page.
+      const underImages = /^\/images\//i.test(path);
+      const live = /\.(html?|xhtml|xht|js|mjs|cjs|xml|xsl|xslt)$/i.test(path);
+      const policy: Record<string, string> = !underImages
+        ? { "content-security-policy": /\.svgz?$/i.test(path) ? `${MUSEUM_CSP}; sandbox` : MUSEUM_CSP }
+        : /\.pdf$/i.test(path)
+          ? { "content-security-policy": MUSEUM_CSP }
+          : { "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", ...(live ? { "content-type": "text/plain; charset=utf-8", "content-disposition": "attachment" } : {}) };
       // Held files live in media/uploads (MW-OVS-018); the box serves them from there at /images/uploads/, so a new photograph shows before the next build.
       const held = /^\/images\/uploads\/([^/]+)$/.exec(path)?.[1];
-      if (held && existsSync(join(dir, "media/uploads", held)) && statSync(join(dir, "media/uploads", held)).isFile()) return serveFile(res, join(dir, "media/uploads"), held, policy);
-      return serveFile(res, join(dir, "public"), path, policy);
+      const fromMedia = !!held && existsSync(join(dir, "media/uploads", held)) && statSync(join(dir, "media/uploads", held)).isFile();
+      const [root, rel] = fromMedia ? [join(dir, "media/uploads"), held!] : [join(dir, "public"), path];
+      // MW-OVS-023/029: judge the file a link opens, not only the name asked for. A link (git keeps them; a pull brings them) that leaves
+      // the folder it is served from, or lands on a hidden record's file, answers as missing.
+      const opened = normalize(join(root, rel));
+      if (existsSync(opened)) {
+        const real = realpathSync(opened);
+        const top = realpathSync(root);
+        const inside = real === top || real.startsWith(top + sep);
+        const realRel = relative(realpathSync(dir), real).split(sep).join("/").toLowerCase();
+        if (!inside || hidden(realRel)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+      }
+      return serveFile(res, root, rel, policy);
     } catch (e) {
       const err = e as DeskError;
       if (!res.headersSent) send(res, err.status ?? 500, { ok: false, refusal: err.message });

@@ -78,13 +78,15 @@ export function publicSlice(base: URL) {
     const kept = anchors.filter((a) => !out(a));
     if (anchors.length && !kept.length) return [];
     const ent: Row = { ...e, ...(anchors.length ? { anchors: kept } : {}), ...aliasesOf(e) };
-    if (!anchors.length || kept.length === anchors.length) return [ent];
-    // MW-OVS-017: once a hidden anchor goes, the label stays only if a shown anchor spells it; else a shown alias a shown anchor spells
-    // becomes the label; else the entity goes, so a name only a hidden record holds is never published.
+    if (!anchors.length) return [ent];
     const spelled = (n: unknown) => typeof n === "string" && !!n && kept.some((a) => shownText.get(recordOf(a))?.includes(n));
-    // MW-OVS-020: an alias typed with no source rests on no record, so it stays only if a shown anchor spells it.
+    // MW-OVS-020, MW-OVS-024: an alias typed with no source rests on no record, so on every anchored entity it stays only if a shown
+    // anchor spells it (a name copied from a hidden record, typed onto an entity of shown records, is not published).
     const aliases = ((ent.aliases as { name: string; sources?: unknown[] }[] | undefined) ?? []).filter((a) => (Array.isArray(a.sources) && a.sources.length > 0) || spelled(a.name));
     const named: Row = Array.isArray(ent.aliases) ? { ...ent, aliases } : ent;
+    if (kept.length === anchors.length) return [named];
+    // MW-OVS-017: once a hidden anchor goes, the label stays only if a shown anchor spells it; else a shown alias a shown anchor spells
+    // becomes the label; else the entity goes, so a name only a hidden record holds is never published.
     if (spelled(ent.label)) return [named];
     const next = aliases.find((a) => spelled(a.name));
     return next ? [{ ...named, label: next.name, aliases: aliases.filter((a) => a !== next) }] : [];

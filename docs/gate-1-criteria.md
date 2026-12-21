@@ -4,13 +4,13 @@ Set by Andrew on 2026-12-21 and relayed by the designers. **No 0.2 greenlight un
 
 | # | Criterion | Status (2026-12-21) | Waiting on |
 |---|---|---|---|
-| 1 | Retest 020–022 | **Not done.** Fixed in #103 (4375060); designers' independent retest running | Designers |
-| 2 | Fix the 018 deploy side | **Fixed, awaiting retest.** Andrew ruled "uploads out, deploy" (option A below); built: `media/uploads` + build copy + owner-confirmed migration | Independent retest; Andrew's go-ahead before migrating live Spirit of Martinez |
-| 3 | Disposition 012–015 | **Not done.** Recommendations below | Shuck |
-| 4 | QoS ≥ 85 | **Blocked.** Can't be claimed: the scoring behind 76 is undefined | Definition (below) |
-| 5 | Zero S1 | **Blocked.** S1–S3 undefined | Definition (below) |
+| 1 | Retest 020–022 | **Done: held** (designers' retest of 4375060). The retest found 023–025: fixed under the privacy exception, in review, awaiting retest | Designers: retest of 023–025 |
+| 2 | Fix the 018 deploy side | **Fixed and merged (#109, 0ba992f), awaiting retest.** Andrew ruled "uploads out, deploy" (option A below); built: `media/uploads` + build copy + owner-confirmed migration | Independent retest; Andrew's go-ahead before migrating live Spirit of Martinez |
+| 3 | Disposition 012–015 | **Done: all four fixed, none deferred** (#108); designers' retest of a358126: held. The retest found 026–028: fixed, in review, awaiting retest | Designers: retest of 026–028 |
+| 4 | QoS ≥ 85 | **Not computed.** Weights and thresholds are Andrew's (verbatim in the ledger); the per-surface rubric is Build's draft; open S1s (023, 026 until retested; the free-text note) set their surfaces to 0 | Shuck (or Andrew): rule the rubric and S2/S3 |
+| 5 | Zero S1 | **Not met.** S1 is Andrew's definition; the levels are Build's draft. Open: 023 and 026 (fixed, not retested), the free-text note quoting a hidden record (needs Shuck), the Windows trailing-dot/:stream guard (untested on Windows); 018 deploy fixed (#109), not retested; MW-DEFECT-003 could be S1 depending on Andrew's detail | Designers' retests; Shuck: the note fix; a Windows run; Andrew: detail on MW-DEFECT-003 |
 | 6 | Soak | **Not done; to run on Andrew's machine** (Andrew, 2026-12-21: capped at 4 cores / 8 GB RAM, no GPU). Steps in `docs/soak-on-andrews-machine.md`: Docker holds the cap, and the script refuses to start without it. Tried here for 2 minutes in Docker: cap read 4 CPUs / 8192 MB, 0 errors. An earlier cloud attempt (19:27 UTC) was lost to a container suspend | Andrew runs it and sends back the two result files; Shuck: pass thresholds (Build's draft) |
-| 7 | Forced kill | **Fixed, awaiting retest.** The stuck-Desk finding is fixed on Andrew's word. Re-run: 120 of 120 kills recovered from the Desk (30 at 5 per operation, 90 at 15). One new low finding is open: a killed restore leaves its staging folder (Build's draft S3). See `docs/forced-kill-2026-12-21.md` | Independent retest; Shuck: S-levels; the word to fix the restore staging leftover |
+| 7 | Forced kill | **Fixed and merged (#109), awaiting retest.** The stuck-Desk finding is fixed on Andrew's word. Re-run: 120 of 120 kills recovered from the Desk (30 at 5 per operation, 90 at 15). One new low finding is open: a killed restore leaves its staging folder (Build's draft S3). See `docs/forced-kill-2026-12-21.md` | Independent retest; Shuck: S-levels; the word to fix the restore staging leftover |
 | 8 | Identity baseline | **Blocked.** Needs a labelled hold-out set; format below | Andrew |
 
 ## 2. The 018 deploy side: options (proposal; nothing moved)

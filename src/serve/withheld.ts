@@ -55,22 +55,47 @@ export const namedFor = (name: string, id: string) => name.toLowerCase().startsW
 /** Where held files can be: media/uploads (since MW-OVS-018) and public/images/uploads (the build's copy, or a museum not yet moved). */
 const UPLOAD_FOLDERS = ["media/uploads", "public/images/uploads"];
 
-const cache = new Map<string, { sig: string; files: Set<string> }>();
+const cache = new Map<string, { sig: string; files: Set<string>; at: number }>();
+/** MW-OVS-025: the collection is statted at most once a second; the Desk's own writes clear the cache at once (forgetHidden). */
+const RECHECK_MS = 1000;
+export const forgetHidden = (dir: string) => void cache.delete(dir);
 
 /**
  * The files of the records a visitor may not see (marked private, or unverified and held off): each one's own media and anything in
  * public/images/uploads named for it (intake writes <id>.<ext> there). Holding a record off the visitor view hid its JSON, not its
  * file (MW-OVS-018). Paths are relative to the museum, with forward slashes. Worked out again only when a record file or an upload
- * changes (names, sizes and modified times), so the box doesn't re-read every record on every request (MW-OVS-022).
+ * changes (names, sizes and modified times), so the box doesn't re-read every record on every request (MW-OVS-022), and that is
+ * looked at no more than once a second, or at once after a Desk write (MW-OVS-025). A file named for a record is also judged on every
+ * request from that one record's file (namedForHidden), so a record just made private hides its upload at once.
  */
 export function hiddenFiles(dir: string, w?: Withheld): Set<string> {
   if (w) return findHidden(dir, w);
-  const sig = signature(dir);
   const hit = cache.get(dir);
-  if (hit && hit.sig === sig) return hit.files;
+  const now = Date.now();
+  if (hit && now - hit.at < RECHECK_MS) return hit.files;
+  const sig = signature(dir);
+  if (hit && hit.sig === sig) { hit.at = now; return hit.files; }
   const files = findHidden(dir, withheld(dir));
-  cache.set(dir, { sig, files });
+  cache.set(dir, { sig, files, at: now });
   return files;
+}
+
+/** Hidden by the same rule as withheld(): marked private, or unverified with no visibility of its own. */
+const isHiddenRecord = (r: Record<string, unknown>) => r.visibility === "private" || (r.visibility === undefined && r.status !== "verified" && r.status !== "not-held");
+
+/**
+ * MW-OVS-025: is a file of this name one of a hidden record's, judged from that one record's file alone, on every request (no cache).
+ * Covers names made from an id ("r-0002.txt", "R-0002 copy.txt"): the id is the name's leading run of letters, digits and hyphens,
+ * shortened a hyphen at a time until a record file of that name is found.
+ */
+export function namedForHidden(dir: string, name: string): boolean {
+  const run = /^[\p{L}\p{N}-]+/u.exec(name)?.[0] ?? "";
+  for (let id = run.toLowerCase(); id; id = id.includes("-") ? id.slice(0, id.lastIndexOf("-")) : "") {
+    const r = read(dir, `src/model/records/${id}.json`);
+    if (!r) continue;
+    return isHiddenRecord(r) && namedFor(name, String(r.id ?? id));
+  }
+  return false;
 }
 
 function signature(dir: string): string {

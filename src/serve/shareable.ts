@@ -74,10 +74,17 @@ function shownWords(root: string): Map<string, string> {
 }
 
 /** The entity, labelled with a name its shown anchors spell: its own label, or else the first alias they spell. Undefined if they spell none. */
+const spelledBy = (anchors: unknown[], shown: Map<string, string>) => (n: unknown) => typeof n === "string" && !!n && anchors.some((a) => typeof a === "string" && (shown.get(a.split("#")[0]) ?? "").includes(n));
+
+/** MW-OVS-020, MW-OVS-024: an alias typed with no source rests on no record, so it stays only if a shown anchor spells it. */
+const unspelledOut = (aliases: { name?: unknown; sources?: unknown }[], anchors: unknown[], shown: Map<string, string>) => {
+  const spelled = spelledBy(anchors, shown);
+  return aliases.filter((a) => (Array.isArray(a?.sources) && a.sources.length > 0) || spelled(a?.name));
+};
+
 export function nameByShown(e: Record<string, J>, anchors: unknown[], shown: Map<string, string>): Record<string, J> | undefined {
-  const spelled = (n: unknown) => typeof n === "string" && !!n && anchors.some((a) => typeof a === "string" && (shown.get(a.split("#")[0]) ?? "").includes(n));
-  // MW-OVS-020: an alias typed with no source rests on no record, so it stays only if a shown anchor spells it.
-  const aliases = (Array.isArray(e.aliases) ? (e.aliases as { name?: unknown; sources?: unknown }[]) : []).filter((a) => (Array.isArray(a?.sources) && a.sources.length > 0) || spelled(a?.name));
+  const spelled = spelledBy(anchors, shown);
+  const aliases = unspelledOut(Array.isArray(e.aliases) ? (e.aliases as { name?: unknown; sources?: unknown }[]) : [], anchors, shown);
   const named = Array.isArray(e.aliases) ? { ...e, aliases } : e;
   if (spelled(e.label)) return named;
   const next = aliases.find((a) => spelled(a?.name));
@@ -108,7 +115,15 @@ export function shareableArchive(dir: string, committed: (into: string) => void)
         } catch {
           continue; // not JSON we can read: left as committed
         }
-        if (!namesHidden(data, hidden)) continue;
+        if (!namesHidden(data, hidden)) {
+          // MW-OVS-024: an entity of shown records keeps a sourceless alias only if one of its records spells it, as in the public slice.
+          const e = data as { anchors?: unknown; aliases?: unknown };
+          if (f.startsWith("src/model/entities/") && e && typeof e === "object" && !Array.isArray(e) && Array.isArray(e.anchors) && e.anchors.length && Array.isArray(e.aliases)) {
+            const aliases = unspelledOut(e.aliases as { name?: unknown; sources?: unknown }[], e.anchors, shown);
+            if (aliases.length !== (e.aliases as unknown[]).length) writeFileSync(join(at, f), JSON.stringify({ ...e, aliases }, null, 2) + "\n");
+          }
+          continue;
+        }
         // The copy is still a museum (MW-OVS-019): meta/sequences.json stays, less the claims that name a hidden record.
         if (f === "meta/sequences.json" && data && typeof data === "object" && !Array.isArray(data)) {
           const seq = data as { claims?: Record<string, unknown> };
