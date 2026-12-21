@@ -1,44 +1,55 @@
 # QoS defect ledger: the grade-76 build (0.1.17), DRAFT
 
 Drafted by Build on 2026-12-21, at Andrew's request (relayed by the designers). Shuck has final say on every severity and disposition.
-**This is a draft.** Where a term isn't defined, the gap is flagged below; nothing here invents a definition.
+**This is a draft.** Andrew's definitions are applied below; where a term is still undefined, the gap is flagged and nothing is invented.
 
-## Undefined terms (flagged, not filled in)
+## Definitions (Andrew, 2026-12-21, relayed by the designers)
 
-| Term | Status | What's needed |
+| Term | Definition | Build's held reading / still open |
 |---|---|---|
-| **QoS grade 76** | The number came from the Chief's directive. No rubric reached Build, so Build can't recompute it or say what moves it to 85. | The rubric (what is scored, the weights), or the grading note behind 76. |
-| **S1 / S2 / S3** | Not defined anywhere Build can see. The overseer uses High / Medium / Low. | A severity scale. Until then the overseer's words are shown, and **no S1/S2 count is claimed**. |
-| **Visitor count** | Not defined. Build can see GitHub release download counts (2 per 0.1.17 asset, 3 for win-x64; one of each is Build's own verification download) but not page views or clones (refused, 403). The live Spirit of Martinez site's traffic isn't visible to Build. | What is counted (site visitors, downloads, installs?) and where it is read. |
-| **Blind workflow / blind restore / soak "reference hardware"** | The workflows are named but no script or observer is set; the reference mini-PC's spec is decided after the benchmarks. | A written test script, an observer, and the hardware. |
-| **Ergo caps** | Not agreed. The one capped run (2B) used caps Build chose. | The caps. |
+| **QoS score** | Weighted: privacy 30, Queue 20, Records 20, People 15, older surfaces 15. Pass at 85 overall, no surface below 75, privacy at least 90. | "Older" = every surface outside Queue, Records and People (stricter reading, held until confirmed). **How each surface is scored inside its weight is undefined:** Build's draft rubric is below, for Shuck to rule. |
+| **S1** | Any leak, false merge, data loss, or a failure of publish, retract or restore. | S2 and S3 not defined; Build's draft: S2 = wrong output the owner could act on, or a broken main path with a workaround; S3 = the rest. S-levels below are **Build's draft assignment**; Shuck has final say. |
+| **Soak** | 4 hours, capped at 4 cores and 8 GB RAM, no GPU. | Workload and pass marks: Build's proposal in `docs/gate-1-criteria.md`, now at 4 h and these caps. |
+| **Forced kill** | 5 times. | Read as 5 kills per risky operation, everything must survive (stricter than 5 in all). |
+| **Identity baseline** | On Andrew's labels; false ≤ 1. | Read as at most 1 false merge in the hold-out set (stricter than the Chief's ≤ 0.5% for a set under 200). |
+| **Visitor count** | Still undefined. | What is counted and where it is read. |
+| **Ergo caps** | Still undefined. | The caps. |
+
+### Draft per-surface rubric (Build's proposal, for Shuck)
+
+Each surface starts at 100 and is scored on the build being graded, by someone other than Build, from its open findings and a scripted pass:
+- Any open S1 on the surface: the surface scores 0 and the gate fails, whatever the total.
+- Each open S2: −15. Each open S3: −3.
+- Scripted pass: each step of the surface's script (written beforehand, run on a fresh museum and on real data) that fails or dead-ends: −10.
+- Counts that don't reconcile on the surface: −10 each.
+- Total = Σ weight × surface score / 100.
 
 ## Defects on 0.1.17 (commit 74d56f4)
 
 | ID | Found by | Overseer severity | S-level | State | Evidence |
 |---|---|---|---|---|---|
-| MW-OVS-011 public slice side doors (link cites, Both Stand closing evidence, alias sources) | Designers' stress test, 2026-12-21; also in 0.1.16 | High, hold install | *undefined* | **Fixed** (b104fb3); designers' retest: holds | `test/mw-ovs-011-public-slice-side-doors.test.ts` fails on 74d56f4, passes with the fix |
-| MW-OVS-016 shareable / phone export keeps rows quoting hidden records | Same | High, hold install | *undefined* | **Fixed** (b104fb3); designers' retest: holds for what the test covers | `test/mw-ovs-016-shareable-export.test.ts`, `test/shareable-scrub.test.ts` |
-| MW-OVS-018 a held-off record's own upload file (`public/images/uploads/<id>.<ext>`) served by the box, deployed, kept in the shareable copy | Designers' retest of b104fb3, 2026-12-21 | High, hold | *undefined* | **Box and shareable copy: fixed** (5fce0ad); designers' retest: holds. **Deploy side: open**, awaits Shuck's ruling on where uploads live | `test/mw-ovs-017-019-retest-b104fb3.test.ts` (its deploy check is marked todo), `test/mw-ovs-018-uploads-guard.test.ts` |
-| MW-OVS-017 an entity label spelled only by a hidden anchor survives in the slice and the copy | Same | Medium | *undefined* | **Fixed** (5fce0ad); retest: holds for the case tested | same retest file; `nameByShown` cases |
-| MW-OVS-019 the shareable copy deleted `meta/sequences.json`, so it was not a museum | Same | Low | *undefined* | **Fixed** (5fce0ad); retest: holds | same retest file |
-| MW-OVS-020 an alias typed with no source, spelled only by a hidden record, published and shared | Designers' retest of 5fce0ad, 2026-12-21 | Medium, hold | *undefined* | **Fix in review**, not yet retested | `test/mw-ovs-020-021-retest-5fce0ad.test.ts` |
-| MW-OVS-022 the box re-read every record on every public request (about 125 ms each at 2,000 records, blocking the Desk) | Same | Medium, hold (availability) | *undefined* | **Fix in review**, not yet retested | same file |
-| MW-OVS-021 files named for a hidden record in other ways ("r-0002 copy.txt", "r-0002_back.jpg", "R-0002.txt") served and shared | Same | Low | *undefined* | **Fix in review**, not yet retested | same file; `namedFor` cases |
-| Free-text notes can quote hidden records (Markdown and other non-JSON text isn't scrubbed in the shareable copy) | Designers' retest note | not rated | *undefined* | **For Shuck** (design) | none yet |
-| MW-OVS-012 box serves the public museum with no script policy on the Desk's origin (SVG) | Same | Medium (fix before the box is opened to others) | *undefined* | Open | Overseer's `mw-ovs-012-box-public-csp.test.ts` (received 2026-12-21; held, fix not authorized) |
-| MW-OVS-013 skip record carries an absolute folder path | Same | Low | *undefined* | Open | Overseer's `mw-ovs-013-014-intake-odd-files.test.ts` (received; held) |
-| MW-OVS-014 dotted names silently dropped; direction-control characters kept in titles | Same | Low | *undefined* | Open | Same file |
-| MW-OVS-015 `/api/cite` and `/api/mcp` send `Access-Control-Allow-Origin: *` | Same | Low, design question | *undefined* | **For Shuck** (conflicts with the existing test "open to any origin") | Overseer's `mw-ovs-015-cite-cors.test.ts` |
-| Desk pull builds the public slice even when the check refuses | Same (seen in code) | not rated | *undefined* | Open. Its leak is closed by MW-OVS-011's fix (the slice itself now filters), but the build still ignores a refusing check | `src/serve/server.ts`, sync pull |
-| Windows upload named CON, NUL, AUX… accepted, file lost | Same (seen in code) | not rated | *undefined* | Open | not reproduced (needs Windows) |
-| `face-caption.test.ts` "a name in a log" ECONNRESET (keep-alive race in the test harness) | Same; seen once by Build earlier, not reproduced in 8 runs | not product | *undefined* | Open | `test/admin/box.ts` |
-| People slow at scale (5–7 s at 1,500 faces, 25–33 s at 2,500) | Build, synthetic | not rated | *undefined* | Open, after the pilot (pilot-first order) | decision log |
-| Sensitive fields not masked by default at field level (records are flagged and held back instead) | Build, against the Chief's privacy threshold | not rated | *undefined* | Gap, not a regression | decision log, QoS gates entry |
+| MW-OVS-011 public slice side doors (link cites, Both Stand closing evidence, alias sources) | Designers' stress test, 2026-12-21; also in 0.1.16 | High, hold install | S1 (leak) | **Fixed** (b104fb3); designers' retest: holds | `test/mw-ovs-011-public-slice-side-doors.test.ts` fails on 74d56f4, passes with the fix |
+| MW-OVS-016 shareable / phone export keeps rows quoting hidden records | Same | High, hold install | S1 (leak) | **Fixed** (b104fb3); designers' retest: holds for what the test covers | `test/mw-ovs-016-shareable-export.test.ts`, `test/shareable-scrub.test.ts` |
+| MW-OVS-018 a held-off record's own upload file (`public/images/uploads/<id>.<ext>`) served by the box, deployed, kept in the shareable copy | Designers' retest of b104fb3, 2026-12-21 | High, hold | S1 (leak); deploy side **open** | **Box and shareable copy: fixed** (5fce0ad); designers' retest: holds. **Deploy side: open**, awaits Shuck's ruling on where uploads live | `test/mw-ovs-017-019-retest-b104fb3.test.ts` (its deploy check is marked todo), `test/mw-ovs-018-uploads-guard.test.ts` |
+| MW-OVS-017 an entity label spelled only by a hidden anchor survives in the slice and the copy | Same | Medium | S1 (leak) | **Fixed** (5fce0ad); retest: holds for the case tested | same retest file; `nameByShown` cases |
+| MW-OVS-019 the shareable copy deleted `meta/sequences.json`, so it was not a museum | Same | Low | S2 | **Fixed** (5fce0ad); retest: holds | same retest file |
+| MW-OVS-020 an alias typed with no source, spelled only by a hidden record, published and shared | Designers' retest of 5fce0ad, 2026-12-21 | Medium, hold | S1 (leak) | **Fix in review**, not yet retested | `test/mw-ovs-020-021-retest-5fce0ad.test.ts` |
+| MW-OVS-022 the box re-read every record on every public request (about 125 ms each at 2,000 records, blocking the Desk) | Same | Medium, hold (availability) | S2 | **Fix in review**, not yet retested | same file |
+| MW-OVS-021 files named for a hidden record in other ways ("r-0002 copy.txt", "r-0002_back.jpg", "R-0002.txt") served and shared | Same | Low | S1 (leak) | **Fix in review**, not yet retested | same file; `namedFor` cases |
+| Free-text notes can quote hidden records (Markdown and other non-JSON text isn't scrubbed in the shareable copy) | Designers' retest note | not rated | S1 (leak), **open** | **For Shuck** (design) | none yet |
+| MW-OVS-012 box serves the public museum with no script policy on the Desk's origin (SVG) | Same | Medium (fix before the box is opened to others) | S1 (leak path: script on the Desk's origin), open | Open | Overseer's `mw-ovs-012-box-public-csp.test.ts` (received 2026-12-21; held, fix not authorized) |
+| MW-OVS-013 skip record carries an absolute folder path | Same | Low | S1 (leak of a local path), open | Open | Overseer's `mw-ovs-013-014-intake-odd-files.test.ts` (received; held) |
+| MW-OVS-014 dotted names silently dropped; direction-control characters kept in titles | Same | Low | S2 (a file left out without a word); S3 (direction marks) | Open | Same file |
+| MW-OVS-015 `/api/cite` and `/api/mcp` send `Access-Control-Allow-Origin: *` | Same | Low, design question | S1 (unpublished text readable by any site), open | **For Shuck** (conflicts with the existing test "open to any origin") | Overseer's `mw-ovs-015-cite-cors.test.ts` |
+| Desk pull builds the public slice even when the check refuses | Same (seen in code) | not rated | S2 | Open. Its leak is closed by MW-OVS-011's fix (the slice itself now filters), but the build still ignores a refusing check | `src/serve/server.ts`, sync pull |
+| Windows upload named CON, NUL, AUX… accepted, file lost | Same (seen in code) | not rated | S1 if confirmed (data loss), unreproduced | Open | not reproduced (needs Windows) |
+| `face-caption.test.ts` "a name in a log" ECONNRESET (keep-alive race in the test harness) | Same; seen once by Build earlier, not reproduced in 8 runs | not product | not product | Open | `test/admin/box.ts` |
+| People slow at scale (5–7 s at 1,500 faces, 25–33 s at 2,500) | Build, synthetic | not rated | S3 | Open, after the pilot (pilot-first order) | decision log |
+| Sensitive fields not masked by default at field level (records are flagged and held back instead) | Build, against the Chief's privacy threshold | not rated | S2 (gap) | Gap, not a regression | decision log, QoS gates entry |
 
 ## Measurements against the Chief's thresholds
 
-None of these has been measured: 0 raw sensitive fields across UI, store, logs, exports and network; blind screen captures; blind workflow; 2-hour soak; blind restore; recovery time; p95 cold start, search and ingest; Ergo task success. False-merge and missed-match rates need the owner's labelled identity hold-out, which doesn't exist yet. **Claimed: nothing.**
+None of these has been measured: 0 raw sensitive fields across UI, store, logs, exports and network; blind screen captures; blind workflow; the 4-hour capped soak and 5 forced kills (Andrew, 2026-12-21); blind restore; recovery time; p95 cold start, search and ingest; Ergo task success. False merges (Gate 1: at most 1 in the hold-out) and missed matches need Andrew's labelled hold-out, which doesn't exist yet. **QoS score: not computed** (the per-surface rubric is a draft, and S1s are open). **Claimed: nothing.**
 
 ## Not on this ledger
 
