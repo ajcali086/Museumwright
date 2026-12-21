@@ -1,0 +1,78 @@
+# Gate 1 greenlight criteria (aim: 0.2), status and proposals
+
+Set by Andrew on 2026-12-21 and relayed by the designers. **No 0.2 greenlight until all eight are met; the 0.2 decision comes only after.** The freeze holds, apart from the privacy-leak fixes already authorized. Everything below marked *proposal* is Build's draft for Shuck or Andrew to accept, change or reject.
+
+| # | Criterion | Status (2026-12-21) | Waiting on |
+|---|---|---|---|
+| 1 | Retest 020–022 | **Not done.** Fixed in #103 (4375060); designers' independent retest running | Designers |
+| 2 | Fix the 018 deploy side | **Blocked.** Box and shareable copy fixed (#101); deploy side open; options below | Shuck's ruling on where uploads live |
+| 3 | Disposition 012–015 | **Not done.** Recommendations below | Shuck |
+| 4 | QoS ≥ 85 | **Blocked.** Can't be claimed: the scoring behind 76 is undefined | Definition (below) |
+| 5 | Zero S1 | **Blocked.** S1–S3 undefined | Definition (below) |
+| 6 | Soak | **Not done.** Proposal below; reference hardware undefined | Shuck/Andrew: accept the test, name the hardware |
+| 7 | Forced kill | **Not done.** Proposal below | Shuck/Andrew: accept the test |
+| 8 | Identity baseline | **Blocked.** Needs a labelled hold-out set; format below | Andrew |
+
+## 2. The 018 deploy side: options (proposal; nothing moved)
+
+Today intake writes `public/images/uploads/<id>.<ext>` and commits it, and the host deploys `public/` as it is. So a held-off record's file is published. On a public repository it is also readable in git.
+
+| Option | What changes | For | Against |
+|---|---|---|---|
+| **A. Deploy a filtered copy** | The build writes `dist/` = `public/` minus the hidden files (`hiddenFiles`, the same rule as the box); the host deploys `dist/` | Uploads stay where they are; one rule for box, copy and site | Each museum's host setting changes (output folder) through Update the museum's tools; the files stay in the repository |
+| **B. Held off means kept private** | Intake writes unverified uploads to `private/media` (git-ignored, as items already do); a public copy is made only when the record is shown | Nothing held off ever reaches git or the host | Changes intake and the verify step; existing museums keep what is already committed |
+| **C. Move uploads out of public/** | Uploads live in `media/`; the build copies only shown records' files into the output | Cleanest split | Biggest restructure; every museum moves its files and paths |
+| D. Filter in the host workflow | The museum's CI deletes hidden files before deploying | Smallest change | Covers one host only; local viewers and other hosts are not covered |
+
+**Build's recommendation:** A now (closes the deploy leak with the rule already tested), and B as the default for new intake (stops new held-off files entering git). With any option, files already pushed stay in git history: retracting can't reach them (see the retract limits in the decision log).
+
+## 3. Dispositions 012–015: recommendations for Shuck
+
+- **012, no script policy on the box's public pages (SVG on the Desk's origin): fix before the pilot.** Send the published museum's Content-Security-Policy on the box's public responses, and serve an SVG under uploads with `sandbox` (or as a download). The Desk shares that origin, so a script there could act as the owner.
+- **013, absolute folder path in the skip record: fix.** Keep only the file name. It is a privacy item: the owner's account and folder names are committed, and on a public repository they are published. Small.
+- **014, dot-names dropped silently; bidi controls in titles: fix.** List every skipped file in the skip record, and strip direction-control characters from titles. Low, small.
+- **015, `/api/cite` and `/api/mcp` open to any origin on the box: accept the designers' reading.** The box's live copy answers only its own pages; the published static `cite.json` stays open. That conflicts with the existing test "open to any origin", which was written for the published API, so the ruling should say the box and the published site differ.
+
+## 4–5. Definitions needed before QoS ≥ 85 or zero S1 can be claimed
+
+1. **The QoS rubric:** its categories, their weights, how each is scored, who scores (independent of Build), and how the 74 and 76 were computed, so the same rubric scores 0.2.
+2. **S1, S2, S3:** a definition of each, with examples. *Proposal for S1:* any loss of the owner's data; any private, sealed or held-off material reaching someone who may not see it; any way past sign-in or pairing. (*S2:* wrong output the owner could act on, or a broken main path with a workaround. *S3:* the rest.)
+3. **Which build is scored**, and whether the 0.17 ledger's open items carry over.
+
+## 6. Soak test (proposal)
+
+- **Where:** the reference hardware, once named (an owner-class laptop and/or the reference mini-PC). Results labelled REAL hardware, SYNTHETIC data.
+- **How long:** 24 hours (8 hours as a minimum first run).
+- **Workload:** a museum of 2,000 synthetic records and 1,500 faces, half held off.
+  - Visitor traffic: one request a second across public pages and uploads.
+  - The owner at the Desk: one action every 5 minutes (verify, note, decide, undo).
+  - A paired phone polling every 30 seconds.
+  - A pull and push against a local bare repository every hour.
+  - A backup every 6 hours.
+- **Pass:**
+  - No crash or restart, and zero server errors.
+  - Memory no more than 10% above its level after the first hour, and no growth in open files.
+  - Public requests under 50 ms and Desk requests under 500 ms at the 95th percentile.
+  - At the end: the model check passes, `git fsck` is clean, every audit line is whole, and the last backup restores.
+
+## 7. Forced-kill test (proposal)
+
+- **What is killed:** the box process, by SIGKILL (on Windows, `taskkill /F`). 50 times per operation, each at a random moment during that operation: an intake batch commit; deciding N proposals; a merge (retire); vault sealing and unlock; a backup write; restore staging; a sync pull and push; an audit-log append.
+- **What must survive each kill:**
+  - The museum opens, and the check passes or names the file that was half-written.
+  - `git fsck` is clean. A stale `index.lock` is cleared safely or reported.
+  - HEAD never holds a half-written record.
+  - The vault opens with the passcode and with the recovery code.
+  - No sealed or private plaintext is left outside `private/`.
+  - A torn audit line is skipped and reported.
+  - A backup is either complete and verified or flagged incomplete.
+  - A half-staged restore is ignored.
+- **Risk known from the code:** museum JSON is written in place (`writeFileSync`), not written to a temporary file and then renamed. A kill mid-write can leave a truncated file in the working tree; git still holds the last commit. A finding is expected here.
+- **Needs:** Shuck's or Andrew's acceptance. The power-cut case (no disk flush) needs real hardware.
+
+## 8. Identity baseline: the format needed from Andrew
+
+- **Now, at photo level:** the format the field test already reads (`mw field-test --labels`). It is a JSON file mapping each photograph's file name to who is in it: `{"IMG_0412.jpg": ["Frank Calicura", "Sam Calicura Jr."], "IMG_0413.jpg": null}`. `null` means nobody known. Two people with the same name are told apart by a suffix (Sr./Jr. or a short id).
+- **Sample:** at least 200 faces from at least two boxes, with one box kept unseen as the hold-out.
+- **Later, at face level** (for false-merge ≤ 0.5% and missed-match ≤ 5%): each face as the Desk numbers it in a photograph, with its person or "unknown" or "not a face".
+- **Where it runs:** on Andrew's machine; only the counts leave it (photographs and names stay private).
