@@ -26,15 +26,24 @@ import { bytesHash, inputHash, normalize, runInstant, sniff, type RunLog } from 
 
 const TEXT = new Set([".txt", ".md", ".log"]);
 
-function walk(dir: string): string[] {
+/** Every file under dir. A name starting with a dot isn't read, but it is returned in `dotted` so the skip record names it (MW-OVS-014). */
+function walk(dir: string, dotted: string[] = []): string[] {
   return readdirSync(dir)
-    .filter((f) => !f.startsWith("."))
     .sort()
     .flatMap((f) => {
       const p = join(dir, f);
-      return statSync(p).isDirectory() ? walk(p) : [p];
+      if (f.startsWith(".")) return (dotted.push(p), []);
+      return statSync(p).isDirectory() ? walk(p, dotted) : [p];
     });
 }
+
+/** Direction-control characters make a name read differently from what it is ("bidi-\u202Egpj.txt" shows as "bidi-txt.jpg"): never in a title (MW-OVS-014). */
+const BIDI = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g;
+const titleOf = (path: string): string => basename(path).replace(BIDI, "");
+
+/** A reader's error names the file where it sits on this computer; the skip record is committed, so it names only the file (MW-OVS-013). */
+const withoutPaths = (message: string, path: string, root: string, file: string) =>
+  message.split(path).join(file).split(root).join(".").replace(/(?:[A-Za-z]:\\|\/)[^\s'"`:]*[\\/][^\s'"`:]*/g, "(a folder on this computer)");
 
 export type BatchOptions = { skipLog?: boolean; propose?: boolean; modelUrl?: string; kinds?: Kind[]; /** The vault key this desk session holds, if any: needed only to add a photograph to an item that is shown. */ key?: Buffer; /** An item to attach every photograph to (its back, a detail) instead of making new items. */ attach?: string };
 
@@ -74,8 +83,11 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   if (asItems && !canSealMedia(dir)) throw new Error("Photographs are sealed as they are kept, and this museum has no sealed storage yet: the owner signs in once to turn it on.");
   const attaching: { bytes: Uint8Array; ext: string; hash: string; words?: string }[] = [];
 
-  for (const path of walk(root)) {
-    const file = relative(root, path);
+  const dotted: string[] = [];
+  const paths = walk(root, dotted);
+  for (const p of dotted) skipped.push(`[its name starts with a dot, so it wasn't read] ${relative(root, p).replace(BIDI, "")}`);
+  for (const path of paths) {
+    const file = relative(root, path).replace(BIDI, "");
     const bytes = new Uint8Array(readFileSync(path));
     const bh = bytesHash(bytes);
     if (seen.has(bh)) {
@@ -98,7 +110,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
       } else {
         const ihash = inputHash("file-item", bh);
         inputOf.set(ihash, bh);
-        plan.push(itemItem({ hash: ihash, label: file, title: basename(path), prov, media: { bytes, ext: kind.ext }, bytesHash: bh }));
+        plan.push(itemItem({ hash: ihash, label: file, title: titleOf(path), prov, media: { bytes, ext: kind.ext }, bytesHash: bh }));
         // The words are sealed at once, before anything is committed: no key needed, and no clear copy anywhere.
         if (words) {
           sealOcr(dir, ihash, "ocr", words);
@@ -108,7 +120,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
     } else if (kind?.type === "image") {
       const ihash = inputHash("file-image", bh);
       const words = wantsOcr ? await readAll(path, bh) : undefined;
-      plan.push(imageItem({ hash: ihash, label: file, title: basename(path), caption: "", credit: "", prov, media: { bytes, ext: kind.ext }, ocr: words }));
+      plan.push(imageItem({ hash: ihash, label: file, title: titleOf(path), caption: "", credit: "", prov, media: { bytes, ext: kind.ext }, ocr: words }));
       if (words) spans.push({ record: ihash, span: "ocr", text: words, prov });
     } else if (kind?.type === "pdf") {
       const hash = inputHash("file-pdf", bh);
@@ -116,12 +128,12 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
       try {
         pages = readPdf(path);
       } catch (e) {
-        skipped.push(`[PDF not read: ${(e as Error).message}] ${file}`);
+        skipped.push(`[PDF not read: ${withoutPaths((e as Error).message, path, root, file)}] ${file}`);
         continue;
       }
       const passages = pages.flatMap((p) => ("paragraphs" in p ? p.paragraphs.map((text, i) => ({ id: `p${p.page}-${i + 1}`, text })) : []));
-      plan.push(documentItem({ hash, label: file, title: basename(path), credit: "", passages, prov, media: { bytes, ext: "pdf" } }));
-      titles.set(hash, basename(path));
+      plan.push(documentItem({ hash, label: file, title: titleOf(path), credit: "", passages, prov, media: { bytes, ext: "pdf" } }));
+      titles.set(hash, titleOf(path));
       spans.push(...passages.map((p) => ({ record: hash, span: p.id, text: p.text, prov })));
       let position = 0;
       for (const p of pages) {
@@ -131,7 +143,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
           imageItem({
             hash: inputHash("file-pdf-scan", bh, p.page),
             label: `${file}, page ${p.page}`,
-            title: `${basename(path)}, page ${p.page}`,
+            title: `${titleOf(path)}, page ${p.page}`,
             caption: "",
             credit: "",
             parent: hash,
@@ -146,8 +158,8 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
       const hash = inputHash("file-text", bh);
       const text = Buffer.from(bytes).toString("utf8");
       const passages = text.split(/\n\s*\n/).map(normalize).filter(Boolean).map((t, i) => ({ id: `p${i + 1}`, text: t }));
-      plan.push(documentItem({ hash, label: file, title: basename(path), credit: "", passages, prov, media: { bytes, ext: ext.slice(1) } }));
-      titles.set(hash, basename(path));
+      plan.push(documentItem({ hash, label: file, title: titleOf(path), credit: "", passages, prov, media: { bytes, ext: ext.slice(1) } }));
+      titles.set(hash, titleOf(path));
       spans.push(...passages.map((p) => ({ record: hash, span: p.id, text: p.text, prov })));
     } else {
       skipped.push(`[not a kind this tool reads] ${file}`);
@@ -171,7 +183,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
     for (const p of words) spans.push({ record: key, span: p.span, text: p.text, prov: { file: ".", extracted_at: at }, sealed: true });
   }
   if (skipped.length && !opts.skipLog && !asItems)
-    plan.push(logItem({ hash: inputHash("batch-log", JSON.stringify(skipped)), title: `What the batch skipped: ${basename(root)}`, lines: skipped, prov: { file: ".", extracted_at: at } }));
+    plan.push(logItem({ hash: inputHash("batch-log", JSON.stringify(skipped)), title: `What the batch skipped: ${basename(root).replace(BIDI, "")}`, lines: skipped, prov: { file: ".", extracted_at: at } }));
   log.say(`  ${plan.length} records planned, ${skipped.length} files skipped`);
   // The keyword library first: no AI, the collection's own vocabulary. A model, if there is one, adds what the library didn't know.
   if (asItems && pack && process.env.MW_LIBRARY !== "off") {

@@ -71,6 +71,9 @@ export const SECURITY_HEADERS: Record<string, string> = {
   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
 };
 
+/** The published museum's page policy (the museum template's vercel.json); the box sends it on the public museum too (MW-OVS-012). */
+export const MUSEUM_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
+
 export const DESK_DIR = fileURLToPath(new URL("../../desk/", import.meta.url));
 
 const TYPES: Record<string, string> = {
@@ -1603,12 +1606,16 @@ export function createMuseumServer(opts: ServeOptions) {
     return citeNow;
   }
   async function citeRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+    // MW-OVS-015: the box's live lookup answers only its own pages. Any site the owner opens could otherwise read a museum that was
+    // never published. The published museum's static cite.json stays open to everyone.
+    const origin = req.headers.origin;
+    if (origin && origin !== `${opts.tls ? "https" : "http"}://${req.headers.host ?? ""}`) return send(res, 403, { error: "The box's lookup answers only its own pages." });
     const c = citing();
     if (!c) return send(res, 404, { error: "The public slice isn't built yet (npm run build)." });
     const body = req.method === "POST" ? Buffer.concat(await collect(req, 20_001)) : undefined;
     const request = new Request(`http://${req.headers.host ?? "box"}${req.url}`, { method: req.method, headers: { "content-type": "application/json" }, body });
     const out = path.startsWith("/api/mcp") ? await handleMcp(c, request) : handleCite(c, request, path.slice("/api/cite".length));
-    res.writeHead(out.status, { ...Object.fromEntries(out.headers), ...SECURITY_HEADERS });
+    res.writeHead(out.status, { ...Object.fromEntries([...out.headers].filter(([k]) => !k.toLowerCase().startsWith("access-control-"))), ...SECURITY_HEADERS });
     res.end(Buffer.from(await out.arrayBuffer()));
   }
   async function collect(req: IncomingMessage, max: number) {
@@ -1652,7 +1659,8 @@ export function createMuseumServer(opts: ServeOptions) {
       // Windows opens "name.txt.", "name.txt " and "name.txt::$DATA" as name.txt: compared without them.
       const asked = relative(dir, normalize(join(dir, "public", path))).split(sep).map((p) => p.replace(/:.*$/, "").replace(/[. ]+$/, "")).join("/").toLowerCase();
       if ([...hiddenFiles(dir)].some((f) => f.toLowerCase() === asked)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
-      return serveFile(res, join(dir, "public"), path);
+      // MW-OVS-012: the public museum shares the Desk's origin, so it gets the published page policy, and an SVG is sandboxed (no script).
+      return serveFile(res, join(dir, "public"), path, { "content-security-policy": /\.svgz?$/i.test(path) ? `${MUSEUM_CSP}; sandbox` : MUSEUM_CSP });
     } catch (e) {
       const err = e as DeskError;
       if (!res.headersSent) send(res, err.status ?? 500, { ok: false, refusal: err.message });
