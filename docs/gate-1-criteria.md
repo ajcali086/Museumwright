@@ -9,8 +9,8 @@ Set by Andrew on 2026-12-21 and relayed by the designers. **No 0.2 greenlight un
 | 3 | Disposition 012–015 | **Not done.** Recommendations below | Shuck |
 | 4 | QoS ≥ 85 | **Blocked.** Can't be claimed: the scoring behind 76 is undefined | Definition (below) |
 | 5 | Zero S1 | **Blocked.** S1–S3 undefined | Definition (below) |
-| 6 | Soak | **Not done.** Proposal below; reference hardware undefined | Shuck/Andrew: accept the test, name the hardware |
-| 7 | Forced kill | **Not done.** Proposal below | Shuck/Andrew: accept the test |
+| 6 | Soak | **Running** (started 19:27 UTC): 4 h, box capped by cgroup at 4 CPUs / 8 GB, no GPU; `scripts/stress/soak.ts`; SYNTHETIC data, REAL cloud CPU | Results when it ends; pass thresholds (memory growth, latency) are Build's draft for Shuck |
+| 7 | Forced kill | **Run, finding open.** 30 kills: no truncated file, no lost original, HEAD always sound, restore all-or-nothing; but a kill during the commit leaves the Desk stuck (9/25), `docs/forced-kill-2026-12-21.md` | The word to fix Discard (outside the privacy exception); Shuck: S-level (Build's draft S2) |
 | 8 | Identity baseline | **Blocked.** Needs a labelled hold-out set; format below | Andrew |
 
 ## 2. The 018 deploy side: options (proposal; nothing moved)
