@@ -59,18 +59,34 @@ export function publicSlice(base: URL) {
       return f ? { ...r, fields: Object.fromEntries(Object.entries(f).filter(([k]) => !secret.has(k))) } : r;
     })
     .map((r) => (out(r.found_in) || out(r.follows) ? { ...r, found_in: out(r.found_in) ? undefined : r.found_in, follows: out(r.follows) ? undefined : r.follows } : r));
+  // MW-OVS-011: an alias source names the record that spells the alias; a name only a hidden record holds goes with it.
+  const aliasesOf = (e: Row) =>
+    Array.isArray(e.aliases)
+      ? {
+          aliases: (e.aliases as { name: string; sources?: string[] }[]).flatMap((a) => {
+            if (!Array.isArray(a.sources) || !a.sources.length) return [a];
+            const kept = a.sources.filter((x) => !out(x));
+            return kept.length ? [{ ...a, sources: kept }] : [];
+          }),
+        }
+      : {};
   const entities = allEntities.flatMap((e) => {
     const anchors = (e.anchors as string[] | undefined) ?? [];
     const kept = anchors.filter((a) => !out(a));
-    return anchors.length && !kept.length ? [] : [{ ...e, ...(anchors.length ? { anchors: kept } : {}) }];
+    return anchors.length && !kept.length ? [] : [{ ...e, ...(anchors.length ? { anchors: kept } : {}), ...aliasesOf(e) }];
   });
   const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !out(e.record) && !cites(e.claim));
   // BOTH_STAND_RELEASE_RULE: a pair is public only when the owner released it, never when a side is sealed, never when it rests on a withheld record.
   const sealedPair = (b: Row) => (Array.isArray(b.sealed_sides) && b.sealed_sides.length > 0) || [b.claim_a, b.claim_b].some((c) => String((c as { span?: string } | undefined)?.span ?? "").startsWith("sealed:"));
   const bothStand = allBothStand
     .filter((b) => b.released === true && !sealedPair(b) && !cites(b.claim_a) && !cites(b.claim_b))
-    .map(({ history: _h, leaning: _l, sealed_sides: _s, released: _r, believed_a: _ba, believed_b: _bb, ...b }) => b);
-  const links = ((allLinks as Row[] | null) ?? []).filter((l) => !out(l.from) && !out(l.to));
+    .map(({ history: _h, leaning: _l, sealed_sides: _s, released: _r, believed_a: _ba, believed_b: _bb, ...b }) => b)
+    // MW-OVS-011: closing evidence that quotes a hidden record goes; the pair then reads as the owner's decision, with no citation to it.
+    .map((b) => (Array.isArray(b.resolution_cites) && (b.resolution_cites as unknown[]).some(cites) ? (({ resolution_cites: _rc, ...rest }) => ({ ...rest, resolution: "decision" }))(b) : b));
+  // MW-OVS-011: a link stays when both its ends are shown, but a citation into a hidden record (the check allows extra ones) is dropped.
+  const links = ((allLinks as Row[] | null) ?? [])
+    .filter((l) => !out(l.from) && !out(l.to))
+    .map((l) => (Array.isArray(l.cites) && (l.cites as unknown[]).some(cites) ? { ...l, cites: (l.cites as unknown[]).filter((c) => !cites(c)) } : l));
   const asked = questions.map((q) => ({
     ...q,
     ...(Array.isArray(q.last_known_source) ? { last_known_source: (q.last_known_source as string[]).filter((x) => !out(x)) } : {}),

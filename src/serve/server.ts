@@ -54,6 +54,7 @@ import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields
 import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { anyWithheld, describeWithheld, repoVisibility, withheld } from "./withheld.ts";
+import { shareableArchive } from "./shareable.ts";
 import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
@@ -1231,9 +1232,9 @@ export function createMuseumServer(opts: ServeOptions) {
       const slug = readMuseum(dir).museum?.slug ?? "museum";
       res.writeHead(200, { "content-type": "application/gzip", "content-disposition": `attachment; filename="${slug}-${G.log(dir, 1)[0].hash}.tar.gz"` });
       // The owner's own copy is everything; any other session, or the owner asking for a shareable one, gets it without what is kept private.
-      const w = withheld(dir);
       const shareable = !atLaptop(req, token, tier) || new URL(req.url ?? "", "http://x").searchParams.get("shareable") === "1";
-      return res.end(G.archive(dir, shareable ? [...w.pairs, ...w.records, ...w.heldBack] : []));
+      // MW-OVS-016: a shareable copy also drops every row and file that quotes or names a held-back record, not just its own file.
+      return res.end(shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into)) : G.archive(dir));
     }
     if (path === "upload" && method === "POST") {
       // One file per request, streamed into the intake folder, outside the museum until it is ingested.
