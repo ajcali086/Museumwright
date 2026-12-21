@@ -74,11 +74,13 @@ describe("citations (build and box)", () => {
     assert.doesNotMatch(out, /Dresden|c-0001/);
   });
 
-  it("answers lookup, search and verify over HTTP, open to any origin", async () => {
+  // MW-OVS-015 (Andrew, 2026-12-21: no accepting a leak): the box's live lookup answers only its own pages; the static cite.json is the open one.
+  it("answers lookup, search and verify over HTTP to its own pages, and tells no other site it may read", async () => {
     const p = await (await get("/api/cite/passage/r-0001/p1")).json();
     assert.equal(p.text, TEXT);
     const res = await get("/api/cite/search?q=Chemnitz");
-    assert.equal(res.headers.get("access-control-allow-origin"), "*");
+    assert.equal(res.headers.get("access-control-allow-origin"), null);
+    assert.equal((await fetch(`${b.url}/api/cite/search?q=Chemnitz`, { headers: { origin: "https://elsewhere.example" } })).status, 403);
     assert.equal((await res.json()).results[0].passage.id, "r-0001#p1");
     assert.equal((await (await get(`/api/cite/verify?passage=r-0001/p1&quote=${encodeURIComponent("Chemnitz")}`)).json()).verdict, "exact");
     assert.equal((await (await get(`/api/cite/verify?passage=r-0001/p1&quote=Dresden`)).json()).verdict, "not-found");
