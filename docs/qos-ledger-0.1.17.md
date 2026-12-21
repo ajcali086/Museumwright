@@ -49,7 +49,7 @@ Each surface starts at 100 and is scored on the build being graded, by someone o
 
 ## Measurements against the Chief's thresholds
 
-None of these has been measured: 0 raw sensitive fields across UI, store, logs, exports and network; blind screen captures; blind workflow; the 4-hour capped soak and 5 forced kills (Andrew, 2026-12-21); blind restore; recovery time; p95 cold start, search and ingest; Ergo task success. False merges (Gate 1: at most 1 in the hold-out) and missed matches need Andrew's labelled hold-out, which doesn't exist yet. **QoS score: not computed** (the per-surface rubric is a draft, and S1s are open). **Claimed: nothing.**
+None of these has been measured: 0 raw sensitive fields across UI, store, logs, exports and network; blind screen captures; blind workflow; the 4-hour capped soak (Andrew, 2026-12-21; to run on Andrew's machine); blind restore; recovery time; p95 cold start, search and ingest; Ergo task success. False merges (Gate 1: at most 1 in the hold-out) and missed matches need Andrew's labelled hold-out, which doesn't exist yet. **Measured since:** the forced kill (SYNTHETIC data, REAL cloud CPU). Its stuck-Desk finding is fixed and re-run: 120 of 120 kills recovered from the Desk, and a killed restore's leftover staging folder is open (Build's draft S3); see `docs/forced-kill-2026-12-21.md`. Not independently retested. **QoS score: not computed** (the per-surface rubric is a draft, and S1s are open). **Claimed: nothing.**
 
 ## Not on this ledger
 

@@ -9,8 +9,8 @@ Set by Andrew on 2026-12-21 and relayed by the designers. **No 0.2 greenlight un
 | 3 | Disposition 012–015 | **Not done.** Recommendations below | Shuck |
 | 4 | QoS ≥ 85 | **Blocked.** Can't be claimed: the scoring behind 76 is undefined | Definition (below) |
 | 5 | Zero S1 | **Blocked.** S1–S3 undefined | Definition (below) |
-| 6 | Soak | **Not done.** Harness ready (`scripts/stress/soak.ts`: box capped by cgroup at 4 CPUs / 8 GB, no GPU). First attempt 2026-12-21 19:27 UTC ran about 8 minutes (0 errors, 0 kept-off files served) and was lost when this cloud container was suspended while the session sat idle; a cloud session can't hold a 4-hour run | Where to run it: the real reference hardware (Andrew), or a cloud machine kept awake |
-| 7 | Forced kill | **Run, finding open.** 30 kills: no truncated file, no lost original, HEAD always sound, restore all-or-nothing; but a kill during the commit leaves the Desk stuck (9/25), `docs/forced-kill-2026-12-21.md` | The word to fix Discard (outside the privacy exception); Shuck: S-level (Build's draft S2) |
+| 6 | Soak | **Not done; to run on Andrew's machine** (Andrew, 2026-12-21: capped at 4 cores / 8 GB RAM, no GPU). Steps in `docs/soak-on-andrews-machine.md`: Docker holds the cap, and the script refuses to start without it. Tried here for 2 minutes in Docker: cap read 4 CPUs / 8192 MB, 0 errors. An earlier cloud attempt (19:27 UTC) was lost to a container suspend | Andrew runs it and sends back the two result files; Shuck: pass thresholds (Build's draft) |
+| 7 | Forced kill | **Fixed, awaiting retest.** The stuck-Desk finding is fixed on Andrew's word. Re-run: 120 of 120 kills recovered from the Desk (30 at 5 per operation, 90 at 15). One new low finding is open: a killed restore leaves its staging folder (Build's draft S3). See `docs/forced-kill-2026-12-21.md` | Independent retest; Shuck: S-levels; the word to fix the restore staging leftover |
 | 8 | Identity baseline | **Blocked.** Needs a labelled hold-out set; format below | Andrew |
 
 ## 2. The 018 deploy side: options (proposal; nothing moved)

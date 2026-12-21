@@ -9,7 +9,9 @@
  * owner's own count of items against the museum's.
  *
  * Data: SYNTHETIC. CPU: REAL, the machine it runs on (the labels say which). GPU: none.
- * Usage: node --experimental-strip-types scripts/stress/soak.ts [--hours 4] [--sample 10] [--max-items 600] [--out soak.json]
+ * Usage: node --experimental-strip-types scripts/stress/soak.ts [--hours 4] [--sample 10] [--max-items 600] [--out soak.json] [--cap external]
+ * --cap external: the cap is set outside (docker run --cpus=4 --memory=8g, the way it runs on Andrew's machine): this script makes
+ * no cgroup of its own, checks the cap it is under, and measures the box's memory from /proc. See docs/soak-on-andrews-machine.md.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
@@ -26,6 +28,7 @@ const HOURS = Number(arg("--hours", "4"));
 const SAMPLE_MIN = Number(arg("--sample", "10"));
 const MAX_ITEMS = Number(arg("--max-items", "600"));
 const OUT = arg("--out", "");
+const EXTERNAL = arg("--cap", "cgroup") === "external";
 const OWNER = "soak owner passcode here";
 const CG = { mem: "/sys/fs/cgroup/memory/mwsoak", cpu: "/sys/fs/cgroup/cpu/mwsoak" };
 const tmp = (n: string) => mkdtempSync(join(tmpdir(), `mw-soak-${n}-`));
@@ -43,6 +46,25 @@ function cap() {
   writeFileSync(join(CG.cpu, "cpu.cfs_quota_us"), "400000");
   try { writeFileSync(join(CG.mem, "memory.max_usage_in_bytes"), "0"); } catch { /* reset of the peak; not everywhere */ }
 }
+/** Under --cap external: the cap this process is under (cgroup v2 first, then v1), read, not set. */
+function externalCap() {
+  const read = (f: string) => { try { return readFileSync(f, "utf8").trim(); } catch { return ""; } };
+  const v2cpu = read("/sys/fs/cgroup/cpu.max"), v2mem = read("/sys/fs/cgroup/memory.max");
+  let cpusCap = v2cpu ? (v2cpu.startsWith("max") ? Infinity : Number(v2cpu.split(" ")[0]) / Number(v2cpu.split(" ")[1])) : Number(read("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")) / Number(read("/sys/fs/cgroup/cpu/cpu.cfs_period_us"));
+  const memCap = v2mem ? (v2mem === "max" ? Infinity : Number(v2mem)) : Number(read("/sys/fs/cgroup/memory/memory.limit_in_bytes"));
+  if (!(cpusCap > 0)) cpusCap = Infinity; // v1 quota -1: no cap
+  const ok = cpusCap > 0 && cpusCap <= 4.0001 && memCap > 0 && memCap <= 8 * 2 ** 30;
+  return { ok, text: `external (cgroup ${v2cpu ? "v2" : "v1"}): ${cpusCap === Infinity ? "no CPU cap" : `${cpusCap} CPUs`}, ${memCap === Infinity || memCap > 2 ** 50 ? "no memory cap" : `${Math.round(memCap / 2 ** 20)} MB`}` };
+}
+/** The box and everything under it, from /proc: resident memory in bytes. */
+function treeRss(pid: number): number {
+  let total = 0;
+  const kids = (p: number) => { try { return readFileSync(`/proc/${p}/task/${p}/children`, "utf8").trim().split(/\s+/).filter(Boolean).map(Number); } catch { return []; } };
+  const walk = (p: number) => { try { total += Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${p}/status`, "utf8"))?.[1] ?? 0) * 1024; } catch { /* gone */ } for (const k of kids(p)) walk(k); };
+  walk(pid);
+  return total;
+}
+let peakRss = 0;
 const cgNum = (f: string) => { try { return Number(readFileSync(f, "utf8").trim()); } catch { return NaN; } };
 const memStat = () => { const m = Object.fromEntries(readFileSync(join(CG.mem, "memory.stat"), "utf8").trim().split("\n").map((l) => l.split(" "))); return { rss: Number(m.total_rss ?? m.rss), cache: Number(m.total_cache ?? m.cache) }; };
 
@@ -50,7 +72,9 @@ const memStat = () => { const m = Object.fromEntries(readFileSync(join(CG.mem, "
 type Box = { proc: ChildProcess; url: string; setupCode: string; cookie: string };
 async function startBox(dir: string, state: string, env: Record<string, string>): Promise<Box> {
   // The shell joins the capped cgroups, then becomes the box: it and all it starts run under the cap.
-  const proc = spawn("sh", ["-c", `echo $$ > ${CG.mem}/cgroup.procs && echo $$ > ${CG.cpu}/cgroup.procs && exec "$@"`, "sh", ...NODE, CHILD, dir, state], { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const proc = EXTERNAL
+    ? spawn(NODE[0], [...NODE.slice(1), CHILD, dir, state], { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] })
+    : spawn("sh", ["-c", `echo $$ > ${CG.mem}/cgroup.procs && echo $$ > ${CG.cpu}/cgroup.procs && exec "$@"`, "sh", ...NODE, CHILD, dir, state], { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
   let err = "";
   proc.stderr!.on("data", (d) => { err += d; if (err.length > 20000) err = err.slice(-10000); });
   const line = await new Promise<string>((ok, no) => {
@@ -119,7 +143,13 @@ const du = (p: string) => Number(spawnSync("du", ["-sb", p], { encoding: "utf8" 
 
 // ---------- the run ----------
 async function main() {
-  cap();
+  let capText = "cgroup v1: cpu quota 4 CPUs, memory 8 GB (box and its children)";
+  if (EXTERNAL) {
+    const c = externalCap();
+    capText = c.text;
+    if (!c.ok) throw new Error(`Not capped at 4 CPUs / 8 GB (${c.text}). Start it with: docker run --cpus=4 --memory=8g --memory-swap=8g …`);
+    log(`cap: ${c.text}`);
+  } else cap();
   const ocr = join(tmp("ocr"), "ocr.sh");
   writeFileSync(ocr, "#!/bin/sh\necho SYNTHETIC CARD 1952 TOPPS\n");
   chmodSync(ocr, 0o755);
@@ -190,11 +220,13 @@ async function main() {
 
     if (Date.now() >= nextSample) {
       const fds = (() => { try { return readdirSync(`/proc/${b.proc.pid}/fd`).length; } catch { return NaN; } })();
-      const m = memStat();
+      const rssNow = treeRss(b.proc.pid!);
+      peakRss = Math.max(peakRss, rssNow);
+      const m = EXTERNAL ? { rss: rssNow, cache: NaN } : memStat();
       const s = {
         at: new Date().toISOString(), minutes: Math.round((Date.now() - started) / 60000),
-        cgroupRssMB: Math.round(m.rss / 2 ** 20), cgroupCacheMB: Math.round(m.cache / 2 ** 20), cgroupPeakMB: Math.round(cgNum(join(CG.mem, "memory.max_usage_in_bytes")) / 2 ** 20),
-        oomEvents: cgNum(join(CG.mem, "memory.failcnt")), cpuThrottledPeriods: Number(/nr_throttled (\d+)/.exec(readFileSync(join(CG.cpu, "cpu.stat"), "utf8"))?.[1]),
+        cgroupRssMB: Math.round(m.rss / 2 ** 20), cgroupCacheMB: Math.round(m.cache / 2 ** 20), cgroupPeakMB: EXTERNAL ? Math.round(peakRss / 2 ** 20) : Math.round(cgNum(join(CG.mem, "memory.max_usage_in_bytes")) / 2 ** 20),
+        oomEvents: EXTERNAL ? NaN : cgNum(join(CG.mem, "memory.failcnt")), cpuThrottledPeriods: EXTERNAL ? NaN : Number(/nr_throttled (\d+)/.exec(readFileSync(join(CG.cpu, "cpu.stat"), "utf8"))?.[1]),
         boxFds: fds, items: recordsOf(dir).length, repoMB: Math.round(du(join(dir, ".git")) / 2 ** 20), museumMB: Math.round(du(dir) / 2 ** 20),
         latencyMs: Object.fromEntries(Object.entries(lat).map(([k, v]) => [k, { n: v.length, p50: pct(v, 50), p95: pct(v, 95), max: Math.round(Math.max(...v)) }])),
         errors: errors.length, ...counts,
@@ -215,7 +247,7 @@ async function main() {
   const final = { crashed, tree: check(dir), head: checkHead(dir), fsck: git(dir, "fsck", "--no-progress").status === 0, clean: git(dir, "status", "--porcelain").stdout.trim() === "", items: recordsOf(dir).length, takenByOwner: counts.taken };
   if (!crashed) b.proc.kill("SIGTERM");
   const report = {
-    labels: { data: "SYNTHETIC", cpu: `REAL (${cpus().length} logical CPUs: ${cpus()[0]?.model ?? "?"}; host ${Math.round(totalmem() / 2 ** 30)} GB)`, cap: "cgroup v1: cpu quota 4 CPUs, memory 8 GB (box and its children)", gpu: "none present" },
+    labels: { data: "SYNTHETIC", cpu: `REAL (${cpus().length} logical CPUs: ${cpus()[0]?.model ?? "?"}; host ${Math.round(totalmem() / 2 ** 30)} GB)`, cap: capText, gpu: "none present" },
     hours: HOURS, started: new Date(started).toISOString(), finished: new Date().toISOString(), node: process.version, final, counts, errors, samples,
   };
   log(`done: ${JSON.stringify(final)}`);

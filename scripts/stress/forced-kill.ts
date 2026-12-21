@@ -27,7 +27,7 @@ const arg = (name: string) => { const i = process.argv.indexOf(name); return i >
 const OUT = arg("--out");
 const ONLY = arg("--only")?.split(",");
 const ITEMS = Number(arg("--items") ?? 40);
-const KILLS = 5;
+const KILLS = Number(arg("--kills") ?? 5);
 
 const tmp = (n: string) => mkdtempSync(join(tmpdir(), `mw-fk-${n}-`));
 const sh = (cwd: string, cmd: string, a: string[]) => spawnSync(cmd, a, { cwd, encoding: "utf8" });
@@ -357,7 +357,8 @@ async function trial(op: Op, killAt: number | null, label: string, template: Pre
   const findings: string[] = [];
   if (leftAs.brokenJson.length) findings.push(`S1 data loss: truncated JSON after the kill: ${leftAs.brokenJson.slice(0, 5).join(", ")}`);
   if (leftAs.fsck !== "ok") findings.push(`S1 data loss: git fsck fails after the kill: ${leftAs.fsck}`);
-  if (leftAs.missingMedia.length) findings.push(`S1 data loss: a record points at a file that is gone: ${leftAs.missingMedia.slice(0, 3).join(", ")}`);
+  // A record edited before its file is copied or moved points at nothing until the write ends or is discarded: mid-write, not lost.
+  // It is a loss only if it is still so after the owner's way back (checked below).
   let after: Trial["afterRecovery"];
   if (killAt !== null) {
     // The owner's way back: start the box, sign in, Discard on the Sync desk if anything is uncommitted.
@@ -368,20 +369,27 @@ async function trial(op: Op, killAt: number | null, label: string, template: Pre
       boxStarted = true;
       if (state) await req(c2, "login", { passcode: OWNER, name: "Owner" });
       else await req(c2, "setup", { code: c2.setupCode, passcode: OWNER, name: "Owner" });
-      if (leftAs.changed && !op.cli) discardStatus = (await req(c2, "discard", {})).status;
+      if (leftAs.changed && !op.cli) {
+        discardStatus = (await req(c2, "discard", {})).status;
+        // A lock younger than ten seconds may belong to a running git, so the first Discard can refuse; the owner tries again.
+        if (discardStatus !== 200) { findings.push(`Discard refused once (${discardStatus}), retried after 11 s`); await sleep(11_000); discardStatus = (await req(c2, "discard", {})).status; }
+      }
       await stop(c2);
     } catch (e) { findings.push(`the box did not start after the kill: ${String(e).slice(0, 120)}`); }
     const again = inspect(dir, head0);
     after = { ...again, discardStatus, boxStarted, checkTree: checkTree(dir), checkHead: checkHead(dir), applied: op.applied(dir) };
-    if (leftAs.indexLock) findings.push(again.indexLock ? "a stale .git/index.lock survives a restart: every later write fails until someone deletes it by hand" : "a stale .git/index.lock was left (cleared on restart)");
+    if (leftAs.indexLock) findings.push(again.indexLock ? "a stale .git/index.lock survives a restart: every later write fails until someone deletes it by hand" : "a stale .git/index.lock was left (cleared on restart or Discard)");
+    if (again.missingMedia.length) findings.push(`S1 data loss: after recovery a record points at a file that is gone: ${again.missingMedia.slice(0, 3).join(", ")}`);
     if (!op.cli && again.changed) findings.push(`Discard leaves ${again.changed} uncommitted change(s) (${again.staged} staged): the owner can't get back to the last commit from the Desk`);
     if (!after.checkHead.ok) findings.push(`S1: HEAD (what a push sends) fails the check: ${after.checkHead.out}`);
     if (!after.checkTree.ok && !op.cli) findings.push(`the working tree fails the check after recovery: ${after.checkTree.out}`);
     if (again.records < Math.min(records0, op.applied(dir) ? again.records : records0)) findings.push(`S1 data loss: ${records0 - again.records} record(s) gone without the operation having been kept`);
-    if (op.cli && leftAs.restoringLeft.length) findings.push(`a restore staging folder is left: ${leftAs.restoringLeft.join(", ")}`);
+    if (op.cli && leftAs.restoringLeft.length) findings.push(`a restore staging folder is left (sealed copies; git ignores it; not cleaned later): ${leftAs.restoringLeft.join(", ")}`);
     if (op.cli && existsSync(join(dir, "private")) && !op.applied(dir)) findings.push("S1: a partial private/ was left by the killed restore");
   }
-  const verdict = killAt === null ? "baseline" : findings.some((f) => f.startsWith("S1")) ? "S1" : findings.length ? "finding" : after?.applied ? "kept whole" : "not kept, nothing lost";
+  const real = findings.filter((f) => !f.startsWith("Discard refused once") && !f.startsWith("a stale .git/index.lock was left (cleared"));
+  const note = findings.length > real.length ? " (after the owner's retry)" : "";
+  const verdict = killAt === null ? "baseline" : real.some((f) => f.startsWith("S1")) ? "S1" : real.length ? "finding" : (after?.applied ? "kept whole" : "not kept, nothing lost") + note;
   rmSync(work, { recursive: true, force: true });
   return { op: op.name, kill: label, atMs: killAt ?? 0, answered, leftAs, afterRecovery: after, verdict, findings, tookMs };
 }

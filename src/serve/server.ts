@@ -104,6 +104,8 @@ const tokenKind = (t?: string): "fine-grained" | "classic" | "unknown" | undefin
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
   const dir = resolve(opts.museum);
+  // A box that was killed mid-commit can leave git's lock behind; nothing of ours is running yet, so an old one goes.
+  if (G.isRepo(dir)) G.clearStaleLock(dir);
   const desk = new Desk(stateDirFor(dir, opts.state), { idleMs: opts.idleMs });
   const pairing = new Pairing();
   const challenges = new Challenges();
@@ -1539,10 +1541,12 @@ export function createMuseumServer(opts: ServeOptions) {
           case "check":
             needMuseum();
             return check(dir);
-          case "discard":
+          case "discard": {
             needMuseum();
-            G.discard(dir);
+            const d = G.discard(dir);
+            if (!d.ok) throw new DeskError(500, `Couldn't go back to the last commit, so nothing was changed. If the box has just been restarted, try again in a few seconds. (${d.out})`);
             return { ok: true, summary: "Discarded the uncommitted changes" };
+          }
           case "remote": {
             needMuseum();
             // Where the museum's own commits go, and the token that goes with them, are the owner's at the laptop: an operator who could point the remote at their own server and ask for a pull would be sent the saved token (retest 2026-12-20, finding 1).
