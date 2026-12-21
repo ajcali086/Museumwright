@@ -35,13 +35,26 @@ export function uploadsNeedMoving(dir: string): { needed: boolean; files: number
 /** The museum's build must already copy media/uploads into public/, or moving the files would take them off the site altogether. */
 const toolsReady = (dir: string) => existsSync(join(dir, "scripts/build-public.ts")) && readFileSync(join(dir, "scripts/build-public.ts"), "utf8").includes("media/uploads/");
 
+const sameBytes = (a: string, b: string) => {
+  try {
+    return statSync(a).isFile() && statSync(b).isFile() && readFileSync(a).equals(readFileSync(b));
+  } catch {
+    return false;
+  }
+};
+
 export function planUploadsMove(dir: string): Plan {
   const state = uploadsNeedMoving(dir);
   if (!state.needed) throw new DeskError(409, "This museum's held files are already outside public/.");
   if (!state.toolsReady) throw new DeskError(409, "Update the museum's tools first: its build doesn't yet copy held files from media/uploads, so moving them now would take them off the site.");
+  // MW-OVS-031: a file in both folders is the build's copy only if the bytes match. Two different files under one name are the owner's to sort
+  // out: moving would leave the record pointing at the other one, and the next build would overwrite the old one.
+  const clash = legacyFiles(dir).filter((f) => existsSync(join(dir, UPLOADS, f)) && !sameBytes(join(dir, UPLOADS, f), join(dir, LEGACY_UPLOADS, f)));
+  if (clash.length)
+    throw new DeskError(409, `Nothing was moved: ${clash.length === 1 ? "a name is" : `${clash.length} names are`} used by two different files, one in ${LEGACY_UPLOADS} and one in ${UPLOADS}: ${clash.join(", ")}. Rename or remove one of each pair, then move again.`);
   const writes: Write[] = [];
   for (const f of legacyFiles(dir)) {
-    if (existsSync(join(dir, UPLOADS, f))) continue; // already held in media/uploads: this one is the build's copy
+    if (existsSync(join(dir, UPLOADS, f))) continue; // already held in media/uploads, byte for byte: this one is the build's copy
     writes.push({ path: `${UPLOADS}/${f}`, from: `${LEGACY_UPLOADS}/${f}` });
   }
   if (!existsSync(join(dir, UPLOADS)) && !writes.length) writes.push({ path: `${UPLOADS}/.gitkeep`, after: "" });

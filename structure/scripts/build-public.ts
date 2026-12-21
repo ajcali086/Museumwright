@@ -2,7 +2,7 @@
  * Writes the public slice (scripts/lib/public.ts) to public/data/museum.json,
  * for whatever render reads it. Run by `npm run build`, after the model check.
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { ARCHIVE_CSS, archiveHtml } from "./lib/archive.ts";
 import { createCite, type Slice } from "./lib/cite.ts";
 import { publicSlice } from "./lib/public.ts";
@@ -50,13 +50,25 @@ if (existsSync(held)) {
   mkdirSync(served, { recursive: true });
   let copied = 0;
   let kept = 0;
+  // MW-OVS-029/030: only plain files are copied. A link is never followed (git keeps links and a pull brings them; the target may be a
+  // hidden record's file, or anything on the computer that builds), and a folder is passed over rather than stopping the build.
+  const entry = (f: string) => {
+    try {
+      return lstatSync(new URL(f, held));
+    } catch {
+      return undefined;
+    }
+  };
+  const plain = (f: string) => !!entry(f)?.isFile();
   for (const f of readdirSync(held)) {
     if (f.startsWith(".")) continue;
+    if (!plain(f)) continue;
     if (isHidden(f)) kept++;
     else (copyFileSync(new URL(f, held), new URL(f, served)), copied++);
   }
   // public/images/uploads is the build's own copy here (git ignores it), so a hidden record's file is taken out of it, wherever it came from.
-  for (const f of readdirSync(served)) if (isHidden(f)) rmSync(new URL(f, served), { force: true });
+  // An earlier build may have copied a link's target under the link's name: that copy goes too.
+  for (const f of readdirSync(served)) if (isHidden(f) || (entry(f) && !plain(f))) rmSync(new URL(f, served), { recursive: true, force: true });
   console.log(`copied ${copied} held file${copied === 1 ? "" : "s"} into public/images/uploads${kept ? `; ${kept} kept back (records off the visitor view)` : ""}`);
 } else if (existsSync(served)) {
   const exposed = readdirSync(served).filter(isHidden).length;

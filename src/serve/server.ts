@@ -1688,12 +1688,13 @@ export function createMuseumServer(opts: ServeOptions) {
       const held = /^\/images\/uploads\/([^/]+)$/.exec(path)?.[1];
       const fromMedia = !!held && existsSync(join(dir, "media/uploads", held)) && statSync(join(dir, "media/uploads", held)).isFile();
       const [root, rel] = fromMedia ? [join(dir, "media/uploads"), held!] : [join(dir, "public"), path];
-      // MW-OVS-023: judge the file a link opens, not only the name asked for. A link (git keeps them; a pull brings them) that leaves
-      // public/ and media/uploads, or lands on a hidden record's file, answers as missing.
+      // MW-OVS-023/029: judge the file a link opens, not only the name asked for. A link (git keeps them; a pull brings them) that leaves
+      // the folder it is served from, or lands on a hidden record's file, answers as missing.
       const opened = normalize(join(root, rel));
       if (existsSync(opened)) {
         const real = realpathSync(opened);
-        const inside = [join(dir, "public"), join(dir, "media/uploads")].filter((d) => existsSync(d)).map((d) => realpathSync(d)).some((d) => real === d || real.startsWith(d + sep));
+        const top = realpathSync(root);
+        const inside = real === top || real.startsWith(top + sep);
         const realRel = relative(realpathSync(dir), real).split(sep).join("/").toLowerCase();
         if (!inside || hidden(realRel)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
       }
