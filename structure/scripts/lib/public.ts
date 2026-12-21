@@ -38,6 +38,8 @@ export const HIDDEN = "private";
  * is the way to show an unverified one. A record with no status counts as unverified.
  */
 export const heldOffByDefault = (r: Row) => r.visibility === undefined && r.status !== "verified" && r.status !== "not-held";
+// A record's own words, read as the check reads them (this file may import only its own list).
+const wordsOf = (r: Row) => [r.title, r.caption ?? "", r.credit ?? "", r.alt ?? "", ...((r.passages as { text: string }[] | undefined) ?? []).map((p) => p.text)].join("\n");
 const recordOf = (span: string) => (span.startsWith("plate:") ? span.slice(6) : span.split("#")[0]);
 
 export function publicSlice(base: URL) {
@@ -70,10 +72,20 @@ export function publicSlice(base: URL) {
           }),
         }
       : {};
+  const shownText = new Map(records.map((r) => [String(r.id), wordsOf(r)]));
   const entities = allEntities.flatMap((e) => {
     const anchors = (e.anchors as string[] | undefined) ?? [];
     const kept = anchors.filter((a) => !out(a));
-    return anchors.length && !kept.length ? [] : [{ ...e, ...(anchors.length ? { anchors: kept } : {}), ...aliasesOf(e) }];
+    if (anchors.length && !kept.length) return [];
+    const ent: Row = { ...e, ...(anchors.length ? { anchors: kept } : {}), ...aliasesOf(e) };
+    if (!anchors.length || kept.length === anchors.length) return [ent];
+    // MW-OVS-017: once a hidden anchor goes, the label stays only if a shown anchor spells it; else a shown alias a shown anchor spells
+    // becomes the label; else the entity goes, so a name only a hidden record holds is never published.
+    const spelled = (n: unknown) => typeof n === "string" && !!n && kept.some((a) => shownText.get(recordOf(a))?.includes(n));
+    if (spelled(ent.label)) return [ent];
+    const aliases = (ent.aliases as { name: string }[] | undefined) ?? [];
+    const next = aliases.find((a) => spelled(a.name));
+    return next ? [{ ...ent, label: next.name, aliases: aliases.filter((a) => a !== next) }] : [];
   });
   const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !out(e.record) && !cites(e.claim));
   // BOTH_STAND_RELEASE_RULE: a pair is public only when the owner released it, never when a side is sealed, never when it rests on a withheld record.

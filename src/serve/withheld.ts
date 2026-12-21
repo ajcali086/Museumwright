@@ -48,3 +48,21 @@ export async function repoVisibility(repo: string): Promise<Visibility> {
     return "unknown";
   }
 }
+
+/**
+ * The files of the records a visitor may not see (marked private, or unverified and held off): each one's own media and anything in
+ * public/images/uploads named for it (intake writes <id>.<ext> there). Holding a record off the visitor view hid its JSON, not its
+ * file (MW-OVS-018). Paths are relative to the museum, with forward slashes.
+ */
+export function hiddenFiles(dir: string, w: Withheld = withheld(dir)): Set<string> {
+  const out = new Set<string>();
+  const uploads = "public/images/uploads";
+  const names = existsSync(join(dir, uploads)) ? readdirSync(join(dir, uploads)) : [];
+  for (const f of [...w.records, ...w.heldBack]) {
+    const r = read(dir, f);
+    const id = String(r?.id ?? "");
+    for (const m of Array.isArray(r?.media) ? (r!.media as unknown[]) : []) if (typeof m === "string" && m) out.add(m.replace(/\\/g, "/").replace(/^\.\//, ""));
+    if (id) for (const n of names) if (n.startsWith(`${id}.`) || n.startsWith(`${id}-`)) out.add(`${uploads}/${n}`);
+  }
+  return out;
+}
