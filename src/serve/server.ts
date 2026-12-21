@@ -1673,24 +1673,26 @@ export function createMuseumServer(opts: ServeOptions) {
       const hidden = (rel: string) => namedForHidden(dir, rel.split("/").pop() ?? "") || [...hiddenFiles(dir)].some((f) => f.toLowerCase() === rel);
       if (hidden(asked) || hidden(alsoHeld)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
       // MW-OVS-012: the public museum shares the Desk's origin, so it gets the published page policy, and an SVG is sandboxed (no script).
+      // Held files live in media/uploads (MW-OVS-018); the box serves them from there at /images/uploads/, so a new photograph shows before the next build.
+      const held = /^\/images\/uploads\/([^/]+)$/.exec(path)?.[1];
+      const fromMedia = !!held && existsSync(join(dir, "media/uploads", held)) && statSync(join(dir, "media/uploads", held)).isFile();
+      const [root, rel] = fromMedia ? [join(dir, "media/uploads"), held!] : [join(dir, "public"), path];
+      // MW-OVS-032: a folder is answered with its index.html, so that is the file judged below and the file whose kind sets the policy.
+      const asIs = normalize(join(root, rel));
+      const opened = existsSync(asIs) && statSync(asIs).isDirectory() ? join(asIs, "index.html") : asIs;
       // MW-OVS-026: anything under /images/ is a picture or a document someone added, never a page or a script. It is sandboxed with no
       // script, and a page, script or XML there goes out as plain text to download, so nothing a person can upload (the editor, a pull)
       // runs on the Desk's origin. An SVG stays an image (an <img> never runs its script; opened on its own, the sandbox stops it), so
       // pictures still show. A PDF keeps the museum's policy unsandboxed: browsers won't show a PDF in a sandboxed page.
       const underImages = /^\/images\//i.test(path);
-      const live = /\.(html?|xhtml|xht|js|mjs|cjs|xml|xsl|xslt)$/i.test(path);
+      const live = /\.(html?|xhtml|xht|js|mjs|cjs|xml|xsl|xslt)$/i.test(opened);
       const policy: Record<string, string> = !underImages
         ? { "content-security-policy": /\.svgz?$/i.test(path) ? `${MUSEUM_CSP}; sandbox` : MUSEUM_CSP }
         : /\.pdf$/i.test(path)
           ? { "content-security-policy": MUSEUM_CSP }
           : { "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", ...(live ? { "content-type": "text/plain; charset=utf-8", "content-disposition": "attachment" } : {}) };
-      // Held files live in media/uploads (MW-OVS-018); the box serves them from there at /images/uploads/, so a new photograph shows before the next build.
-      const held = /^\/images\/uploads\/([^/]+)$/.exec(path)?.[1];
-      const fromMedia = !!held && existsSync(join(dir, "media/uploads", held)) && statSync(join(dir, "media/uploads", held)).isFile();
-      const [root, rel] = fromMedia ? [join(dir, "media/uploads"), held!] : [join(dir, "public"), path];
       // MW-OVS-023/029: judge the file a link opens, not only the name asked for. A link (git keeps them; a pull brings them) that leaves
       // the folder it is served from, or lands on a hidden record's file, answers as missing.
-      const opened = normalize(join(root, rel));
       if (existsSync(opened)) {
         const real = realpathSync(opened);
         const top = realpathSync(root);
