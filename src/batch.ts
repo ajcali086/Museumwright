@@ -26,8 +26,12 @@ import { bytesHash, inputHash, normalize, runInstant, sniff, type RunLog } from 
 
 const TEXT = new Set([".txt", ".md", ".log"]);
 
-/** MW-OVS-027: what a computer leaves beside files on its own (Finder, Explorer, Spotlight, the Trash): passed over without a word. */
-const LITTER = /^(\.DS_Store|\._.*|Thumbs\.db|ehthumbs\.db|desktop\.ini|\.Spotlight-V100|\.Trashes|\.fseventsd|\.TemporaryItems|\.localized)$/i;
+/**
+ * MW-OVS-027, MW-OVS-033: what a computer or a drive keeps beside files on its own (Finder, Explorer, Spotlight, the Trash, a drive's
+ * recycle bin and system folder, a folder's custom icon, a zip's Mac leftovers): passed over without a word. A recycle bin holds files the
+ * owner deleted, so it is never read.
+ */
+const LITTER = /^(\.DS_Store|\._.*|Thumbs\.db|ehthumbs\.db|desktop\.ini|\.Spotlight-V100|\.Trashes|\.fseventsd|\.TemporaryItems|\.localized|Icon\r|__MACOSX|\.AppleDouble|\$RECYCLE\.BIN|RECYCLER|System Volume Information)$/i;
 /** Every file under dir. A name starting with a dot isn't read, but it is returned in `dotted` so the skip record names it (MW-OVS-014). */
 function walk(dir: string, dotted: string[] = []): string[] {
   return readdirSync(dir)

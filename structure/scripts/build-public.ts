@@ -69,6 +69,17 @@ if (existsSync(held)) {
   // public/images/uploads is the build's own copy here (git ignores it), so a hidden record's file is taken out of it, wherever it came from.
   // An earlier build may have copied a link's target under the link's name: that copy goes too.
   for (const f of readdirSync(served)) if (isHidden(f) || (entry(f) && !plain(f))) rmSync(new URL(f, served), { recursive: true, force: true });
+  // MW-OVS-032: the build never puts a link here, so any link in this folder (or a folder in it: a committed sub/index.html that is a link)
+  // came from elsewhere and could hand the host a hidden file or one outside the museum. Links go; real files are left alone.
+  const dropLinks = (at: URL) => {
+    for (const f of readdirSync(at)) {
+      const p = new URL(encodeURIComponent(f), at);
+      const st = lstatSync(p);
+      if (st.isSymbolicLink()) rmSync(p, { force: true });
+      else if (st.isDirectory()) dropLinks(new URL(`${encodeURIComponent(f)}/`, at));
+    }
+  };
+  dropLinks(served);
   console.log(`copied ${copied} held file${copied === 1 ? "" : "s"} into public/images/uploads${kept ? `; ${kept} kept back (records off the visitor view)` : ""}`);
 } else if (existsSync(served)) {
   const exposed = readdirSync(served).filter(isHidden).length;
