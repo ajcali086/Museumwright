@@ -480,14 +480,18 @@ export const checks: Check[] = [
     },
   },
   {
-    name: "a private record's photographs are not in public/: no path into it, no copy of its file there",
+    name: "a private record's photographs are not in public/ or media/uploads: no path into either, no copy of its file there",
     run: (m, base) =>
       m.records
         .filter((r) => (r as { visibility?: string }).visibility === "private")
         .flatMap((r) =>
           (r.media ?? []).flatMap((p) => [
-            ...fail(!/^(\.\/)?public\//.test(p), `${r.id}: private, but its media ${p} is under public/`),
-            ...fail(!existsSync(new URL(`public/images/uploads/${p.split("/").pop()}`, base)) || /^(\.\/)?public\//.test(p), `${r.id}: private, but a copy of ${p.split("/").pop()} is in public/images/uploads`),
+            ...fail(!/^(\.\/)?(public|media\/uploads)\//.test(p), `${r.id}: private, but its media ${p} is under ${/^(\.\/)?public\//.test(p) ? "public/" : "media/uploads"}`),
+            // In a museum whose held files live in media/uploads, public/images/uploads is the build's copy (git ignores it, and every
+            // build takes a hidden record's file out of it), so the committed folder is the one that counts.
+            ...(existsSync(new URL("media/uploads/", base)) ? ["media/uploads"] : ["public/images/uploads"]).flatMap((u) =>
+              fail(!existsSync(new URL(`${u}/${p.split("/").pop()}`, base)) || /^(\.\/)?(public|media\/uploads)\//.test(p), `${r.id}: private, but a copy of ${p.split("/").pop()} is in ${u}`),
+            ),
           ]),
         ),
   },

@@ -15,7 +15,7 @@ pipeline validates.
 | Links       | `src/model/links.json`    | The curator, keeping a link: a door between two records |
 | Evidence    | `src/model/evidence.json` | The curator: a link is a curator's act             |
 | Corrections | `src/data/corrections`    | The curator; and `mw`, which proposes names, contradictions, questions, gaps, duplicates and links (status `proposed`), each citing its spans |
-| Media       | `public/images/uploads`   | The files a pull fetched; each path on its record  |
+| Media       | `media/uploads`           | The files a pull fetched; each path on its record  |
 
 `meta/sequences.json` holds the IDs claimed, by input hash, so a re-run of
 `mw` over the same input claims nothing new. `meta/tombstones.json` lists
@@ -79,7 +79,9 @@ photograph as its media; later photographs (the back, a detail) attach to it.
 An item starts `private`: its files live in `private/media` (git ignores it),
 and neither the slice nor `public/` holds anything of it. Showing it
 (`public` or `public-no-value`) makes a stripped copy of each photograph in
-`public/images/uploads`; making it private again removes the copies. A
+`media/uploads`; making it private again removes the copies. The build
+copies only shown items' files from `media/uploads` into
+`public/images/uploads`, which git ignores. A
 photograph is one input: the same bytes never make a second item, and a
 retired item's ID is never reissued. Words a machine read off a photograph
 (`machine_read` passages) stay in the repository and never enter the slice.

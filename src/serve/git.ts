@@ -4,6 +4,8 @@
  * GitHub and comes back from it. Plain git commands; git must be installed.
  */
 import { execFileSync } from "node:child_process";
+import { rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { limitMs } from "../limits.ts";
 
 export type GitResult = { ok: boolean; out: string };
@@ -49,10 +51,37 @@ export function commitAll(dir: string, name: string, message: string): string | 
   return git(dir, ["rev-parse", "--short", "HEAD"]).out;
 }
 
-/** Back to the last commit: what a refused write leaves behind is taken away. */
-export function discard(dir: string) {
-  git(dir, ["checkout", "-q", "--", "."]);
-  git(dir, ["clean", "-fdq"]);
+/** Git holds index.lock for milliseconds; one this old was left by a git that was killed (a crash, a power cut). */
+const STALE_LOCK_MS = 10_000;
+
+/**
+ * A git killed mid-command leaves .git/index.lock behind, and every later git that writes the index fails until it goes. Removed
+ * only when it is old enough that no running git can be holding it. Says whether one was removed.
+ */
+export function clearStaleLock(dir: string): boolean {
+  const g = git(dir, ["rev-parse", "--absolute-git-dir"]);
+  if (!g.ok) return false;
+  const lock = join(g.out, "index.lock");
+  try {
+    if (Date.now() - statSync(lock).mtimeMs < STALE_LOCK_MS) return false;
+    rmSync(lock);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Back to the last commit: what a refused write leaves behind is taken away, staged or not. A write killed between `git add` and
+ * `git commit` leaves its change staged; resetting the index as well as the files is what takes that away (forced kill, 2026-12-21).
+ * If the reset fails, nothing more is done (cleaning alone would delete new files while edited records stayed) and the failure is
+ * returned, for the owner to be told.
+ */
+export function discard(dir: string): GitResult {
+  clearStaleLock(dir);
+  const reset = git(dir, ["reset", "-q", "--hard", "HEAD"]);
+  if (!reset.ok) return reset;
+  return git(dir, ["clean", "-fdq"]);
 }
 
 export function log(dir: string, n = 15) {

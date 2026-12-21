@@ -64,10 +64,10 @@ describe("photographs are sealed at rest", () => {
 
     assert.equal((await c.req("visibility", { id: "r-0001", visibility: "public" })).status, 200);
     assert.deepEqual(plaintextUnder(join(dir, "private"), ...needles), [], "after show");
-    assert.equal(readdirSync(join(dir, "public/images/uploads")).filter((f) => f !== ".gitkeep").length, 2, "the stripped public copies exist");
+    assert.equal(readdirSync(join(dir, "media/uploads")).filter((f) => f !== ".gitkeep").length, 2, "the stripped public copies exist");
     assert.equal((await c.req("visibility", { id: "r-0001", visibility: "private" })).status, 200);
     assert.deepEqual(plaintextUnder(join(dir, "private"), ...needles), [], "after hide");
-    assert.equal(readdirSync(join(dir, "public/images/uploads")).filter((f) => f !== ".gitkeep").length, 0, "hidden, the public copies are gone");
+    assert.equal(readdirSync(join(dir, "media/uploads")).filter((f) => f !== ".gitkeep").length, 0, "hidden, the public copies are gone");
 
     const backup = Buffer.from((await c.req("backup")).body as ArrayBuffer);
     for (const n of needles) assert.ok(!backup.includes(n), "the backup holds a photograph in the clear");

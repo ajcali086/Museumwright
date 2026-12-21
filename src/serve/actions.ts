@@ -9,7 +9,7 @@
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { limitMs } from "../limits.ts";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { packFor } from "../pack.ts";
 import { teach } from "./lexhooks.ts";
@@ -19,7 +19,7 @@ import { commitAll, discard, dirty, git } from "./git.ts";
 import { PATHS, readMuseum, recordText, spanRecord, spans, type Correction, type Entity, type Museum } from "./museum.ts";
 
 /** A file written whole, or (retiring a record) taken away. */
-export type Write = { path: string; after: string; delete?: false } | { path: string; delete: true };
+export type Write = { path: string; after: string; delete?: false; from?: undefined } | { path: string; delete: true; from?: undefined } | { path: string; from: string; delete?: false; after?: undefined };
 export type Diff = { path: string; before: string | null; after: string | null };
 export type Plan = { summary: string; writes: Write[] };
 
@@ -47,6 +47,7 @@ export function check(dir: string) {
 export function diffOf(dir: string, plan: Plan): Diff[] {
   return plan.writes.map((w) => {
     const p = join(dir, w.path);
+    if (w.from !== undefined) return { path: w.path, before: null, after: `(moved here from ${w.from})` };
     const before = existsSync(p) ? (/\.(json|txt|md|log)$/.test(w.path) ? readFileSync(p, "utf8") : `(a file of ${readFileSync(p).length} bytes)`) : null;
     return { path: w.path, before, after: w.delete ? null : w.after };
   });
@@ -61,9 +62,23 @@ export function apply(dir: string, plan: Plan, who: string) {
       continue;
     }
     mkdirSync(dirname(join(dir, w.path)), { recursive: true });
+    if (w.from !== undefined) {
+      renameSync(join(dir, w.from), join(dir, w.path));
+      continue;
+    }
     writeFileSync(join(dir, w.path), w.after);
   }
   return settle(dir, plan.summary, who);
+}
+
+/**
+ * In a museum whose held files live in media/uploads, public/images/uploads is the build's copy and git ignores it. A museum that
+ * committed it before the move keeps it tracked (ignoring doesn't untrack), so it is taken out of the index here, in the same commit.
+ */
+function untrackBuildCopy(dir: string) {
+  if (!existsSync(join(dir, "media/uploads")) || !existsSync(join(dir, ".gitignore"))) return;
+  if (!readFileSync(join(dir, ".gitignore"), "utf8").split(/\r?\n/).includes("public/images/uploads/")) return;
+  git(dir, ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "public/images/uploads"]);
 }
 
 /** After any write (a plan, a pull, an upload): the check decides whether it stays. */
@@ -74,6 +89,7 @@ export function settle(dir: string, summary: string, who: string) {
     return { ok: false as const, refusal: `The check refused this, so nothing was kept. ${c.problems.join(" · ")}`, problems: c.problems };
   }
   museumScript(dir, "scripts/build-public.ts");
+  untrackBuildCopy(dir);
   const commit = commitAll(dir, who, summary);
   return { ok: true as const, commit, summary };
 }

@@ -3,7 +3,7 @@
  *
  * An item starts private, and its files live in private/media (git ignores
  * it; no build reads it). Showing an item makes a stripped copy of each
- * photograph in public/images/uploads and points the record at the copies;
+ * photograph in media/uploads and points the record at the copies;
  * making it private again takes the copies away and points the record back.
  * The original is never moved, so the two states differ by one folder.
  * Pairing a back or a detail photograph is attaching it to the item.
@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { basename, join } from "node:path";
 import { stripMetadata, isStrippable } from "./media.ts";
 import { dropOcr, moveOcr, sealOcr } from "./ocrstore.ts";
-import { PRIVATE_MEDIA, UPLOADS } from "./repo.ts";
+import { PRIVATE_MEDIA, uploadsOf } from "./repo.ts";
 import { runInstant } from "./util.ts";
 import { openMedia, VaultError, writeMedia } from "./vault.ts";
 
@@ -38,9 +38,10 @@ const nameOf = (path: string) => basename(path);
 function sync(dir: string, r: Rec, key?: Buffer) {
   const shown = (r.visibility ?? "private") !== "private";
   const names = (r.media ?? []).map(nameOf);
-  mkdirSync(join(dir, UPLOADS), { recursive: true });
+  const uploads = uploadsOf(dir);
+  mkdirSync(join(dir, uploads), { recursive: true });
   for (const name of names) {
-    const copy = join(dir, UPLOADS, name);
+    const copy = join(dir, uploads, name);
     if (shown) {
       // Showing opens the sealed original, which needs the vault key; the public copy is stripped.
       if (!key) throw new VaultError("Showing an item opens its photographs, which only a signed-in owner can do.");
@@ -49,7 +50,7 @@ function sync(dir: string, r: Rec, key?: Buffer) {
       writeFileSync(copy, isStrippable(ext) ? stripMetadata(new Uint8Array(original), ext) : original);
     } else rmSync(copy, { force: true });
   }
-  r.media = names.map((n) => `${shown ? UPLOADS : PRIVATE_MEDIA}/${n}`);
+  r.media = names.map((n) => `${shown ? uploads : PRIVATE_MEDIA}/${n}`);
 }
 
 /** Every item the museum holds, as the desk lists them. */
@@ -117,7 +118,7 @@ export function pair(dir: string, from: string, into: string, key?: Buffer) {
     const name = `${into}-${n}.${ext}`;
     writeFileSync(join(dir, PRIVATE_MEDIA, name), readFileSync(join(dir, PRIVATE_MEDIA, old)));
     rmSync(join(dir, PRIVATE_MEDIA, old), { force: true });
-    rmSync(join(dir, UPLOADS, old), { force: true });
+    rmSync(join(dir, uploadsOf(dir), old), { force: true });
     b.media = [...(b.media ?? []), `${PRIVATE_MEDIA}/${name}`];
     // Sealed words follow their photograph to the other item, renamed and never opened.
     moveOcr(dir, String(a.source?.input_hash), i === 0 ? "ocr" : `ocr-${i + 1}`, String(b.source?.input_hash), `ocr-${n}`);

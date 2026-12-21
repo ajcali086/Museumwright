@@ -32,7 +32,7 @@ backend:
 publish_mode: editorial_workflow
 app_title: "@@MW_TITLE@@ · Curator"
 
-media_folder: public/images/uploads
+media_folder: media/uploads
 public_folder: /images/uploads
 
 output:
@@ -224,7 +224,7 @@ collections:
         default: unverified
       - name: media
         label: Files held
-        hint: Repository paths (public/images/uploads/r-0001.jpg).
+        hint: Repository paths (media/uploads/r-0001.jpg).
         widget: list
         required: false
         field: { name: path, label: Path, widget: string }

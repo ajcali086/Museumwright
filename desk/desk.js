@@ -138,7 +138,7 @@ function diffView(diff) {
 }
 
 /** Changes to the museum's own machinery are not text the owner reads line by line: say what changes in words, and keep the exact lines one click away. */
-const PLAIN_PREVIEW = new Set(["tools-update", "both-stand-seal-move", "both-stand-migrate"]);
+const PLAIN_PREVIEW = new Set(["tools-update", "both-stand-seal-move", "both-stand-migrate", "uploads-move"]);
 function plainDiff(diff) {
   const fresh = diff.filter((d) => d.before === null).length;
   return [
@@ -2265,6 +2265,20 @@ function evidence() {
 
 /* ── the site: what visitors see ──────────────────────────────── */
 
+/** MW-OVS-018: a museum made before held files moved out of public/ still publishes every file, kept-off records' included. */
+function uploadsCard() {
+  const u = S.site?.uploads;
+  if (!u?.needed) return null;
+  const slot = h("div");
+  return h("section", { class: "panel warn", id: "uploads-move" },
+    h("h2", {}, "Move held files out of public/"),
+    h("p", {}, `This museum keeps its documents and photographs in public/images/uploads${u.files ? ` (${u.files} file${u.files === 1 ? "" : "s"})` : ""}, and the host publishes everything in public/, including the files of records you keep off the visitor view. Moving them to media/uploads means each build publishes only the files visitors may see. Files already sent to GitHub stay in its history.`),
+    u.toolsReady
+      ? h("div", { class: "actions" }, h("button", { type: "button", id: "uploads-move-go", onclick: (e) => previewThenWrite(slot, "uploads-move", {}, e.currentTarget) }, "See every file that will move…"))
+      : h("p", { class: "meta" }, "First update the museum's tools (on Both Stand): its build has to copy the moved files back for visitors before they can move."),
+    slot);
+}
+
 function exposureCard() {
   const ex = S.site?.exposure;
   if (!ex || (!ex.undecided.length && !ex.heldBack?.length)) return null;
@@ -2302,6 +2316,7 @@ function site() {
   return [
     h("div", { class: "head-row" }, h("h1", {}, "Site"), h("a", { href: "/", target: "_blank", rel: "noopener" }, h("button", { type: "button", class: "primary" }, "Open the museum ↗"))),
     h("p", { class: "quiet" }, "What visitors on this network see, built from the museum after every change the check lets stand. The queue never reaches it."),
+    uploadsCard(),
     exposureCard(),
     st.built
       ? [h("h2", {}, "Visitors see"), h("div", { class: "stats" }, stat(st.records, "records"), stat(st.entities, "entities"), stat(st.questions, "questions"), stat(st.evidence, "evidence links")),

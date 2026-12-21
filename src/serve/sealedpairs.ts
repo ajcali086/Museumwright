@@ -69,7 +69,7 @@ export function routePairs(dir: string, plan: Plan): { git: Plan; sealed: { put:
   const own = new RegExp(`^${GIT}/([^/]+)\\.json$`);
   for (const w of plan.writes) {
     const m = own.exec(w.path);
-    if (!m || !canSeal(dir)) { out.push(w); continue; }
+    if (!m || !canSeal(dir) || w.from !== undefined) { out.push(w); continue; }
     const id = m[1];
     if (!safe(id)) throw new DeskError(400, "That isn't a name an entry can have.");
     if (w.delete) {

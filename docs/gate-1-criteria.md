@@ -5,12 +5,12 @@ Set by Andrew on 2026-12-21 and relayed by the designers. **No 0.2 greenlight un
 | # | Criterion | Status (2026-12-21) | Waiting on |
 |---|---|---|---|
 | 1 | Retest 020–022 | **Not done.** Fixed in #103 (4375060); designers' independent retest running | Designers |
-| 2 | Fix the 018 deploy side | **Blocked.** Box and shareable copy fixed (#101); deploy side open; options below | Shuck's ruling on where uploads live |
+| 2 | Fix the 018 deploy side | **Fixed, awaiting retest.** Andrew ruled "uploads out, deploy" (option A below); built: `media/uploads` + build copy + owner-confirmed migration | Independent retest; Andrew's go-ahead before migrating live Spirit of Martinez |
 | 3 | Disposition 012–015 | **Not done.** Recommendations below | Shuck |
 | 4 | QoS ≥ 85 | **Blocked.** Can't be claimed: the scoring behind 76 is undefined | Definition (below) |
 | 5 | Zero S1 | **Blocked.** S1–S3 undefined | Definition (below) |
-| 6 | Soak | **Not done.** Proposal below; reference hardware undefined | Shuck/Andrew: accept the test, name the hardware |
-| 7 | Forced kill | **Not done.** Proposal below | Shuck/Andrew: accept the test |
+| 6 | Soak | **Not done; to run on Andrew's machine** (Andrew, 2026-12-21: capped at 4 cores / 8 GB RAM, no GPU). Steps in `docs/soak-on-andrews-machine.md`: Docker holds the cap, and the script refuses to start without it. Tried here for 2 minutes in Docker: cap read 4 CPUs / 8192 MB, 0 errors. An earlier cloud attempt (19:27 UTC) was lost to a container suspend | Andrew runs it and sends back the two result files; Shuck: pass thresholds (Build's draft) |
+| 7 | Forced kill | **Fixed, awaiting retest.** The stuck-Desk finding is fixed on Andrew's word. Re-run: 120 of 120 kills recovered from the Desk (30 at 5 per operation, 90 at 15). One new low finding is open: a killed restore leaves its staging folder (Build's draft S3). See `docs/forced-kill-2026-12-21.md` | Independent retest; Shuck: S-levels; the word to fix the restore staging leftover |
 | 8 | Identity baseline | **Blocked.** Needs a labelled hold-out set; format below | Andrew |
 
 ## 2. The 018 deploy side: options (proposal; nothing moved)

@@ -5,6 +5,8 @@ node_modules/
 # Generated on every dev start and build (scripts/cms-build.ts, scripts/build-public.ts).
 public/admin/config.yml
 public/data/
+# Copied from media/uploads by every build, the files of records a visitor may see and no others (MW-OVS-018).
+public/images/uploads/
 
 # Private by default: values, locations and original photographs of a collection never leave the box in the clear.
 private/

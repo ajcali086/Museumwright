@@ -49,7 +49,7 @@ describe("mw batch", () => {
     const pdf = records.find((x) => x.title === "ledger.pdf");
     assert.equal(pdf.kind, "document");
     assert.deepEqual(pdf.passages, [{ id: "p1-1", text: "Received of Mr. Ezra Pound, ten dollars." }]);
-    assert.deepEqual(pdf.media, [`public/images/uploads/${pdf.id}.pdf`]);
+    assert.deepEqual(pdf.media, [`media/uploads/${pdf.id}.pdf`]);
     const scan = records.find((x) => x.title === "ledger.pdf, page 2");
     assert.equal(scan.kind, "image");
     assert.equal(scan.caption, "", "a scanned page is a plate, not an OCR guess");
@@ -83,7 +83,7 @@ describe("mw batch", () => {
     writeFileSync(join(dir, "meta/tombstones.json"), JSON.stringify([{ id: photoId, date: "2026-10-05", reason: "Not ours." }], null, 2));
     const { rmSync } = await import("node:fs");
     rmSync(join(dir, "src/model/records", `${photoId}.json`));
-    rmSync(join(dir, "public/images/uploads", `${photoId}.jpg`));
+    rmSync(join(dir, "media/uploads", `${photoId}.jpg`));
     writeFileSync(join(folder, "later.txt"), "A later note.\n");
     const r = await mw(["batch", folder, "--museum", dir]);
     assert.equal(r.code, 0, r.out);

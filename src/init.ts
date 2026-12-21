@@ -20,14 +20,14 @@ import { slugify, type RunLog } from "./util.ts";
 
 export const STRUCTURE = fileURLToPath(new URL("../structure/", import.meta.url));
 
-const FOLDERS = ["src/model/records", "src/model/entities", "src/model/questions", "src/data/corrections", "public/images/uploads", "meta"];
+const FOLDERS = ["src/model/records", "src/model/entities", "src/model/questions", "src/data/corrections", "media/uploads", "meta"];
 const UNIVERSAL = ["corrections", "records", "entities", "questions", "both_stand", "links", "evidence"];
 
 /** Which step writes a structure file. */
 function stepOf(path: string): 1 | 2 | 3 | 4 {
   if (path.startsWith("meta/")) return 4;
   if (path === "src/cms/config.yml") return 2;
-  if (path.startsWith("src/model/") || path.startsWith("src/data/") || path.startsWith("public/images/")) return 1;
+  if (path.startsWith("src/model/") || path.startsWith("src/data/") || path.startsWith("media/")) return 1;
   return 3;
 }
 
@@ -86,6 +86,8 @@ export function init(name: string, opts: InitOptions, log: RunLog): string {
   log.say(`init ${slug} → ${dir}`);
 
   write(1);
+  // The build's own copy of the held files visitors may see (git ignores it): there from the start, so a viewer finds the folder.
+  mkdirSync(join(dir, "public/images/uploads"), { recursive: true });
   ok("1 folders", FOLDERS.filter((f) => f !== "meta").every((f) => existsSync(join(dir, f))) && existsSync(join(dir, "src/model/evidence.json")), "records, entities, questions, evidence.json, corrections, uploads");
 
   write(2);

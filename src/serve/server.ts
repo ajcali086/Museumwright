@@ -53,6 +53,7 @@ import { readBothStandGit } from "./kinds.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
+import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, hiddenFiles, repoVisibility, withheld } from "./withheld.ts";
 import { shareableArchive } from "./shareable.ts";
 import { describeExposure, exposure } from "./exposure.ts";
@@ -103,6 +104,8 @@ const tokenKind = (t?: string): "fine-grained" | "classic" | "unknown" | undefin
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
   const dir = resolve(opts.museum);
+  // A box that was killed mid-commit can leave git's lock behind; nothing of ours is running yet, so an old one goes.
+  if (G.isRepo(dir)) G.clearStaleLock(dir);
   const desk = new Desk(stateDirFor(dir, opts.state), { idleMs: opts.idleMs });
   const pairing = new Pairing();
   const challenges = new Challenges();
@@ -323,7 +326,7 @@ export function createMuseumServer(opts: ServeOptions) {
         .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || ((b as { rank?: number }).rank ?? 0) - ((a as { rank?: number }).rank ?? 0) || a.id.localeCompare(b.id, "en", { numeric: true })),
       collector: museumIntake(dir) === "item",
       triage: { ...cutoffsOf(dir), changes: readTriage(dir).log.length },
-      records: m.records.map((r) => ({ ...r, ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, ""))) })),
+      records: m.records.map((r) => ({ ...r, ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, "").replace(/^media\/uploads\//, "images/uploads/"))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
@@ -334,7 +337,7 @@ export function createMuseumServer(opts: ServeOptions) {
       // A link to a private record says the record exists and what it is joined to: hidden with it, as the evidence and the queue are.
       links: readLinks(dir).filter((l) => ![l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))),
       evidence: m.evidence,
-      site: { ...site(), exposure: limited ? undefined : exposure(dir) },
+      site: { ...site(), exposure: limited ? undefined : exposure(dir), uploads: limited ? undefined : uploadsNeedMoving(dir) },
       ids: { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones },
       // A problem that names something withheld from this session is withheld with it (it can quote the words).
       // A problem line can quote a private record, or a link to one (retest finding 3): it is withheld by the same rule as the record, for everyone who can't open it.
@@ -544,7 +547,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (tier === "owner") return true;
     if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
     if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
-    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-seal-move|both-stand-migrate|tools-update|both-stand-agenda)/.test(path);
+    return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-seal-move|both-stand-migrate|tools-update|uploads-move|both-stand-agenda)/.test(path);
   }
 
 
@@ -1217,12 +1220,12 @@ export function createMuseumServer(opts: ServeOptions) {
       // A photograph of a private record answers as missing to a session that may not open private records (the id in a sealed file's name is the record's).
       const ofRecord = /^private\/media\/(r-\d+)[-.]/.exec(p)?.[1];
       if (!mayOpenPrivate(req, token, tier) && (privateMedia().has(p) || (ofRecord && privateIds().has(ofRecord)))) throw new DeskError(404, "No such photograph.");
-      if (!/^(private\/media|public\/images\/uploads)\/[\w.-]+$/.test(p) || p.includes("..") || !existsSync(join(dir, p))) throw new DeskError(404, "No such photograph.");
+      if (!/^(private\/media|public\/images\/uploads|media\/uploads)\/[\w.-]+$/.test(p) || p.includes("..") || !existsSync(join(dir, p))) throw new DeskError(404, "No such photograph.");
       const k = desk.key(token);
       if (!k) throw new DeskError(423, "Photographs open only for a signed-in owner or family member.");
       let bytes: Buffer;
       try {
-        bytes = p.startsWith("public/") ? readFileSync(join(dir, p)) : openMedia(dir, k, readFileSync(join(dir, p)));
+        bytes = !p.startsWith("private/") ? readFileSync(join(dir, p)) : openMedia(dir, k, readFileSync(join(dir, p)));
       } catch (e) {
         throw new DeskError(422, (e as Error).message);
       }
@@ -1346,7 +1349,7 @@ export function createMuseumServer(opts: ServeOptions) {
               const notes = (b.notes ?? {}) as Record<string, string>;
               for (const r of readMuseum(dir).records) {
                 const note = typeof r.source?.file === "string" ? notes[r.source.file as string] : undefined;
-                if (note?.trim() && out.new.includes(r.id)) for (const w of planNote(dir, r.id, `${who}: ${note}`).writes) if (!w.delete) writeFileSync(join(dir, w.path), w.after);
+                if (note?.trim() && out.new.includes(r.id)) for (const w of planNote(dir, r.id, `${who}: ${note}`).writes) if (!w.delete && w.after !== undefined) writeFileSync(join(dir, w.path), w.after);
               }
             } catch (e) {
               G.discard(dir);
@@ -1489,6 +1492,9 @@ export function createMuseumServer(opts: ServeOptions) {
           case "tools-update":
             needMuseum();
             return planned(planToolsUpdate(dir), preview, who);
+          case "uploads-move":
+            needMuseum();
+            return planned(planUploadsMove(dir), preview, who);
           case "keep-group": {
             needMuseum();
             const ids = Array.isArray(b.ids) ? (b.ids as string[]).filter((x) => typeof x === "string") : [];
@@ -1535,10 +1541,12 @@ export function createMuseumServer(opts: ServeOptions) {
           case "check":
             needMuseum();
             return check(dir);
-          case "discard":
+          case "discard": {
             needMuseum();
-            G.discard(dir);
+            const d = G.discard(dir);
+            if (!d.ok) throw new DeskError(500, `Couldn't go back to the last commit, so nothing was changed. If the box has just been restarted, try again in a few seconds. (${d.out})`);
             return { ok: true, summary: "Discarded the uncommitted changes" };
+          }
           case "remote": {
             needMuseum();
             // Where the museum's own commits go, and the token that goes with them, are the owner's at the laptop: an operator who could point the remote at their own server and ask for a pull would be sent the saved token (retest 2026-12-20, finding 1).
@@ -1658,9 +1666,15 @@ export function createMuseumServer(opts: ServeOptions) {
       // A record held off the visitor view keeps its file off it too (MW-OVS-018): intake put it at /images/uploads/<id>.<ext>, and ids run in order.
       // Windows opens "name.txt.", "name.txt " and "name.txt::$DATA" as name.txt: compared without them.
       const asked = relative(dir, normalize(join(dir, "public", path))).split(sep).map((p) => p.replace(/:.*$/, "").replace(/[. ]+$/, "")).join("/").toLowerCase();
-      if ([...hiddenFiles(dir)].some((f) => f.toLowerCase() === asked)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+      // /images/uploads/<name> is served from media/uploads when the file is there, so it is judged under both names.
+      const alsoHeld = asked.replace(/^public\/images\/uploads\//, "media/uploads/");
+      if ([...hiddenFiles(dir)].some((f) => f.toLowerCase() === asked || f.toLowerCase() === alsoHeld)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
       // MW-OVS-012: the public museum shares the Desk's origin, so it gets the published page policy, and an SVG is sandboxed (no script).
-      return serveFile(res, join(dir, "public"), path, { "content-security-policy": /\.svgz?$/i.test(path) ? `${MUSEUM_CSP}; sandbox` : MUSEUM_CSP });
+      const policy = { "content-security-policy": /\.svgz?$/i.test(path) ? `${MUSEUM_CSP}; sandbox` : MUSEUM_CSP };
+      // Held files live in media/uploads (MW-OVS-018); the box serves them from there at /images/uploads/, so a new photograph shows before the next build.
+      const held = /^\/images\/uploads\/([^/]+)$/.exec(path)?.[1];
+      if (held && existsSync(join(dir, "media/uploads", held)) && statSync(join(dir, "media/uploads", held)).isFile()) return serveFile(res, join(dir, "media/uploads"), held, policy);
+      return serveFile(res, join(dir, "public"), path, policy);
     } catch (e) {
       const err = e as DeskError;
       if (!res.headersSent) send(res, err.status ?? 500, { ok: false, refusal: err.message });

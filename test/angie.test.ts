@@ -82,7 +82,7 @@ describe("the Angie test", () => {
     assert.deepEqual(new Uint8Array(readFileSync(join(dir, plate2.media[0]))), fx.files.get("/media/plate-2.jpg"));
     assert.ok(!site.hits.includes("/media/plate-2-w9000.jpg"));
     assert.ok(!site.hits.includes("/media/logo.jpg"), "the header's logo is chrome, not fetched");
-    const uploads = readdirSync(join(dir, "public/images/uploads")).filter((f) => f !== ".gitkeep");
+    const uploads = readdirSync(join(dir, "media/uploads")).filter((f) => f !== ".gitkeep");
     assert.equal(uploads.length, 9);
   });
 

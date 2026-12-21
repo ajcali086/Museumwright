@@ -28,7 +28,7 @@ describe("the collector desk: items, chips, nothing public until shown", () => {
   const items = () => jsonIn(join(dir, "src/model/records")).filter((r) => r.kind === "object");
   const proposals = (id: string) => jsonIn(join(dir, "src/data/corrections")).filter((q) => q.kind === "field" && q.status === "proposed" && q.field.record === id);
   const slice = () => readFileSync(join(dir, "public/data/museum.json"), "utf8");
-  const uploads = () => (existsSync(join(dir, "public/images/uploads")) ? readdirSync(join(dir, "public/images/uploads")).filter((f) => f !== ".gitkeep") : []);
+  const uploads = () => (existsSync(join(dir, "media/uploads")) ? readdirSync(join(dir, "media/uploads")).filter((f) => f !== ".gitkeep") : []);
   const take = async (name: string, bytes: Uint8Array, extra: Record<string, unknown> = {}) => {
     const intake = Array.from({ length: 12 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     const up = await c.upload(intake, name, bytes);
@@ -86,7 +86,7 @@ describe("the collector desk: items, chips, nothing public until shown", () => {
   it("the draft is not public: not in the slice, not in public/, and its file is served only to the signed-in desk", async () => {
     assert.ok(!slice().includes("r-0001"), "the slice names the draft");
     assert.ok(!slice().includes("MICKEY"), "the slice carries the label's words");
-    assert.deepEqual(uploads(), [], "a photograph is in public/images/uploads");
+    assert.deepEqual(uploads(), [], "a photograph is in media/uploads");
     const path = items()[0].media[0];
     const anon = await fetch(`${b.url}/desk/api/media?path=${encodeURIComponent(path)}`);
     assert.equal(anon.status, 401);
@@ -168,17 +168,18 @@ describe("the collector desk: items, chips, nothing public until shown", () => {
     assert.equal(run(dir, "scripts/check-model.ts").code, 0);
   });
 
-  it("the check refuses a private record whose photograph is in public/, however it got there", () => {
+  // Held files live in media/uploads (committed) since MW-OVS-018; public/images/uploads is the build's copy, which drops hidden files.
+  it("the check refuses a private record whose photograph is in media/uploads, however it got there", () => {
     const f = join(dir, "src/model/records/r-0001.json");
     const was = readFileSync(f, "utf8");
     const rec = JSON.parse(was);
-    mkdirSync(join(dir, "public/images/uploads"), { recursive: true });
+    mkdirSync(join(dir, "media/uploads"), { recursive: true });
     const name = rec.media[0].split("/").pop();
-    copyFileSync(join(dir, rec.media[0]), join(dir, "public/images/uploads", name));
+    copyFileSync(join(dir, rec.media[0]), join(dir, "media/uploads", name));
     const out = run(dir, "scripts/check-model.ts");
     assert.notEqual(out.code, 0);
     assert.match(out.out, /private, but a copy of/);
-    execFileSync("rm", [join(dir, "public/images/uploads", name)]);
+    execFileSync("rm", [join(dir, "media/uploads", name)]);
     writeFileSync(f, was);
   });
 });

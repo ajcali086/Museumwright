@@ -52,6 +52,9 @@ export async function repoVisibility(repo: string): Promise<Visibility> {
 /** A file name that belongs to this record: its id, in any case, followed by anything but a letter or digit (MW-OVS-021: "r-0002 copy.txt", "R-0002_back.jpg"). */
 export const namedFor = (name: string, id: string) => name.toLowerCase().startsWith(id.toLowerCase()) && !/[\p{L}\p{N}]/u.test(name.charAt(id.length));
 
+/** Where held files can be: media/uploads (since MW-OVS-018) and public/images/uploads (the build's copy, or a museum not yet moved). */
+const UPLOAD_FOLDERS = ["media/uploads", "public/images/uploads"];
+
 const cache = new Map<string, { sig: string; files: Set<string> }>();
 
 /**
@@ -72,7 +75,7 @@ export function hiddenFiles(dir: string, w?: Withheld): Set<string> {
 
 function signature(dir: string): string {
   const parts: string[] = [];
-  for (const folder of ["src/model/records", "public/images/uploads"]) {
+  for (const folder of ["src/model/records", ...UPLOAD_FOLDERS]) {
     const at = join(dir, folder);
     if (!existsSync(at)) continue;
     for (const n of readdirSync(at)) {
@@ -89,13 +92,19 @@ function signature(dir: string): string {
 
 function findHidden(dir: string, w: Withheld): Set<string> {
   const out = new Set<string>();
-  const uploads = "public/images/uploads";
-  const names = existsSync(join(dir, uploads)) ? readdirSync(join(dir, uploads)) : [];
+  const folders = UPLOAD_FOLDERS.map((u) => ({ u, names: existsSync(join(dir, u)) ? readdirSync(join(dir, u)) : [] }));
   for (const f of [...w.records, ...w.heldBack]) {
     const r = read(dir, f);
     const id = String(r?.id ?? "");
-    for (const m of Array.isArray(r?.media) ? (r!.media as unknown[]) : []) if (typeof m === "string" && m) out.add(m.replace(/\\/g, "/").replace(/^\.\//, ""));
-    if (id) for (const n of names) if (namedFor(n, id)) out.add(`${uploads}/${n}`);
+    for (const m of Array.isArray(r?.media) ? (r!.media as unknown[]) : []) {
+      if (typeof m !== "string" || !m) continue;
+      const path = m.replace(/\\/g, "/").replace(/^\.\//, "");
+      out.add(path);
+      // The same file under either uploads folder: the one it lives in and the build's copy (or a museum's file from before the move).
+      const name = path.split("/").pop()!;
+      for (const { u } of folders) out.add(`${u}/${name}`);
+    }
+    if (id) for (const { u, names } of folders) for (const n of names) if (namedFor(n, id)) out.add(`${u}/${n}`);
   }
   return out;
 }

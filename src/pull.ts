@@ -1,7 +1,7 @@
 /**
  * mw pull <url>: a page in. The page is one document record, its text as
  * passages; each image it shows is one image record, its caption and credit
- * verbatim or empty, its file fetched into public/images/uploads; what the
+ * verbatim or empty, its file fetched into media/uploads; what the
  * extraction dropped is a log record. All status unverified.
  */
 import { packFor } from "./pack.ts";
