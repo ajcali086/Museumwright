@@ -2,6 +2,9 @@
 import type { Item, Ref } from "./repo.ts";
 import { mediaPath, PRIVATE_MEDIA } from "./repo.ts";
 
+/** MW-OVS-028: a title shows as it reads, from any source (a file name, a web page's <title>): no direction marks. */
+export const plainTitle = (t: string) => String(t).replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g, "");
+
 export const TOOL = "mw 0.1.0";
 
 export type Provenance = { url?: string; file?: string; file_url?: string; page?: number; extracted_at: string };
@@ -36,7 +39,7 @@ export function documentItem(o: {
     build: (id) => ({
       id,
       kind: "document",
-      title: o.title,
+      title: plainTitle(o.title),
       credit: o.credit,
       passages: o.passages,
       ...base,
@@ -72,7 +75,7 @@ export function imageItem(o: {
       return {
         id,
         kind: "image",
-        title: o.title,
+        title: plainTitle(o.title),
         caption: o.caption,
         credit: o.credit,
         ...(o.alt ? { alt: o.alt } : {}),
@@ -100,7 +103,7 @@ export function logItem(o: { hash: string; title: string; parent?: string; lines
       return {
         id,
         kind: "log",
-        title: o.title,
+        title: plainTitle(o.title),
         ...(found ? { found_in: found } : {}),
         passages: o.lines.map((text, i) => ({ id: `s${i + 1}`, text })),
         ...base,
@@ -236,7 +239,7 @@ export function itemItem(o: {
     build: (id) => ({
       id,
       kind: "object",
-      title: o.title,
+      title: plainTitle(o.title),
       credit: "",
       visibility: "private",
       ...base,

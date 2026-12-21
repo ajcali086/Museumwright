@@ -26,12 +26,15 @@ import { bytesHash, inputHash, normalize, runInstant, sniff, type RunLog } from 
 
 const TEXT = new Set([".txt", ".md", ".log"]);
 
+/** MW-OVS-027: what a computer leaves beside files on its own (Finder, Explorer, Spotlight, the Trash): passed over without a word. */
+const LITTER = /^(\.DS_Store|\._.*|Thumbs\.db|ehthumbs\.db|desktop\.ini|\.Spotlight-V100|\.Trashes|\.fseventsd|\.TemporaryItems|\.localized)$/i;
 /** Every file under dir. A name starting with a dot isn't read, but it is returned in `dotted` so the skip record names it (MW-OVS-014). */
 function walk(dir: string, dotted: string[] = []): string[] {
   return readdirSync(dir)
     .sort()
     .flatMap((f) => {
       const p = join(dir, f);
+      if (LITTER.test(f)) return [];
       if (f.startsWith(".")) return (dotted.push(p), []);
       return statSync(p).isDirectory() ? walk(p, dotted) : [p];
     });
