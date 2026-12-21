@@ -76,10 +76,12 @@ function shownWords(root: string): Map<string, string> {
 /** The entity, labelled with a name its shown anchors spell: its own label, or else the first alias they spell. Undefined if they spell none. */
 export function nameByShown(e: Record<string, J>, anchors: unknown[], shown: Map<string, string>): Record<string, J> | undefined {
   const spelled = (n: unknown) => typeof n === "string" && !!n && anchors.some((a) => typeof a === "string" && (shown.get(a.split("#")[0]) ?? "").includes(n));
-  if (spelled(e.label)) return e;
-  const aliases = Array.isArray(e.aliases) ? (e.aliases as { name?: unknown }[]) : [];
+  // MW-OVS-020: an alias typed with no source rests on no record, so it stays only if a shown anchor spells it.
+  const aliases = (Array.isArray(e.aliases) ? (e.aliases as { name?: unknown; sources?: unknown }[]) : []).filter((a) => (Array.isArray(a?.sources) && a.sources.length > 0) || spelled(a?.name));
+  const named = Array.isArray(e.aliases) ? { ...e, aliases } : e;
+  if (spelled(e.label)) return named;
   const next = aliases.find((a) => spelled(a?.name));
-  return next ? { ...e, label: next.name, aliases: aliases.filter((a) => a !== next) } : undefined;
+  return next ? { ...named, label: next.name, aliases: aliases.filter((a) => a !== next) } : undefined;
 }
 
 /** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production). */
