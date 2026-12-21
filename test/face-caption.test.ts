@@ -9,7 +9,7 @@
  * stub. None of this is acceptance; the Samuel plates are.
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -17,7 +17,21 @@ import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 import { chromium } from "playwright-core";
 import { executablePath, noBrowser } from "./admin/browser.ts";
-import { freshMuseum, run, tmp } from "./helpers.ts";
+import { freshMuseum, tmp } from "./helpers.ts";
+
+/**
+ * The museum's build, run without blocking this process. The box under test is in this process: a build run with spawnSync stops its event
+ * loop, and on a slow machine (a build over 5 s) the client's pooled connection and the box's keep-alive timer both come due at once when it
+ * wakes, so the next request can be sent on a socket the box is closing (ECONNRESET). That is the test's own timing, not the product's.
+ */
+const runBuild = (dir: string, script: string) =>
+  new Promise<{ code: number | null; out: string }>((ok) => {
+    const p = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", script], { cwd: dir });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    p.on("close", (code) => ok({ code, out }));
+  });
 import { DEMOTE_AFTER, PHRASES, findPhrases, verdicts, readingOf, stopped, emptyCaptions, suggestionId, legacySuggestionId, legacyReadingRef } from "../src/face-caption.ts";
 import { planRefile, type Pair } from "../src/serve/bothstand.ts";
 import { apply } from "../src/serve/actions.ts";
@@ -202,8 +216,8 @@ describe("face-to-caption at the desk: privacy attacks", () => {
     noMarker("everything the disk holds", everyByte());
   });
 
-  it("the public output, cite.json, the search index and the counts carry nothing (a name in the public slice)", () => {
-    const r = run(dir, "scripts/build-public.ts");
+  it("the public output, cite.json, the search index and the counts carry nothing (a name in the public slice)", async () => {
+    const r = await runBuild(dir, "scripts/build-public.ts");
     assert.equal(r.code, 0, r.out);
     noMarker("public", walk(join(dir, "public")).map((f) => readFileSync(f).toString("latin1")));
     const all = walk(join(dir, "public")).map((f) => readFileSync(f, "utf8")).join("\n");

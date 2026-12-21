@@ -36,9 +36,10 @@ Every 10 minutes it records memory, open files, response times and errors, and e
    - The first log line reads `cap: external (cgroup v2): 4 CPUs, 8192 MB`. If it says anything else, stop it (Ctrl+C) and check step 1.
    - **If `npm ci` fails inside Docker** (a network or proxy problem): run `npm ci` once on the machine itself, in the `Museumwright` folder. Then use this line instead; it borrows those installed packages, which are all plain JavaScript or WebAssembly, so they work inside Docker too:
      ```
-     docker run --rm --cpus=4 --memory=8g --memory-swap=8g -v "$PWD":/src:ro -v "$PWD/node_modules":/mw/node_modules:ro -v "$PWD/soak-out":/out node:22 bash -c "cp -r /src/. /mw/ && cd /mw && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/stress/soak.ts --cap external --hours 4 --out /out/soak-4h.json 2>&1 | tee /out/soak-4h.log"
+     docker run --rm --cpus=4 --memory=8g --memory-swap=8g -v "$PWD":/src:ro -v "$PWD/node_modules":/mw/node_modules:ro -v "$PWD/soak-out":/out node:22 bash -c "tar -C /src --exclude=./node_modules -cf - . | tar -C /mw -xf - && cd /mw && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/stress/soak.ts --cap external --hours 4 --out /out/soak-4h.json 2>&1 | tee /out/soak-4h.log"
      ```
    - Build tried both lines on 2026-12-21 in a cloud container with a 2-minute run (SYNTHETIC data): the cap read back as 4 CPUs / 8192 MB, with 0 errors and 0 kept-off files served, and the final checks passed. In that container, `npm ci` inside Docker failed on its network, so the second line is the one that was proven there.
+   - **Corrected 2026-12-21:** the second line first copied the code with `cp -r /src/. /mw/`. Docker 29 refuses that copy ("are the same file") because `node_modules` is mounted inside `/mw`. It now copies with `tar`, leaving `node_modules` out. Build re-tried the copy step in that form; it works.
 5. When it ends, the last log line starts with `done:`. Send back the two files in `soak-out/`: `soak-4h.json` and `soak-4h.log`.
    - They hold only measurements of the synthetic run: no names, no photographs, nothing from a real museum.
    - If the machine slept or the run stopped early, send them anyway and say so. A partial run is reported as not done, not as a result.
