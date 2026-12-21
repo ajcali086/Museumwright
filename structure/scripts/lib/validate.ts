@@ -18,7 +18,7 @@ import {
 import { metadataIn } from "./media-check.ts";
 import { loadPack, packProblems } from "./pack.ts";
 import { readWhen } from "./when.ts";
-import { PUBLIC_FILES, PUBLIC_FOLDERS, publicSlice } from "./public.ts";
+import { heldOffByDefault, PUBLIC_FILES, PUBLIC_FOLDERS, publicSlice } from "./public.ts";
 
 const iso = /^\d{4}-\d{2}-\d{2}$/;
 const instant = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
@@ -457,12 +457,17 @@ export const checks: Check[] = [
             ),
   },
   {
-    name: "the public slice carries nothing private: no private record, no `private` key, no media from private/",
+    name: "the public slice carries nothing private: no private or held-off record, no `private` key, no media from private/",
     run: (m, base) => {
       const slice = JSON.stringify(publicSlice(base));
       const privateIds = m.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id);
       return [
         ...privateIds.flatMap((id) => fail(!slice.includes(`"${id}"`) && !slice.includes(`"${id}#`) && !slice.includes(`plate:${id}"`), `${id}: private, and in the public slice`)),
+        // MW-OVS-011: an unverified record held off by default must not be named in the slice either (a side door is a citation, closing evidence or an alias source).
+        ...m.records
+          .filter((r) => heldOffByDefault(r as unknown as Record<string, unknown>))
+          .map((r) => r.id)
+          .flatMap((id) => fail(!slice.includes(`"${id}"`) && !slice.includes(`"${id}#`) && !slice.includes(`plate:${id}"`), `${id}: unverified (held off the visitor view), and in the public slice`)),
         ...fail(!/"private":/.test(slice), "a `private` key is in the public slice"),
         ...m.records.flatMap((r) =>
           fail(

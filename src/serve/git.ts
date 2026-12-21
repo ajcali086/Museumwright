@@ -108,6 +108,12 @@ export function cloneInto(url: string, dir: string, token?: string): GitResult {
   return git(process.cwd(), [...auth(token), "clone", "-q", "-b", "main", url, dir]);
 }
 
+/** The committed museum's files written into a folder (for the shareable copy, which is scrubbed before it is packed). */
+export function extractHead(dir: string, into: string): void {
+  const tar = execFileSync("git", ["archive", "--format=tar", "HEAD"], { cwd: dir, maxBuffer: 1 << 30 });
+  execFileSync("tar", ["-xf", "-", "-C", into], { input: tar, maxBuffer: 1 << 30 });
+}
+
 /** The committed museum, as a gzipped tarball: the export. */
 export function archive(dir: string, without: string[] = []): Buffer {
   return execFileSync("git", ["archive", "--format=tar.gz", "HEAD", "--", ".", ...without.map((p) => `:(exclude)${p}`)], { cwd: dir, maxBuffer: 1 << 30 });
