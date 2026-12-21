@@ -178,9 +178,11 @@ export function createMuseumServer(opts: ServeOptions) {
     let file = normalize(join(root, path));
     if (!file.startsWith(root.endsWith(sep) ? root : root + sep) && file !== root) return res.writeHead(403).end();
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
-    if (!existsSync(file)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+    // MW-OVS-034: only a plain file is sent. A folder named index.html (or anything else that isn't a plain file) answers as missing, and a
+    // read error mid-send ends that one answer instead of taking the box down (an unhandled stream error is an uncaught exception).
+    if (!existsSync(file) || !statSync(file).isFile()) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
     res.writeHead(200, { "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", ...SECURITY_HEADERS, ...extra });
-    createReadStream(file).pipe(res);
+    createReadStream(file).on("error", () => res.destroy()).pipe(res);
   }
 
   const cookie = (req: IncomingMessage) => /(?:^|;\s*)mw_desk=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
