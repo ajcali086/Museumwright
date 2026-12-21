@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withheld } from "./withheld.ts";
+import { hiddenFiles, withheld } from "./withheld.ts";
 
 type J = unknown;
 
@@ -51,6 +51,37 @@ const walk = (root: string, rel = ""): string[] =>
     return statSync(join(root, p)).isDirectory() ? walk(root, p) : [p];
   });
 
+/** Each record's own words (title, caption, credit, alt text, passages), by id, as the check reads them. */
+function shownWords(root: string): Map<string, string> {
+  const folder = join(root, "src/model/records");
+  const out = new Map<string, string>();
+  let names: string[] = [];
+  try {
+    names = readdirSync(folder).filter((f) => f.endsWith(".json"));
+  } catch {
+    return out;
+  }
+  for (const f of names) {
+    try {
+      const r = JSON.parse(readFileSync(join(folder, f), "utf8")) as Record<string, unknown>;
+      const passages = Array.isArray(r.passages) ? (r.passages as { text?: unknown }[]).map((p) => String(p?.text ?? "")) : [];
+      out.set(String(r.id), [r.title, r.caption, r.credit, r.alt].map((x) => (typeof x === "string" ? x : "")).concat(passages).join("\n"));
+    } catch {
+      // unreadable: spells nothing
+    }
+  }
+  return out;
+}
+
+/** The entity, labelled with a name its shown anchors spell: its own label, or else the first alias they spell. Undefined if they spell none. */
+export function nameByShown(e: Record<string, J>, anchors: unknown[], shown: Map<string, string>): Record<string, J> | undefined {
+  const spelled = (n: unknown) => typeof n === "string" && !!n && anchors.some((a) => typeof a === "string" && (shown.get(a.split("#")[0]) ?? "").includes(n));
+  if (spelled(e.label)) return e;
+  const aliases = Array.isArray(e.aliases) ? (e.aliases as { name?: unknown }[]) : [];
+  const next = aliases.find((a) => spelled(a?.name));
+  return next ? { ...e, label: next.name, aliases: aliases.filter((a) => a !== next) } : undefined;
+}
+
 /** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production). */
 export function shareableArchive(dir: string, committed: (into: string) => void): Buffer {
   const at = mkdtempSync(join(tmpdir(), "mw-share-"));
@@ -64,8 +95,10 @@ export function shareableArchive(dir: string, committed: (into: string) => void)
         return "";
       }
     }).filter(Boolean));
-    for (const f of [...w.pairs, ...w.records, ...w.heldBack]) rmSync(join(at, f), { force: true });
+    // A hidden record's own file goes with it (MW-OVS-018): only its JSON was left out before.
+    for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..")) rmSync(join(at, f), { force: true });
     if (hidden.size) {
+      const shown = shownWords(at);
       for (const f of walk(at).filter((p) => p.endsWith(".json"))) {
         let data: J;
         try {
@@ -74,11 +107,23 @@ export function shareableArchive(dir: string, committed: (into: string) => void)
           continue; // not JSON we can read: left as committed
         }
         if (!namesHidden(data, hidden)) continue;
+        // The copy is still a museum (MW-OVS-019): meta/sequences.json stays, less the claims that name a hidden record.
+        if (f === "meta/sequences.json" && data && typeof data === "object" && !Array.isArray(data)) {
+          const seq = data as { claims?: Record<string, unknown> };
+          if (seq.claims && typeof seq.claims === "object") seq.claims = Object.fromEntries(Object.entries(seq.claims).filter(([, id]) => !namesHidden(id, hidden)));
+          if (!namesHidden(seq, hidden)) {
+            writeFileSync(join(at, f), JSON.stringify(seq, null, 2) + "\n");
+            continue;
+          }
+        }
         const anchored = !!data && typeof data === "object" && !Array.isArray(data) && Array.isArray((data as { anchors?: unknown }).anchors) && ((data as { anchors: unknown[] }).anchors.length > 0);
         const clean = scrub(data, hidden);
-        const lostAnchors = anchored && !((clean as { anchors?: unknown[] }).anchors ?? []).length;
-        if (Array.isArray(clean) ? false : namesHidden(clean, hidden) || lostAnchors) unlinkSync(join(at, f));
-        else writeFileSync(join(at, f), JSON.stringify(clean, null, 2) + "\n");
+        const kept = ((clean as { anchors?: unknown[] }).anchors ?? []) as unknown[];
+        const lostAnchors = anchored && !kept.length;
+        // An entity that lost an anchor is named only as its shown records spell it (MW-OVS-017); none of its names shown, it goes.
+        const named = anchored && !lostAnchors ? nameByShown(clean as Record<string, J>, kept, shown) : clean;
+        if (Array.isArray(clean) ? false : namesHidden(clean, hidden) || lostAnchors || !named) unlinkSync(join(at, f));
+        else writeFileSync(join(at, f), JSON.stringify(named, null, 2) + "\n");
       }
     }
     return execFileSync("tar", ["-czf", "-", "-C", at, "."], { maxBuffer: 1 << 30 });

@@ -16,7 +16,7 @@ import { networkInterfaces } from "node:os";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { createServer as createHttp, type IncomingMessage, type ServerResponse } from "node:http";
-import { basename, extname, join, normalize, resolve, sep } from "node:path";
+import { basename, extname, join, normalize, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch } from "../batch.ts";
 import { itemsIn, pair, setVisibility } from "../items.ts";
@@ -53,7 +53,7 @@ import { readBothStandGit } from "./kinds.ts";
 import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields, planKeepLink, planKeepQuestion, planMerge, planSettle, readBothStand, readLinks, type QuestionFields } from "./kinds.ts";
 import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
-import { anyWithheld, describeWithheld, repoVisibility, withheld } from "./withheld.ts";
+import { anyWithheld, describeWithheld, hiddenFiles, repoVisibility, withheld } from "./withheld.ts";
 import { shareableArchive } from "./shareable.ts";
 import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
@@ -1648,6 +1648,9 @@ export function createMuseumServer(opts: ServeOptions) {
         return void res.writeHead(302, { location: "/desk/", "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(req.method === "HEAD" ? undefined : page);
       }
       if (!isMuseum(dir) || !existsSync(join(dir, "public"))) return serveFile(res, DESK_DIR, "setting-up.html");
+      // A record held off the visitor view keeps its file off it too (MW-OVS-018): intake put it at /images/uploads/<id>.<ext>, and ids run in order.
+      const asked = relative(dir, normalize(join(dir, "public", path))).split(sep).join("/").toLowerCase();
+      if ([...hiddenFiles(dir)].some((f) => f.toLowerCase() === asked)) return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
       return serveFile(res, join(dir, "public"), path);
     } catch (e) {
       const err = e as DeskError;
