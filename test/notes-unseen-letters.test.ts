@@ -14,6 +14,8 @@ const TITLE = "The Quillfeather Letters";
 const BODY = "Hesper Quillfeather buried the strongbox beneath the third willow by the old mill race in the winter of 1931.";
 const idx = noteIndex({ titles: [TITLE, "Brannagh", "Tom"], texts: [BODY] });
 
+const long = noteIndex({ titles: [], texts: ["strangelyworded parliamentary documentation archive"] });
+
 const UNSEEN: [string, string][] = [
   ["zero-width space", "\u200b"], ["zero-width non-joiner", "\u200c"], ["zero-width joiner", "\u200d"], ["word joiner", "\u2060"], ["byte-order mark", "\ufeff"],
   ["soft hyphen", "\u00ad"], ["left-to-right mark", "\u200e"], ["right-to-left override", "\u202e"], ["direction isolate", "\u2066"], ["Arabic letter mark", "\u061c"],
@@ -28,7 +30,8 @@ describe("notes gate: characters a reader can't see (attack: a private title spl
       assert.equal(overlaps(`About The${c}Quillfeather${c}Letters today.`, idx), true, "between words");
       assert.equal(overlaps(`About The${c}Quill${c}feather Let${c}ters today.`, idx), true, "both at once");
       assert.equal(overlaps(`${c}Bran${c}nagh${c}`, idx), true, "a one-word title");
-      assert.equal(overlaps(`the strong${c}box beneath the third wil${c}low by the old mill`, idx), true, "a quoted run");
+      assert.equal(overlaps(`the strong${c}box beneath the third wil${c}low by the old mill`, idx), true, "a run of 8 words");
+      assert.equal(overlaps(`strangely${c}worded par${c}liamentary documentation`, long), true, "a run of 40 characters, fewer than 8 words");
     });
   }
   it("attack: a character in every gap", () => assert.equal(overlaps([..."The Quillfeather Letters"].join("\u200b"), idx), true));
