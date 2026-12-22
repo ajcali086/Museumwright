@@ -293,6 +293,26 @@ describe("the phone count finding: no private count reaches a phone or the famil
     });
   }
 
+  // MW-OVS-038 (S1, Andrew, 2026-12-21; the designers' outbound probe at ebdfc52, kept as sent): a question titled with a guessed ID and no
+  // hyphen passes the inbound guards, and its preview echoes the slug. Only known IDs were swapped to handles on the way out, so the slug
+  // came back "zz-probe-ev-002" where ev-002 doesn't exist and "zz-probe-h-…" where it rests on a private record.
+  for (const who of ["away", "operator"] as const) {
+    it(`attack (${who}): a preview echoing a guessed ID in a slug reads the same whether the ID exists behind a private record or not`, async () => {
+      const bodies: string[] = [];
+      for (const w of worlds) {
+        const got: string[] = [];
+        for (const t of ["ZZ probe ev 002", "ZZ probe ev 004", "ZZ probe r 0003", "ZZ probe ev\u2011002"]) {
+          const p = await w[who].req("save", { collection: "questions", preview: true, data: { title: t, what_we_know: "a", what_we_dont: "b", what_might_answer_it: "c", evidence_needed: "d" } });
+          got.push(JSON.stringify([p.status, p.body]));
+        }
+        bodies.push(got.join("\n"));
+      }
+      assert.equal(bodies[1], bodies[0], "one private record shows in the preview");
+      assert.equal(bodies[2], bodies[0], "three private records show in the preview");
+      assert.ok(!SEQUENTIAL.test(bodies[0]), `a guessed ID echoed as itself: ${bodies[0].match(SEQUENTIAL)?.[0]}`);
+    });
+  }
+
   it("control: away from the laptop, a note that merely mentions a word like c-section is not mistaken for an ID", async () => {
     const w = worlds[1];
     const r = await w.away.req("save", { collection: "questions", data: { ...question([]), status: "open", what_we_know: "A c-section in 1931, per the ledger." }, preview: true });

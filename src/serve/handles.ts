@@ -77,8 +77,15 @@ export function table(dir: string, key: Buffer, { keepPrefix = false } = {}): Ta
     toId.set(h, id);
   }
   const ID = new RegExp(`(?<![0-9A-Za-z])(?:${prefixes.map(escape).join("|")})[0-9a-z]+(?![0-9a-z])`, "g");
+  // MW-OVS-038 (S1, Andrew, 2026-12-21; the designers' outbound probe): every ID-shaped token goes out as a handle, whether or not the
+  // museum has that ID. Swapping only the known ones let a session away from the laptop make the box echo a guessed ID (a question
+  // titled "ZZ probe ev 002" is slugged "zz-probe-ev-002") and see a handle come back where the ID exists behind a private record, and
+  // the plain text where it doesn't. A handle is a keyed hash of the token, so known and unknown read alike. Only ID shapes (a sequence
+  // number, or eight characters of the random alphabet) are swapped, so ordinary words ("c-section") are left as they are.
+  const shaped = (m: string) => /^[a-z]+-(?:\d{3,}|[0-9a-hjkmnp-tv-z]{8})$/.test(m);
+  const anyHandle = (m: string) => (keepPrefix ? pre(m) + handleOf(key, m).slice(2) : handleOf(key, m));
   return {
-    out: (s) => s.replace(ID, (m) => toHandle.get(m) ?? m),
+    out: (s) => s.replace(ID, (m) => toHandle.get(m) ?? (shaped(m) ? anyHandle(m) : m)),
     in: (s) => s.replace(HANDLE, (m) => toId.get(m) ?? m),
     handleOf: (id) => toHandle.get(id) ?? handleOf(key, id),
   };
