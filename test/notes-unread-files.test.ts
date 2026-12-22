@@ -142,8 +142,42 @@ describe("notes gate: files that used to be passed over, on every surface", () =
     assert.ok(!JSON.stringify(f.body).includes("big"), "no one but the owner is told a file's name");
     drop(BIG, "public", "papers");
   });
+  it("attack: a hand-written .json file, valid JSON, naming a private record: build, box, push, `mw sync` and copy", async () => {
+    const J: [string, string, Buffer][] = [
+      ["", "hand.json", Buffer.from(JSON.stringify({ note: `Ask about ${TITLE}.` }, null, 2))],
+      ["", "deep.json", Buffer.from(JSON.stringify([{ a: { b: [1, { [TITLE]: true }] } }]))],
+      ["", "escaped.json", Buffer.from('{"note":"The \\u0051uill\\u200bfeather Letters"}')],
+      ["", "map.geojson", Buffer.from('{"type":"Feature","properties":{"name":"The \\u0051uillfeather Letters"}}')],
+      ["", "hand16.json", le("\ufeff" + JSON.stringify({ note: TITLE }))],
+    ];
+    put(J);
+    // In the program's own folders too, where only a file named for the ID it holds is the program's.
+    const own = ["src/model/hand.json", "src/model/records/hand.json", "src/model/records/r-0044.json", "meta/hand.json", "hand.json"];
+    const names = J.map(([, n]) => n);
+    const built = run(dir, "scripts/build-public.ts");
+    assert.notEqual(built.code, 0);
+    for (const n of names) { assert.ok(built.out.includes(`public/${n}`), `build: ${n}`); assert.equal(await status(n), 404, `box: ${n}`); }
+    await refusedPush(names, /mentions something kept private/);
+    for (const f of own) writeFileSync(join(dir, f), JSON.stringify({ note: TITLE }));
+    git(dir, "add", "-A"); git(dir, "commit", "-qm", "own");
+    const c = await copy();
+    assert.equal(c.status, 200, JSON.stringify(c.body));
+    for (const n of names) for (const w of ["public", "papers"]) assert.equal(c.has(`${w}/${n}`), false, `copy: ${w}/${n}`);
+    for (const f of own) assert.equal(c.has(f), false, `copy: ${f}`);
+    for (const f of ["package.json", "src/model/museum.json", "src/model/evidence.json", "src/model/links.json", "meta/sequences.json", "meta/tombstones.json"]) assert.ok(c.has(f), `the program's own ${f} stays`);
+    for (const f of own) rmSync(join(dir, f));
+    drop(J, "public", "papers");
+  });
+  it("attack: a .json file over 8 MB stops the copy by name", async () => {
+    const J: [string, string, Buffer][] = [["", "huge.json", Buffer.from(JSON.stringify({ note: TITLE, pad: " ".repeat(SCAN_LIMIT) }))]];
+    put(J);
+    const c = await copy();
+    assert.equal(c.status, 409);
+    assert.ok(c.body.refusal.includes("papers/huge.json"), c.body.refusal);
+    drop(J, "public", "papers");
+  });
   it("control: a clean UTF-16 page and a large photograph build, are served, are sent and are in the copy", async () => {
-    const OK: [string, string, Buffer][] = [["", "mill.html", le("\ufeff<p>About the mill.</p>")], ["", "mill.jpg", pad(JPEG, SCAN_LIMIT + 5)]];
+    const OK: [string, string, Buffer][] = [["", "mill.html", le("\ufeff<p>About the mill.</p>")], ["", "mill.jpg", pad(JPEG, SCAN_LIMIT + 5)], ["", "mill.json", Buffer.from('{"note":"About the mill."}')]];
     put(OK);
     const built = run(dir, "scripts/build-public.ts");
     assert.equal(built.code, 0, built.out);

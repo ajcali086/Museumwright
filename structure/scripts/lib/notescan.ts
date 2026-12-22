@@ -324,6 +324,19 @@ export function textsOf(b: Uint8Array): string[] {
   return [...new Set(out)];
 }
 
+/** What a JSON file says once it is read as JSON, where "\\u0051" is a Q: every name and every string in it. Nothing if it isn't JSON. */
+function jsonWords(name: string, text: string): string[] {
+  if (!/\.(?:json|geojson|jsonld|webmanifest)$/i.test(name)) return [];
+  const out: string[] = [];
+  const walk = (x: unknown): void => {
+    if (typeof x === "string" || typeof x === "number") out.push(String(x));
+    else if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === "object") for (const [k, y] of Object.entries(x)) { out.push(k); walk(y); }
+  };
+  try { walk(JSON.parse(text)); } catch { return []; }
+  return out.length ? [out.join("\n")] : [];
+}
+
 /**
  * The gate over one hand-written file: "clean", "mentions" something hidden, or "unchecked" (text, or a file that can't be told from text,
  * too big to read: whoever asks must refuse it by name). `read(n)` gives its first n bytes, or all of it. A photograph, a film, a font or
@@ -333,7 +346,7 @@ export function scanFile(name: string, size: number, read: (n?: number) => Uint8
   const start = read(8192);
   if (isMedia(name, start) && (size > SCAN_LIMIT || start.includes(0))) return "clean";
   if (size > SCAN_LIMIT) return "unchecked";
-  return textsOf(read()).some((t) => overlaps(t, idx)) ? "mentions" : "clean";
+  return textsOf(read()).some((t) => overlaps(t, idx) || jsonWords(name, t).some((j) => overlaps(j, idx))) ? "mentions" : "clean";
 }
 /** What to say of files too big to check. */
 export const tooBig = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "is" : "are"} over 8 MB, too big to check for something kept private`;

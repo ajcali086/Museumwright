@@ -97,6 +97,21 @@ export function nameByShown(e: Record<string, J>, anchors: unknown[], shown: Map
 
 /** The vault's own folders: what is in them is sealed, so there is nothing to read. A file there with no zero byte near its start isn't sealed, and is read. */
 const SEALED_STORE = /^private\/(?:media|originals|ocr|faces|both-stand|register)\//;
+/**
+ * The .json files the program itself keeps: each is cleared by its own rules (rows above, private IDs below). In a folder of rows, only a
+ * file named for the ID it holds is one. Any other .json file is the owner's own writing, and is checked like any text file.
+ */
+const PROGRAM_FILE = /^(?:src\/model\/(?:evidence|links|museum|sealed-kept)|src\/data\/(?:triage|lexicon)|meta\/(?:sequences|tombstones)|private\/(?:vault|breaker)|public\/data\/(?:museum|cite))\.json$/;
+const PROGRAM_ROW = /^src\/(?:model\/(?:records|entities|questions|both-stand)|data\/corrections)\/([^/]+)\.json$/;
+function programJson(root: string, f: string): boolean {
+  if (!f.endsWith(".json")) return false;
+  try {
+    const x = JSON.parse(readFileSync(join(root, f), "utf8")) as { id?: unknown } | null;
+    return PROGRAM_FILE.test(f) || (!!x && typeof x === "object" && typeof x.id === "string" && x.id === PROGRAM_ROW.exec(f)?.[1]);
+  } catch {
+    return false; // not JSON we can read: a text file like any other
+  }
+}
 /** Files the notes gate can't read (text over 8 MB): no copy is made until the owner has seen to them. */
 export class Unchecked extends Error {
   files: string[];
@@ -151,14 +166,13 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
       if (kept.length !== r.notes.length) put(f, { ...r, notes: kept });
     }
     // The finding itself: Markdown and other plain text the owner keeps in the museum isn't JSON, so the scrub below can't read it. A text
-    // file that mentions a hidden record, or a private value, is left out of the copy whole. A .json file that isn't JSON we can read (one
-    // saved as UTF-16, say) is such a text file too. One too big to read stops the copy, by name (Andrew, 2026-12-22).
+    // file that mentions a hidden record, or a private value, is left out of the copy whole. A .json file the program doesn't keep itself
+    // is such a text file too (Andrew, 2026-12-22), and so is one that can't be read as JSON. One too big to read stops the copy, by name (Andrew, 2026-12-22).
     // A hidden record's own file goes first (MW-OVS-018): only its JSON was left out before.
     for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..")) rmSync(join(at, f), { force: true });
-    const isJson = (f: string) => { try { JSON.parse(readFileSync(join(at, f), "utf8")); return true; } catch { return false; } };
     const big: string[] = [];
     for (const f of walk(at)) {
-      if (f.endsWith(".json") && isJson(f)) continue;
+      if (programJson(at, f)) continue;
       if (SEALED_STORE.test(f) && firstBytes(join(at, f), 8192).includes(0)) continue;
       const is = scanMuseumFile(at, f, notes); // the program's own file, unchanged, is clean: nothing in it is the owner's (Andrew, 2026-12-21)
       if (is === "mentions") rmSync(join(at, f), { force: true });
