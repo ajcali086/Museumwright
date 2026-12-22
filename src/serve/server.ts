@@ -57,7 +57,7 @@ import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
-import { shareableArchive } from "./shareable.ts";
+import { nameByShown, shareableArchive } from "./shareable.ts";
 import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
@@ -290,6 +290,38 @@ export function createMuseumServer(opts: ServeOptions) {
     }
   }
 
+  /**
+   * MW-OVS-035 (draft S1, designers' QoS sample run, 2026-12-21): the entities a session that can't open private records is sent, judged
+   * as the public slice and the shareable copy judge them (MW-OVS-017). An anchor or alias source on a private record goes; an alias left
+   * with no source goes; an entity left with no anchor goes; and one that lost an anchor is named only as its shown records spell it
+   * (its label, or else an alias they spell), or goes if they spell none. Otherwise a person only a private record names reaches a phone,
+   * the family or the operator, label and aliases both.
+   */
+  function entitiesShownTo(full: ReturnType<typeof readMuseum>, hiddenIds: Set<string>) {
+    if (!hiddenIds.size) return full.entities;
+    const recOf = (s: unknown) => String(s ?? "").split("#")[0].replace(/^plate:/, "");
+    const shown = new Map(full.records.filter((r) => !hiddenIds.has(r.id)).map((r) => {
+      const x = r as unknown as Record<string, unknown>;
+      const passages = Array.isArray(x.passages) ? (x.passages as { text?: unknown }[]).map((p) => String(p?.text ?? "")) : [];
+      return [r.id, [x.title, x.caption, x.credit, x.alt].map((t) => (typeof t === "string" ? t : "")).concat(passages).join("\n")] as [string, string];
+    }));
+    return full.entities.flatMap((e) => {
+      const anchors = (e.anchors ?? []) as string[];
+      const kept = anchors.filter((a) => !hiddenIds.has(recOf(a)));
+      if (anchors.length && !kept.length) return [];
+      const raw = (e as { aliases?: { name?: unknown; sources?: unknown }[] }).aliases;
+      const aliases = Array.isArray(raw) ? raw.flatMap((a) => {
+        const src = Array.isArray(a?.sources) ? (a.sources as unknown[]) : [];
+        const ks = src.filter((x) => !hiddenIds.has(recOf(x)));
+        return src.length && !ks.length ? [] : [{ ...a, ...(Array.isArray(a?.sources) ? { sources: ks } : {}) }];
+      }) : undefined;
+      const base = { ...e, anchors: kept, ...(aliases ? { aliases } : {}) } as typeof e;
+      if (kept.length === anchors.length && (!raw || aliases!.length === raw.length)) return [base];
+      const named = kept.length ? nameByShown(base as unknown as Record<string, unknown>, kept, shown) : base;
+      return named ? [named as unknown as typeof e] : [];
+    });
+  }
+
   function state(who: string, keyed = true, limited = false, seesPrivate = true, phone = false, own: Set<string> = new Set()) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
     const full = readMuseum(dir);
@@ -303,7 +335,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const m = !hiddenIds.size ? full : {
       ...full,
       records: full.records.filter((r) => !hiddenIds.has(r.id)),
-      entities: full.entities.map((e) => ({ ...e, anchors: (e.anchors ?? []).filter((a) => !hiddenIds.has(a)) })),
+      entities: entitiesShownTo(full, hiddenIds),
       corrections: full.corrections.filter((x) => {
         const c = x as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } };
         return ![spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record].some((i) => !!i && hiddenIds.has(i));
