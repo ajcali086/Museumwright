@@ -14,8 +14,10 @@
 # `mw pull` and `mw batch`, with IDs claimed from meta/sequences.json. A
 # re-run over the same input claims nothing new.
 #
-# Options written "@set" are filled from the model on every dev start and
-# build (scripts/cms-build.ts), so a dropdown shows names and saves IDs.
+# Options written "@set" are filled from what a visitor may see (never a
+# private or unverified record) on every dev start (scripts/cms-build.ts);
+# a dropdown shows names and saves IDs. Never deployed: a host builds
+# with `npm run build`, which leaves the generated config out.
 
 backend:
   name: github

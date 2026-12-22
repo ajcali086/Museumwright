@@ -1,6 +1,7 @@
 /**
  * Writes public/admin/config.yml from src/cms/config.yml, its dropdowns
- * filled from the model. Run by `npm run dev` and `npm run build`.
+ * filled from the visitor-safe slice. Run by `npm run dev` (the editor on
+ * this computer); never by `npm run build`, so a host never publishes it.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { buildConfig } from "./lib/cms.ts";
