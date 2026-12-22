@@ -205,14 +205,22 @@ export function createMuseumServer(opts: ServeOptions) {
       chunks.push(c as Buffer);
     }
     const text = Buffer.concat(chunks).toString("utf8");
+    let parsed: unknown;
     try {
-      const parsed = text ? JSON.parse(text) : {};
+      parsed = text ? JSON.parse(text) : {};
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
-      const m = maskStore.getStore();
-      return (m ? swapDeep(parsed, m.in) : parsed) as Record<string, unknown>;
     } catch {
       throw new DeskError(400, "That request isn't JSON the desk can read.");
     }
+    const m = maskStore.getStore();
+    if (!m) return parsed as Record<string, unknown>;
+    // MW-OVS-036 (S1, Andrew, 2026-12-21): a session away from the laptop is given handles for evidence and links, never their IDs, so a
+    // raw ev- or ln- ID it sends is one it guessed. Every such ID answers as unknown, before anything looks it up: otherwise a write
+    // naming an old ev-002 that rests on a private record would save where one naming no evidence is refused, and the difference would
+    // say which old IDs exist behind private records, and how many. Checked here, before handles are turned back into IDs.
+    const words = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(words) : v && typeof v === "object" ? [...Object.keys(v), ...Object.values(v).flatMap(words)] : []);
+    if (words(parsed).some((w) => /^(?:ev|ln)-[0-9a-z]+(?:#|$)/.test(w))) throw new DeskError(404, "No such record.");
+    return swapDeep(parsed, m.in) as Record<string, unknown>;
   }
 
   const str = (v: unknown, what: string) => {
@@ -1761,6 +1769,8 @@ export function createMuseumServer(opts: ServeOptions) {
         const masked = !(t && atLaptop(req, t, desk.tier(t) ?? ""));
         if (masked) {
           const m = table(dir, hkey);
+          // MW-OVS-036: a raw evidence or link ID in the query is one this session guessed, as in a request's JSON (readJson).
+          if (/(?<![0-9A-Za-z])(?:ev|ln)-[0-9a-z]+(?![0-9a-z])/.test(decodeURIComponent((req.url ?? "").split("?")[1] ?? ""))) throw new DeskError(404, "No such record.");
           req.url = m.in(req.url ?? "");
           return await maskStore.run(m, () => withPairKey(pairKey, () => withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length)))));
         }

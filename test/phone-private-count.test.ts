@@ -17,10 +17,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { box, client, type Box } from "./admin/box.ts";
+import { box, client, handleIn, type Box } from "./admin/box.ts";
 import { freshMuseum, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
@@ -243,6 +243,44 @@ describe("the phone count finding: no private count reaches a phone or the famil
     assert.equal(recs.length, 2);
     for (const f of recs) assert.match(f, /records\/r-[0-9a-z]{10}\.json$/);
     assert.equal(JSON.parse(files["meta/sequences.json"]).record.next, 1, "no sequence number is left to count on from");
+  });
+
+  // MW-OVS-036 (S1, Andrew, 2026-12-21; the designers' chain-spec probe): an old sequential evidence ID named in a write. With one private
+  // record, ev-002 rests on it; with none, there is no ev-002. The answers must not differ, or each ID asked about says which exist.
+  const question = (evidence: string[]) => ({ title: "Who paid the wages?", what_we_know: "x", what_we_dont: "x", what_might_answer_it: "x", evidence_needed: "x", last_known_source: ["r-0001"], status: "answered", evidence });
+  for (const who of ["away", "family", "operator"] as const) {
+    it(`attack (${who}): a question naming an old evidence ID answers the same whether it rests on a private record or doesn't exist`, async () => {
+      const answers = [];
+      for (const w of worlds) {
+        const r = await w[who].req("save", { collection: "questions", data: question(["ev-002"]) });
+        const q = await w[who].req("save?ref=ln-002", { collection: "questions", data: question([]) });
+        answers.push(JSON.stringify([r.status, r.body, q.status, q.body]));
+      }
+      assert.equal(answers[1], answers[0], "one private record shows in the answer");
+      assert.equal(answers[2], answers[0], "three private records show in the answer");
+      // Unknown (404); the family, whose way in only reads, is refused before the request is read (403), the same in every museum.
+      assert.match(answers[0], who === "family" ? /^\[403,.*,404,/ : /^\[404,.*,404,/, "a raw evidence ID from a session away from the laptop answers as unknown");
+      for (const w of worlds) assert.ok(!existsSync(join(w.dir, "src/model/questions/who-paid-the-wages.json")), "nothing was written");
+    });
+  }
+
+  it("control: away from the laptop, a shown evidence row named by the handle it was given is still accepted", async () => {
+    const w = worlds[1];
+    const r = await w.away.req("save", { collection: "questions", data: question([await handleIn(w.b, "ev-001")]), preview: true });
+    assert.notEqual(r.status, 404, JSON.stringify(r.body));
+    assert.ok(!JSON.stringify(r.body).includes("none such"), JSON.stringify(r.body));
+  });
+
+  it("control: the owner at the laptop can still name ev-002, and is told when an ID names nothing", async () => {
+    const w = worlds[1];
+    w.setHere(true);
+    try {
+      // Real writes (a preview doesn't run the museum's check): the one naming nothing is refused, the one naming ev-002 is kept.
+      const none = await w.owner.req("save", { collection: "questions", data: question(["ev-099"]) });
+      assert.match(JSON.stringify(none.body), /evidence ev-099, none such/);
+      const ok = await w.owner.req("save", { collection: "questions", data: question(["ev-002"]) });
+      assert.equal(ok.body.ok, true, JSON.stringify(ok.body));
+    } finally { w.setHere(false); }
   });
 
   it("the handle key reaches no copy, no payload, no log, and not the museum or its git history", async () => {
