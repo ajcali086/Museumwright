@@ -102,8 +102,10 @@ describe("every tier's read of the desk hides what the owner keeps private", () 
     assert.ok(t.includes(M.pubPair));
     assert.ok(!t.includes(M.privRecord) && !t.includes(M.citing), "a paired phone gets no private record, nor anything that cites one (Shuck, 2026-12-19)");
     assert.ok(!s.records.some((r: { id: string }) => r.id === "r-0002"), "a stub is not a record: it is not in the records, so it is counted nowhere");
-    assert.deepEqual(s.privateStub.records, [{ id: "r-0002", kind: "document" }], "it is told the record exists: id and kind, nothing else");
-    assert.equal(s.privateStub?.count, 1, "it is told only how many are kept on the laptop");
+    // The phone count finding (2026-12-21): no private count, ids or kinds reach a paired phone (Shuck, 2026-12-19).
+    assert.deepEqual(s.privateStub.records, [], "it is told nothing of a private record it did not photograph itself");
+    assert.equal(s.privateStub.count, undefined, "no private count");
+    assert.ok(!t.includes("r-0002"), "the private record's id is nowhere in the phone's view");
     assert.ok(!(await owner.req("state")).body.privateStub, "the owner at the laptop has no stub: it sees the records");
     // Nothing private opens on the phone: not the register, not a private photograph, not a backup, not a report.
     const reg = await again.req("register?id=r-0002");

@@ -85,7 +85,8 @@ describe("a private record can't be reached by its id, or from anywhere but the 
       const away = await login(OWNER);
       const st = (await away.req("state")).body;
       assert.ok(!JSON.stringify(st).includes("ZXQ-HIDDEN-TITLE"));
-      assert.deepEqual(st.privateStub.records, [{ id: "r-0002", kind: "object" }]);
+      assert.deepEqual(st.privateStub.records, [], "no private id or kind (the phone count finding, 2026-12-21)");
+      assert.equal(st.privateStub.count, undefined);
       assert.deepEqual((await away.req("register?id=r-0002")).body.register.fields, {});
       assert.equal((await away.req("media?path=private/media/r-0002-1.jpg")).status, 404);
       for (const p of ["audit", "backup", "locations", "insurance.pdf"]) assert.equal((await away.req(p)).status, 403, p);
