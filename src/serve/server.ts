@@ -1138,13 +1138,21 @@ export function createMuseumServer(opts: ServeOptions) {
           clean();
           throw e;
         }
-        logged("backup");
-        const anchor = recordAnchor(dir, desk.key(token)); // taken after the backup's own line, so it covers it
-        res.writeHead(200, { "x-mw-audit-anchor": anchor, "content-type": "application/octet-stream", "content-length": String(statSync(file).size), "content-disposition": `attachment; filename="${readMuseum(dir).museum?.slug ?? "museum"}-private.mwbackup"`, "cache-control": "no-store" });
+        // The backup date gap (designers' V2 of #113, 2026-12-21): the last-backup date moves only when the whole file has gone out. A download
+        // abandoned partway (the page closed, the connection dropped) is noted as abandoned, and the date stays where it was.
+        logged("backup-sealed"); // the file is made; the date waits for "backup", below
+        const anchor = recordAnchor(dir, desk.key(token)); // taken after this backup's own line, so it covers it
+        const size = statSync(file).size;
+        res.writeHead(200, { "x-mw-audit-anchor": anchor, "content-type": "application/octet-stream", "content-length": String(size), "content-disposition": `attachment; filename="${readMuseum(dir).museum?.slug ?? "museum"}-private.mwbackup"`, "cache-control": "no-store" });
         const rs = createReadStream(file);
+        let sent = 0;
+        // Nobody is waiting on these two lines: a log that can't be written leaves the date where it was, and must not take the box down.
+        const noted = (action: string) => { try { logged(action); } catch (e) { console.error(`The backup's end couldn't be noted: ${(e as Error).message}`); } };
+        rs.on("data", (c) => (sent += c.length));
         rs.on("error", () => res.destroy());
         rs.on("close", clean);
-        res.on("close", () => rs.destroy());
+        res.on("finish", () => { if (sent === size) noted("backup"); });
+        res.on("close", () => { if (!res.writableFinished) noted("backup-abandoned"); rs.destroy(); });
         return void rs.pipe(res);
       }
       if (method !== "POST") throw new DeskError(405, "Not a thing the desk does.");
