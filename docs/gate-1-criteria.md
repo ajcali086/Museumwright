@@ -13,6 +13,8 @@ Set by Andrew on 2026-12-21 and relayed by the designers. **No 0.2 greenlight un
 | 7 | Forced kill | **Fixed and merged (#109), awaiting retest.** The stuck-Desk finding is fixed on Andrew's word. Re-run: 120 of 120 kills recovered from the Desk (30 at 5 per operation, 90 at 15). One new low finding is open: a killed restore leaves its staging folder (Build's draft S3). See `docs/forced-kill-2026-12-21.md` | Independent retest; Shuck: S-levels; the word to fix the restore staging leftover |
 | 8 | Identity baseline | **Blocked.** Needs a labelled hold-out set; format below | Andrew |
 
+**Added to Gate 1's work (Andrew, 2026-12-21, 11:57 PM PT):** the core provenance ledger, before the backup settings signature. The full order is in the decision log for that date. The eight criteria above are unchanged. Nothing is built; the ledger's shape is Shuck's.
+
 ## 2. The 018 deploy side: options (proposal; nothing moved)
 
 Today intake writes `public/images/uploads/<id>.<ext>` and commits it, and the host deploys `public/` as it is. So a held-off record's file is published. On a public repository it is also readable in git.
