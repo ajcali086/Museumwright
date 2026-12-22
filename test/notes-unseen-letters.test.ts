@@ -56,6 +56,25 @@ describe("notes gate: characters a reader can't see (attack: a private title spl
   });
 });
 
+describe("notes gate: a big text with a few odd characters is re-read only around them, and nothing slips past the edges", () => {
+  const far = "harvest pond ".repeat(20000);
+  it("attack: a split title deep in a big text, near other odd characters or far from them", () => {
+    for (const t of [`${far}The Quill\u200bfeather Letters ${far}`, `${far}\u200b x ${far}The Quillfe\u0430ther Letters`, `\u{1f642}\ufe0f ${far}Bran\u00adnagh ${far}\u{1f642}\ufe0f`]) assert.equal(overlaps(t, idx), true);
+    assert.equal(overlaps(`${far}\u200b x ${far}The harvest\u200bpond \u0430 ${far}`, idx), false);
+  });
+  it("attack: a long title, or a 40-character run, whose only odd character is at its far end", () => {
+    const words = Array.from({ length: 60 }, (_, i) => `word${i}`);
+    const big = noteIndex({ titles: [words.join(" ")], texts: ["a b c d e f g h i j k l m n o p q r s t u v w x y z a b c d e f g zebulon"] });
+    for (const at of [0, 30, 59]) assert.equal(overlaps(`${far}${words.map((w, i) => (i === at ? `wo\u200b${w.slice(2)}` : w)).join(", ")}. ${far}`, big), true, `word ${at}`);
+    assert.equal(overlaps(`${far}t u v w x y z a b c d e f g zebu\u200blon ${far}`, big), true);
+  });
+  it("control: whether other writing is Russian is judged over the whole text, not the part around a word", () => {
+    const tom = noteIndex({ titles: ["Tom"], texts: [] });
+    assert.equal(overlaps(`\u0422\u041e\u041c ${far}`, tom), true);
+    assert.equal(overlaps(`\u0422\u041e\u041c ${far} \u0436\u0438\u0437\u043d\u044c`, tom), false);
+  });
+});
+
 describe("notes gate: look-alike letters (attack: a private title with letters of another alphabet)", () => {
   it("attack: one Cyrillic or Greek letter in a Latin word", () => {
     for (const t of ["The Quillfe\u0430ther Letters", "The Quillf\u0435ather L\u0435tters", "Br\u0430nnagh", "\u0412rannagh", "Brann\u03b1gh", "The Qu\u0456llfeather Letters", "T\u041eM"]) assert.equal(overlaps(`About ${t} today`, idx), true, t);

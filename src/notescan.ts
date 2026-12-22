@@ -40,19 +40,53 @@ const LOOKALIKE = new Map(Object.entries({
   Α: "A", Β: "B", Ε: "E", Ζ: "Z", Η: "H", Ι: "I", Κ: "K", Μ: "M", Ν: "N", Ο: "O", Ρ: "P", Τ: "T", Υ: "Y", Χ: "X",
   α: "a", ι: "i", κ: "k", ν: "v", ο: "o", ρ: "p", υ: "u", ϲ: "c", ϳ: "j", ɑ: "a", ɡ: "g",
 }));
-const ANY_LOOKALIKE = new RegExp(`[${[...LOOKALIKE.keys()].join("")}]`, "u");
+const ALIKE = [...LOOKALIKE.keys()].join("");
+const ANY_LOOKALIKE = new RegExp(`[${ALIKE}]`, "u");
+/** A letter of those alphabets that looks like nothing Latin. */
+const OWN_LETTER = new RegExp(`(?![${ALIKE}])[\\p{Script=Cyrillic}\\p{Script=Greek}]`, "u");
+const LATIN = /\p{Script=Latin}/u;
+const WORD_CHAR = /^[\p{L}\p{M}\u0001]$/u;
+/** The word around a place in the text, by its ends: letters, the marks on them, and the unseen-character mark. */
+function wordAt(s: string, i: number): [number, number] {
+  const inWord = (c: number) => (c < 128 ? (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 1 : WORD_CHAR.test(String.fromCodePoint(c)));
+  let from = i, to = i;
+  while (from > 0) {
+    const pair = from > 1 && (s.charCodeAt(from - 1) & 0xfc00) === 0xdc00 && (s.charCodeAt(from - 2) & 0xfc00) === 0xd800 ? 2 : 1;
+    if (!inWord(s.codePointAt(from - pair)!)) break;
+    from -= pair;
+  }
+  for (let c; to < s.length && inWord((c = s.codePointAt(to)!)); ) to += c > 0xffff ? 2 : 1;
+  return [from, to];
+}
+/** Is some word plainly written in one of those alphabets? */
+function foreignIn(s: string): boolean {
+  for (const at = new RegExp(OWN_LETTER, "gu"); ; ) {
+    const m = at.exec(s);
+    if (!m) return false;
+    const [from, to] = wordAt(s, m.index);
+    if (!LATIN.test(s.slice(from, to))) return true;
+    at.lastIndex = to;
+  }
+}
 /**
  * Look-alike letters read as the Latin ones they pass for. Real writing in another alphabet is left alone: a word is folded only when it
  * mixes alphabets (no real word does and still reads as Latin), or when every letter of it is a look-alike and nothing else in the text
  * is plainly written in that alphabet.
  */
-function folded(s: string): string {
+function folded(s: string, foreign = foreignIn(s)): string {
   if (!ANY_LOOKALIKE.test(s)) return s;
-  const words = s.match(/[\p{L}\p{M}\u0001]+/gu) ?? [];
-  const latin = (w: string) => /\p{Script=Latin}/u.test(w);
-  const other = (w: string) => [...w].some((c) => /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(c) && !LOOKALIKE.has(c));
-  const foreign = words.some((w) => !latin(w) && other(w));
-  return s.replace(/[\p{L}\p{M}\u0001]+/gu, (w) => (!ANY_LOOKALIKE.test(w) || other(w) || (!latin(w) && foreign) ? w : Array.from(w, (c) => LOOKALIKE.get(c) ?? c).join("")));
+  let out = "", done = 0;
+  for (const at = new RegExp(ANY_LOOKALIKE, "gu"); ; ) {
+    const m = at.exec(s);
+    if (!m) break;
+    const [from, to] = wordAt(s, m.index);
+    const w = s.slice(from, to);
+    at.lastIndex = to;
+    if (OWN_LETTER.test(w) || (foreign && !LATIN.test(w))) continue;
+    out += s.slice(done, from) + Array.from(w, (c) => LOOKALIKE.get(c) ?? c).join("");
+    done = to;
+  }
+  return out + s.slice(done);
 }
 
 const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\u0001]+/gu, " ").trim();
@@ -63,12 +97,50 @@ const spaced = (s: string) => s.replace(HIDDEN_CHARS, " ").normalize("NFKC").rep
 /** Characters no reader sees are kept as one mark, which may stand for nothing or for a space. */
 const marked = (s: string) => s.replaceAll("\u0001", " ").replace(HIDDEN_CHARS, "\u0001").normalize("NFKC").replace(HIDDEN_CHARS, "\u0001").replace(OVERLAID, "$1");
 
+/** Anything that can make a text read more than one way: an unseen character, a mark over a letter, a Greek or Cyrillic letter (or a sign that stands for one). */
+const ODD = new RegExp(`[${HIDDEN_CHARS.source.slice(1, -1)}\\u0001\\p{M}\\p{Script=Cyrillic}\\p{Script=Greek}${ALIKE}\\u00b5\\u2100-\\u214f\\u{1d400}-\\u{1d7ff}]`, "gu");
+/**
+ * The parts of a text that can be read more than one way: `words` words to each side of every odd character, cut only at plain ASCII spacing
+ * or punctuation, which ends a word in every reading. A match no longer than `words` that touches an odd character lies inside one of them,
+ * so the rest is read once. (The build reads every file of the site; the editor's own is two megabytes with a few hundred such characters.)
+ */
+function oddParts(s: string, words: number): string[] {
+  const cut = (c: number) => c < 128 && c > 8 && !(c >= 14 && c < 32) && c !== 127 && !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122));
+  const walk = (i: number, step: 1 | -1, stop: number) => {
+    let n = 0, word = false;
+    for (; i !== stop; i += step) {
+      const c = s.charCodeAt(step === 1 ? i : i - 1);
+      if (!cut(c)) { word ||= c < 128 || /[\p{L}\p{N}]/u.test(s[step === 1 ? i : i - 1]); continue; }
+      if (word && ++n > words) break;
+      word = false;
+    }
+    return i;
+  };
+  const parts: string[] = [];
+  let from = -1, end = 0;
+  for (const m of s.matchAll(ODD)) {
+    if (from < 0) from = walk(m.index, -1, 0);
+    else {
+      const reach = walk(end, 1, m.index); // no further than the next odd character, so a text full of them is still walked once
+      if (reach < m.index) {
+        parts.push(s.slice(from, reach));
+        from = walk(m.index, -1, reach);
+      }
+    }
+    end = m.index + m[0].length;
+  }
+  if (from >= 0) parts.push(s.slice(from, walk(end, 1, s.length)));
+  return parts;
+}
+
 /** Lower case, letters and digits only, single spaces; characters no reader sees are gone. */
 export const normal = (s: string) => plain(bare(s));
 /** Every way the text may be read: unseen characters as nothing or as spacing, look-alike letters as they are or as the Latin ones. Ordinary text has one. */
 export const readings = (raw: string): string[] => {
   const s = spelledOut(raw);
-  return [...new Set([bare(s), spaced(s)].flatMap((x) => [plain(x), plain(folded(x))]))].filter(Boolean);
+  const forms = new Set([bare(s), spaced(s)]);
+  for (const x of [...forms]) forms.add(folded(x));
+  return [...new Set([...forms].map(plain))].filter(Boolean);
 };
 
 /** Common English words: one of these alone, as a whole title, doesn't block a note (Shuck: "common single words don't block"). */
@@ -119,7 +191,18 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
 }
 
 export function overlaps(note: string, idx: NoteIndex): boolean {
-  return readings(note).some((n) => overlapsAs(n, idx)) || titleAcross(note, idx);
+  const s = spelledOut(note);
+  if (overlapsAs(plain(spaced(s)), idx)) return true;
+  const parts = oddParts(s, idx.titles.reduce((n, t) => Math.max(n, t.split(" ").length), W) + 1);
+  if (!parts.length) return false;
+  for (const form of [bare, spaced]) {
+    const as = parts.map(form);
+    const foreign = as.some(foreignIn); // judged over the whole text
+    if (as.some((x) => overlapsAs(plain(x), idx) || overlapsAs(plain(folded(x, foreign)), idx))) return true;
+  }
+  const as = parts.map(marked);
+  const foreign = as.some(foreignIn);
+  return as.some((x) => titleAcross(x, idx) || titleAcross(folded(x, foreign), idx));
 }
 function overlapsAs(n: string, idx: NoteIndex): boolean {
   const padded = ` ${n} `;
@@ -129,13 +212,11 @@ function overlapsAs(n: string, idx: NoteIndex): boolean {
   return windows(n, (h, i) => idx.hashes.has(h) && idx.chars.includes(n.slice(i, i + W)));
 }
 /** A title in a text whose unseen characters stand for nothing in one place and for a space in another. */
-function titleAcross(note: string, idx: NoteIndex): boolean {
-  const m = marked(spelledOut(note));
+function titleAcross(m: string, idx: NoteIndex): boolean {
   if (!m.includes("\u0001")) return false;
-  return [...new Set([plain(m), plain(folded(m))])].some((n) => {
-    const tight = n.replace(/[ \u0001]/g, "");
-    return idx.titles.some((t) => tight.includes(t.replaceAll(" ", "")) && new RegExp(`(?:^|[ \u0001])${t.split(" ").map((w) => Array.from(w).join("\u0001*")).join("[ \u0001]+")}(?:$|[ \u0001])`, "u").test(n));
-  });
+  const n = plain(m);
+  const tight = n.replace(/[ \u0001]/g, "");
+  return idx.titles.some((t) => tight.includes(t.replaceAll(" ", "")) && new RegExp(`(?:^|[ \u0001])${t.split(" ").map((w) => Array.from(w).join("\u0001*")).join("[ \u0001]+")}(?:$|[ \u0001])`, "u").test(n));
 }
 
 /** The texts of a record that count as its words for the gate: every string it holds except its id and the bookkeeping fields. */
