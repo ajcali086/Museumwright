@@ -93,6 +93,15 @@ describe("MW-DEFECT-003 the third backup format", () => {
     assert.notEqual(sha(a.list[0]), sha(b.list[0]));
   });
 
+  it("names its format's version: one from a newer Museumwright is refused in plain words, and the folder left as it was", () => {
+    const { dir, key } = made(10);
+    const file = Buffer.from(makeBackup(dir, key));
+    file.write("MWBACKUP4\n", 0);
+    const into = tmp("d3-newer");
+    assert.throws(() => restoreBackup(file, into, { passcode: PASS }), /made by a newer version of Museumwright\. Update Museumwright/);
+    untouched(into);
+  });
+
   it("a backup in the second format (MWBACKUP2) still opens", () => {
     const { dir, key } = made(10);
     const into = tmp("d3-v2");

@@ -589,6 +589,8 @@ export function restoreBackup(file: Buffer | string, dir: string, secret: { pass
   try {
     const magic = src.read(MAGIC.length, "That isn't a Museumwright backup.").toString();
     if (magic === MAGIC3) return restoreV3(src, dir, secret);
+    // The first line names the format's version. One this version doesn't know, from a later Museumwright, is said plainly.
+    if (/^MWBACKUP\d+\n$/.test(magic) && magic !== MAGIC && magic !== MAGIC2) throw new VaultError("This backup was made by a newer version of Museumwright. Update Museumwright, then restore it again. Nothing was written.");
     if (magic !== MAGIC && magic !== MAGIC2) throw new VaultError("That isn't a Museumwright backup.");
     return restoreWhole(typeof file === "string" ? readFileSync(file) : file, magic, dir, secret);
   } finally {

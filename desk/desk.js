@@ -1530,7 +1530,7 @@ function registerDesk() {
   }
   out.push(backupBanner(),
     S.vault?.ocrHistory ? h("div", { class: "card" }, h("h2", {}, "Words read from photographs"), h("p", { class: "meta" }, "An older version kept the words read off photographs inside each item's record. They are sealed now, but the museum's git history still holds that older text: it is not rewritten. Anything already pushed to GitHub keeps it too.")) : null,
-    h("div", { class: "card" }, h("h2", {}, "Encrypted backup"), h("p", { class: "meta" }, "One file holding every photograph, the words read off them, and every private detail, sealed. It opens with your passcode or recovery code and shows nothing without them."),
+    h("div", { class: "card" }, h("h2", {}, "Encrypted backup"), h("p", { class: "meta" }, "One file holding every photograph, the words read off them, and every private detail, sealed. It opens with your passcode or recovery code and shows nothing without them. Backups made by this version open in this version of Museumwright or newer, not in an older one. Backups made by older versions still open here."),
       h("button", { type: "button", class: "primary", onclick: async (e) => {
         const btn = e.currentTarget;
         const done = busy(btn, "Sealing…");
@@ -2739,7 +2739,7 @@ function statusScreen() {
     h("a", { href: S.collector ? "#/collection" : "#/queue" }, h("button", { type: "button" }, "Open the desk")),
     h("a", { href: "/", target: "_blank", rel: "noopener" }, h("button", { type: "button" }, "Open the collection site ↗")))));
 
-  out.push(h("div", { class: "card" }, h("h2", {}, "Sealed backup"), h("p", { class: "meta" }, "A sealed file of every photograph, the words read off them, and every private detail. It opens only with your passcode or recovery code. This button saves it on this computer, in the folder shown below; the Register page offers the same file as a download."),
+  out.push(h("div", { class: "card" }, h("h2", {}, "Sealed backup"), h("p", { class: "meta" }, "A sealed file of every photograph, the words read off them, and every private detail. It opens only with your passcode or recovery code. This button saves it on this computer, in the folder shown below; the Register page offers the same file as a download. Backups made by this version open in this version of Museumwright or newer, not in an older one. Backups made by older versions still open here."),
     h("div", { class: "actions" }, h("button", { class: "primary", id: "backup-now", onclick: async (e) => {
       const btn = e.currentTarget;
       const done = busy(btn, "Sealing…");
