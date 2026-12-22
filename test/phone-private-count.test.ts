@@ -264,6 +264,41 @@ describe("the phone count finding: no private count reaches a phone or the famil
     });
   }
 
+  // MW-OVS-037 (S1 draft, 2026-12-21; the designers' chain-spec probe at c356845): the same IDs padded, which the save trims. With one
+  // private record, r-0003 is private and ev-002 rests on it; with none, neither exists. Every variant must answer the same in each world.
+  const pads = (id: string) => [` ${id}`, `${id} `, `\t${id}`, `\n${id}\n`, id.toUpperCase()];
+  for (const who of ["away", "operator"] as const) {
+    it(`attack (${who}): padded, tabbed, wrapped or upper-case evidence and record IDs answer the same whether private or missing`, async () => {
+      const answers: string[] = [];
+      for (const w of worlds) {
+        const got: unknown[] = [];
+        for (const id of pads("ev-002")) {
+          const r = await w[who].req("save", { collection: "questions", data: question([id]) });
+          got.push([id, r.status, r.body]);
+        }
+        for (const id of pads("r-0003")) {
+          const r = await w[who].req("save", { collection: "evidence", data: { span: "r-0001#p1", quote: "Open", record: id, type: "supports" } });
+          got.push([id, r.status, r.body]);
+        }
+        answers.push(JSON.stringify(got));
+      }
+      assert.equal(answers[1], answers[0], "one private record shows in the answers");
+      assert.equal(answers[2], answers[0], "three private records show in the answers");
+      for (const [id, status] of JSON.parse(answers[0]) as [string, number][]) assert.equal(status, 404, `${JSON.stringify(id)} should answer as unknown`);
+      for (const w of worlds) {
+        assert.ok(!existsSync(join(w.dir, "src/model/questions/who-paid-the-wages.json")), "nothing was written");
+        // Every fixture row is the owner's: a row written by this attack would carry the session's name.
+        assert.ok((JSON.parse(readFileSync(join(w.dir, "src/model/evidence.json"), "utf8")) as { curator: string }[]).every((e) => e.curator === "Owner"), "an evidence row was written");
+      }
+    });
+  }
+
+  it("control: away from the laptop, a note that merely mentions a word like c-section is not mistaken for an ID", async () => {
+    const w = worlds[1];
+    const r = await w.away.req("save", { collection: "questions", data: { ...question([]), status: "open", what_we_know: "A c-section in 1931, per the ledger." }, preview: true });
+    assert.notEqual(r.status, 404, JSON.stringify(r.body));
+  });
+
   it("control: away from the laptop, a shown evidence row named by the handle it was given is still accepted", async () => {
     const w = worlds[1];
     const r = await w.away.req("save", { collection: "questions", data: question([await handleIn(w.b, "ev-001")]), preview: true });

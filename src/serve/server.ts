@@ -113,6 +113,15 @@ export function createMuseumServer(opts: ServeOptions) {
   // box's state folder: never in the museum, a payload, a log or a copy.
   const hkey = handleKey(stateDirFor(dir, opts.state));
   const maskStore = new AsyncLocalStorage<Table>();
+  /** Text as a save would read an ID in it (MW-OVS-037): Unicode folded (NFKC), lower case. Trimming is covered by looking anywhere. */
+  const idText = (s: string) => s.normalize("NFKC").toLowerCase();
+  // ID shapes only, so ordinary words in a note ("c-section") are left alone: a sequence number, or eight characters of the random
+  // alphabet (newid.ts), or a handle's ten.
+  const SHAPE = String.raw`(?:\d{3,}|[0-9a-hjkmnp-tv-z]{8})`;
+  /** An evidence or link ID anywhere in the text: a session away from the laptop is only ever given handles for them (MW-OVS-036). */
+  const GUESSED_ID = new RegExp(String.raw`(?<![0-9a-z])(?:ev|ln)-${SHAPE}(?![0-9a-z])`);
+  /** Every run in the text shaped as a handle, a record ID (with its span) or a proposal ID, as the save would read it. */
+  const idRuns = (s: string) => [...idText(s).matchAll(new RegExp(String.raw`(?<![0-9a-z])(?:h-[0-9a-z]{10}|[rc]-${SHAPE})(?:#[0-9a-z:-]+)?(?![0-9a-z])`, "g"))].map((x) => x[0]);
   const pairing = new Pairing();
   const challenges = new Challenges();
   /** A claimed pairing window, until the phone's passkey is registered: two minutes, once. */
@@ -219,7 +228,9 @@ export function createMuseumServer(opts: ServeOptions) {
     // naming an old ev-002 that rests on a private record would save where one naming no evidence is refused, and the difference would
     // say which old IDs exist behind private records, and how many. Checked here, before handles are turned back into IDs.
     const words = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(words) : v && typeof v === "object" ? [...Object.keys(v), ...Object.values(v).flatMap(words)] : []);
-    if (words(parsed).some((w) => /^(?:ev|ln)-[0-9a-z]+(?:#|$)/.test(w))) throw new DeskError(404, "No such record.");
+    // MW-OVS-037 (S1 draft, 2026-12-21): looked for anywhere in each value, after NFKC and lower case, not as the whole value: the save
+    // trims what it is sent, so " ev-002" or "ev-002\n" would otherwise pass here and be read as ev-002 there.
+    if (words(parsed).some((w) => GUESSED_ID.test(idText(w)))) throw new DeskError(404, "No such record.");
     return swapDeep(parsed, m.in) as Record<string, unknown>;
   }
 
@@ -1383,7 +1394,9 @@ export function createMuseumServer(opts: ServeOptions) {
         const m0 = readMuseum(dir);
         const known = new Set(m0.records.map((r) => r.id));
         const word = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(word) : v && typeof v === "object" ? Object.values(v).flatMap(word) : []);
-        for (const w of word(b)) {
+        // MW-OVS-037: every ID-shaped run in each value, after NFKC and lower case, not only a value that is wholly an ID: the save
+        // trims what it is sent, so a padded " r-0003" would otherwise pass here and be read as r-0003 there.
+        for (const w0 of word(b)) for (const w of idRuns(w0)) {
           // A handle the box never gave (handles.ts) answers as an unknown record does: a guessed one can't be told from a private one.
           if (/^h-[0-9a-z]{10}(?:#|$)/.test(w)) throw new DeskError(404, "No such record.");
           const rec = /^(r-[0-9a-z]+)(?:#|$)/.exec(w)?.[1];
@@ -1770,7 +1783,7 @@ export function createMuseumServer(opts: ServeOptions) {
         if (masked) {
           const m = table(dir, hkey);
           // MW-OVS-036: a raw evidence or link ID in the query is one this session guessed, as in a request's JSON (readJson).
-          if (/(?<![0-9A-Za-z])(?:ev|ln)-[0-9a-z]+(?![0-9a-z])/.test(decodeURIComponent((req.url ?? "").split("?")[1] ?? ""))) throw new DeskError(404, "No such record.");
+          if (GUESSED_ID.test(idText(decodeURIComponent((req.url ?? "").split("?")[1] ?? "")))) throw new DeskError(404, "No such record.");
           req.url = m.in(req.url ?? "");
           return await maskStore.run(m, () => withPairKey(pairKey, () => withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length)))));
         }
