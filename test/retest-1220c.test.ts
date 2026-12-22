@@ -60,9 +60,13 @@ describe("a public repository is never sent a held-back record", () => {
     assert.equal(r.status, 200);
     const file = join(tmp("retest-c-x"), "x.tar.gz");
     writeFileSync(file, Buffer.from(r.body as ArrayBuffer));
+    // The copy renames every ID (no sequential one leaves the box), so the records are told apart by what they say.
     const list = execFileSync("tar", ["-tzf", file], { encoding: "utf8" });
-    assert.ok(!list.includes("r-0002.json"), list);
-    assert.ok(list.includes("r-0001.json"));
+    const recs = list.split("\n").filter((f) => /src\/model\/records\/r-[0-9a-z]+\.json$/.test(f));
+    assert.equal(recs.length, 1, list);
+    const shown = execFileSync("tar", ["-xzOf", file, recs[0]], { encoding: "utf8" });
+    assert.match(shown, /Verified plain/);
+    assert.ok(!execFileSync("tar", ["-xzOf", file], { encoding: "utf8", maxBuffer: 1 << 26 }).includes(WILL), "the held-back record's words are nowhere in the copy");
   });
 
   it("once verified or marked public, the push goes (the owner's decision is the way through)", async () => {

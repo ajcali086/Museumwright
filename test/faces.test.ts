@@ -15,7 +15,7 @@ import { after, before, describe, it } from "node:test";
 import * as F from "../src/faces.ts";
 import { rotateVault, restoreBackup, unlockOwner, VaultError } from "../src/vault.ts";
 import { box, client, type Box } from "./admin/box.ts";
-import { freshMuseum, tmp } from "./helpers.ts";
+import { freshMuseum, recordWith, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
 const PASS = "owner passcode ok";
@@ -242,7 +242,7 @@ describe("faces through the desk", () => {
   it("retiring an item deletes its photographs' faces; forgetting a person can delete their face data too", async () => {
     const before = F.scannedHashes(dir);
     assert.equal(before.length, 4);
-    const r = await c.req("retire", { id: "r-0004", reason: "Not part of the collection." });
+    const r = await c.req("retire", { id: recordWith(dir, "plate-04"), reason: "Not part of the collection." });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(F.scannedHashes(dir).length, 3, "its faces went with it");
     assert.equal(F.scannedHashes(dir).includes(sha(fx("plate-04.jpg"))), false);

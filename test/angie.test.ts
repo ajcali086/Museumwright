@@ -138,13 +138,18 @@ describe("the Angie test", () => {
     assert.deepEqual(tree(dir), before);
   });
 
-  it("same input, same IDs: a second museum pulled from the same page gets the same IDs", async () => {
+  // New IDs are random (Shuck, 2026-12-21, 17:36), so two museums no longer share them: the same input claims the same records, each
+  // under the same content hash, and every ID is new and in no sequence.
+  it("same input, same records: a second museum pulled from the same page claims the same inputs, under its own random IDs", async () => {
     const other = freshMuseum("angie-twin");
     const r = await mw(["pull", `${site.url}/post/angie`, "--propose", "--model-url", model.url, "--museum", other]);
     assert.equal(r.code, 0, r.out);
-    const ids = (d: string) => readdirSync(join(d, "src/model/records")).concat(readdirSync(join(d, "src/data/corrections"))).sort();
-    assert.deepEqual(ids(other), ids(dir));
-    assert.deepEqual(readJson(join(other, "meta/sequences.json")), readJson(join(dir, "meta/sequences.json")));
+    const claims = (d: string) => (readJson(join(d, "meta/sequences.json")) as { claims: Record<string, string> }).claims;
+    assert.deepEqual(Object.keys(claims(other)).sort(), Object.keys(claims(dir)).sort(), "the same inputs claimed");
+    const ids = (d: string) => readdirSync(join(d, "src/model/records")).concat(readdirSync(join(d, "src/data/corrections"))).filter((f) => f.endsWith(".json"));
+    assert.equal(ids(other).length, ids(dir).length);
+    assert.ok(ids(other).every((f) => /^[rc]-[0-9a-z]{8}\.json$/.test(f) && !/^[rc]-\d+\.json$/.test(f)), `random IDs: ${ids(other)}`);
+    assert.ok(!ids(other).some((f) => ids(dir).includes(f)), "no ID shared with the first museum");
   });
 
   it("with no model reachable, the run completes, says the model is optional, and the names come from patterns alone", async () => {

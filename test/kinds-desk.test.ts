@@ -13,7 +13,9 @@ import { box, client, type Box } from "./admin/box.ts";
 import { executablePath, noBrowser } from "./admin/browser.ts";
 import { answers } from "./fixtures/angie/answers.ts";
 import { angiePage } from "./fixtures/angie/page.ts";
-import { serve, showAllVia, stubModel, tmp } from "./helpers.ts";
+import { claimedIds, serve, showAllVia, stubModel, tmp } from "./helpers.ts";
+
+const post = (root: string) => claimedIds(join(root, "museum"))[0]; // the page's own text, first claimed
 
 process.env.MW_NOW = "2026-10-04T12:00:00Z";
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -97,7 +99,7 @@ describe("proposal kinds at the desk", () => {
     assert.equal(kg.body.ok, true, JSON.stringify(kg.body));
     const qs = readdirSync(join(b.dir, "src/model/questions")).filter((f) => f.endsWith(".json")).map((f) => json(join(b.dir, "src/model/questions", f)));
     const fromGap = qs.find((x) => x.from_proposal === g.id);
-    assert.deepEqual([fromGap.what_we_dont, fromGap.last_known_source, fromGap.status], ["where she was, and under what name", ["r-0001"], "open"]);
+    assert.deepEqual([fromGap.what_we_dont, fromGap.last_known_source, fromGap.status], ["where she was, and under what name", [post(root)], "open"]);
     assert.ok(qs.some((x) => x.from_proposal === q.id));
   });
 
@@ -106,7 +108,7 @@ describe("proposal kinds at the desk", () => {
     const k = await c.req("keep", { id: q.id });
     assert.equal(k.body.ok, true, JSON.stringify(k.body));
     const links = json(join(b.dir, "src/model/links.json"));
-    assert.deepEqual([links[0].id, links[0].from, links[0].basis], ["ln-001", "r-0001", "shared name"]);
+    assert.deepEqual([links[0].id, links[0].from, links[0].basis], ["ln-001", post(root), "shared name"]);
     assert.match(await (await fetch(`${b.url}/data/museum.json`)).text(), /"basis": "shared name"/);
   });
 
@@ -127,20 +129,21 @@ describe("proposal kinds at the desk", () => {
 
   it("refuses to keep one whose citation isn't in its span, and says which", async () => {
     // A contradiction arriving from elsewhere, its quote not in its span, committed past the check.
-    const bad = { id: "c-9999", kind: "contradiction", target: "r-0001#p8", proposed_text: "x", cites: [{ span: "r-0001#p8", quote: "born in 1915" }, { span: "r-0001#p12", quote: "listing her as age 1" }], reason: "r", proposed_by: "elsewhere", date: "2026-10-04", status: "proposed" };
+    const P = post(root);
+    const bad = { id: "c-9999", kind: "contradiction", target: `${P}#p8`, proposed_text: "x", cites: [{ span: `${P}#p8`, quote: "born in 1915" }, { span: `${P}#p12`, quote: "listing her as age 1" }], reason: "r", proposed_by: "elsewhere", date: "2026-10-04", status: "proposed" };
     writeFileSync(join(b.dir, "src/data/corrections/c-9999.json"), JSON.stringify(bad, null, 2) + "\n");
     execFileSync("git", ["add", "-A"], { cwd: b.dir });
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "bad"], { cwd: b.dir });
     const r = await c.req("keep", { id: "c-9999", title: "Nope" });
     assert.equal(r.status, 422);
-    assert.match(r.body.refusal, /the span r-0001#p8 doesn't contain “born in 1915”/);
+    assert.match(r.body.refusal, new RegExp(`the span ${P}#p8 doesn't contain “born in 1915”`));
     execFileSync("git", ["rm", "-q", "src/data/corrections/c-9999.json"], { cwd: b.dir });
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "out"], { cwd: b.dir });
   });
 
   it("the queue's decisions are all in the museum's history, in the curator's name", () => {
     const log = execFileSync("git", ["log", "--format=%an|%s"], { cwd: b.dir, encoding: "utf8" });
-    for (const s of [/Andrew\|Both stand: Born in 1917, or 1919\?/, /Andrew\|Open a question from c-/, /Andrew\|Link r-0001 and r-/, /Andrew\|Merge r-/]) assert.match(log, s);
+    for (const s of [/Andrew\|Both stand: Born in 1917, or 1919\?/, /Andrew\|Open a question from c-/, new RegExp(`Andrew\\|Link ${post(root)} and r-`), /Andrew\|Merge r-/]) assert.match(log, s);
   });
 });
 

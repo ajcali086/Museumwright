@@ -10,7 +10,7 @@ import { after, before, describe, it } from "node:test";
 import { listGrammar } from "../src/kinds.ts";
 import { angiePage } from "./fixtures/angie/page.ts";
 import { answers } from "./fixtures/angie/answers.ts";
-import { freshMuseum, jsonIn, mw, serve, stubModel } from "./helpers.ts";
+import { claimedIds, freshMuseum, jsonIn, mw, serve, stubModel } from "./helpers.ts";
 
 describe("proposal kinds, generated", () => {
   let site: Awaited<ReturnType<typeof serve>>;
@@ -43,18 +43,19 @@ describe("proposal kinds, generated", () => {
 
   it("each kind cites its spans, word for word, in the queue's shape", () => {
     const by = (k: string) => queue().find((c) => c.kind === k);
+    const post = claimedIds(dir)[0]; // the page's own text, the first record the pull claimed
     const c = by("contradiction");
     assert.deepEqual(c.cites.map((x: { quote: string }) => x.quote), ["born on July 21, 1917", "listing her as age 1"]);
     assert.equal(c.status, "proposed");
     assert.match(c.proposed_text, /“born on July 21, 1917” against “listing her as age 1”/);
     const q = by("question");
-    assert.deepEqual([q.question.text, q.question.record], ["What was the operation in December 1930?", "r-0001"]);
+    assert.deepEqual([q.question.text, q.question.record], ["What was the operation in December 1930?", post]);
     const g = by("gap");
-    assert.deepEqual([g.gap.record, g.gap.missing, g.cites.length], ["r-0001", "where she was, and under what name", 2]);
+    assert.deepEqual([g.gap.record, g.gap.missing, g.cites.length], [post, "where she was, and under what name", 2]);
     const d = by("duplicate");
     assert.ok(d.pair.a !== d.pair.b && d.cites.every((x: { span: string }) => x.span.startsWith("plate:")));
     const l = by("link");
-    assert.deepEqual([l.pair.a, l.basis], ["r-0001", "shared name"]);
+    assert.deepEqual([l.pair.a, l.basis], [post, "shared name"]);
     for (const x of queue()) assert.match(x.source.model, /Qwen3/);
   });
 

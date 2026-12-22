@@ -7,11 +7,17 @@
  * the family can ask must answer the same in all three, or the count can be worked out. Each way of working it out is named:
  *   the stub's count, ids and kinds; the next record ID less the records shown; the claimed inputs and retired IDs; the check's lines and
  *   its "ok"; the shareable copy's counters; and asking by ID (a private record answering unlike one that doesn't exist).
- * Data: SYNTHETIC.
+ *
+ * Shuck's ruling (2026-12-21, 17:36): that is not enough while a phone still sees sequential IDs, since the gaps in the ones it sees bound
+ * how many it doesn't. So every session away from the owner's laptop (a phone, the family, the operator) is sent opaque handles, never a
+ * record or proposal ID; the shareable copy renames every ID; new IDs are random. The three museums here share one handle key, as one
+ * box would, so their reads can be compared byte for byte, handles included. The key that makes the handles reaches none of them.
+ * Andrew (2026-12-21, 19:09): visitors seeing the real IDs of records already shown on the public site is an accepted residual.
+ * Data: SYNTHETIC (the handle key too).
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
@@ -22,32 +28,44 @@ const OWNER = "owner passcode ok";
 const write = (dir: string, path: string, data: unknown) => writeFileSync(join(dir, path), JSON.stringify(data, null, 2) + "\n");
 const v = { rights_holder: "unknown", held: true, status: "verified", credit: "" };
 
-type World = { n: number; setHere: (v: boolean) => void; b: Box; dir: string; owner: ReturnType<typeof client>; away: ReturnType<typeof client>; family: ReturnType<typeof client> };
+type World = { n: number; setHere: (v: boolean) => void; b: Box; dir: string; owner: ReturnType<typeof client>; away: ReturnType<typeof client>; family: ReturnType<typeof client>; operator: ReturnType<typeof client> };
+/** One handle key for all three boxes (SYNTHETIC), so their reads compare byte for byte. */
+const KEY = "5e" + "a1".repeat(31);
+/** A sequential record or proposal ID, as it would leak: r-0003, c-0012. */
+const SEQUENTIAL = /(?<![0-9A-Za-z])[rc]-\d{3,}(?![0-9a-z])/;
 const worlds: World[] = [];
+const gaps: World[] = [];
 
-async function world(n: number): Promise<World> {
+async function world(n: number, gap = false): Promise<World> {
   const dir = freshMuseum(`phone-count-${n}`);
   write(dir, "src/model/records/r-0001.json", { ...v, id: "r-0001", kind: "document", title: "A public letter", passages: [{ id: "p1", text: "Open words." }] });
   write(dir, "src/model/records/r-0002.json", { ...v, id: "r-0002", kind: "object", title: "A public plate", passages: [] });
   // The private ones, numbered after the public ones, and the counter after them, as the museum itself would have it.
   for (let i = 0; i < n; i++) write(dir, `src/model/records/r-000${3 + i}.json`, { ...v, id: `r-000${3 + i}`, kind: i % 2 ? "document" : "object", title: `Kept ${i}`, visibility: "private", passages: [] });
+  // The gap case: a record shown after the private ones, so its sequential ID would say how many came between.
+  if (gap) write(dir, `src/model/records/r-000${3 + n}.json`, { ...v, id: `r-000${3 + n}`, kind: "document", title: "A later public letter", passages: [{ id: "p1", text: "Later words." }] });
   const seq = JSON.parse(readFileSync(join(dir, "meta/sequences.json"), "utf8"));
-  seq.record.next = 3 + n;
+  seq.record.next = 3 + n + (gap ? 1 : 0);
   write(dir, "meta/sequences.json", seq);
   const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "pipe" });
   g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-qm", "fixture");
   let here = true;
-  const b = await box(dir, tmp(`phone-count-${n}-state`), { thisComputer: () => here });
+  const state = tmp(`phone-count-${n}-state`);
+  writeFileSync(join(state, "handles.key"), KEY + "\n", { mode: 0o600 });
+  const b = await box(dir, state, { thisComputer: () => here });
   const owner = client(b.url);
   await owner.req("setup", { code: b.setupCode, passcode: OWNER, name: "Owner" });
   await owner.req("vault-init", { passcode: OWNER });
   assert.equal((await owner.req("tier-set", { tier: "family", passcode: "family passcode ok" })).status, 200);
+  assert.equal((await owner.req("tier-set", { tier: "operator", passcode: "operator passcode ok" })).status, 200);
   here = false;
   const away = client(b.url);
   assert.equal((await away.req("login", { passcode: OWNER, name: "Phone" })).status, 200);
   const family = client(b.url);
   assert.equal((await family.req("login", { passcode: "family passcode ok", name: "F" })).status, 200);
-  return { n, setHere: (x) => void (here = x), b, dir, owner, away, family };
+  const operator = client(b.url);
+  assert.equal((await operator.req("login", { passcode: "operator passcode ok", name: "O" })).status, 200);
+  return { n, setHere: (x) => void (here = x), b, dir, owner, away, family, operator };
 }
 
 /** What may differ between the three museums for reasons that aren't the count: their names, where they are on disk, their commit hashes and times. */
@@ -59,8 +77,21 @@ const comparable = (body: Record<string, unknown>) => {
 describe("the phone count finding: no private count reaches a phone or the family", () => {
   before(async () => {
     for (const n of [0, 1, 3]) worlds.push(await world(n));
+    for (const n of [0, 1, 3]) gaps.push(await world(n, true));
   });
-  after(() => { for (const w of worlds) w.b.server.close(); });
+  after(() => { for (const w of [...worlds, ...gaps]) w.b.server.close(); });
+
+  for (const who of ["away", "family", "operator"] as const) {
+    it(`attack (${who}): the gap: a record shown after the private ones gives no count away, by its ID or by the read's shape or size`, async () => {
+      const reads = await Promise.all(gaps.map(async (w) => JSON.stringify((await w[who].req("state")).body)));
+      for (const r of reads) assert.ok(!SEQUENTIAL.test(r), `a sequential ID: ${r.match(SEQUENTIAL)?.[0]}`);
+      // The later record's handle differs from museum to museum (its ID does), and tells nothing: with every handle read as one, the reads match.
+      const shape = reads.map((r) => comparable(JSON.parse(r.replace(/h-[0-9a-z]{10}/g, "h-HANDLE"))));
+      assert.equal(shape[1], shape[0]);
+      assert.equal(shape[2], shape[0]);
+      assert.equal(new Set(reads.map((r) => comparable(JSON.parse(r)).length)).size, 1, "the same size");
+    });
+  }
 
   it("control: the owner at the laptop does see the private records (the museums do differ)", async () => {
     const counts: number[] = [];
@@ -71,13 +102,48 @@ describe("the phone count finding: no private count reaches a phone or the famil
     assert.deepEqual(counts, [0, 1, 3]);
   });
 
-  for (const who of ["away", "family"] as const) {
-    it(`attack (${who}): the whole desk read is the same with none, one or three private records`, async () => {
+  it("control: the owner at the laptop is sent real IDs", async () => {
+    const w = worlds[1];
+    w.setHere(true);
+    try {
+      assert.deepEqual((await w.owner.req("state")).body.records.map((r: { id: string }) => r.id).sort(), ["r-0001", "r-0002", "r-0003"]);
+    } finally { w.setHere(false); }
+  });
+
+  for (const who of ["away", "family", "operator"] as const) {
+    it(`attack (${who}): the whole desk read, handles included, is the same with none, one or three private records, to the byte`, async () => {
       const reads = await Promise.all(worlds.map(async (w) => comparable((await w[who].req("state")).body)));
       assert.equal(reads[1], reads[0], "one private record shows in the read");
       assert.equal(reads[2], reads[0], "three private records show in the read");
+      // The size of the whole answer, as sent (headers aside), not only what the comparison keeps.
+      const sizes = await Promise.all(worlds.map(async (w) => {
+        const r = await fetch(`${w.b.url}/desk/api/state`, { headers: { cookie: w[who].cookie() } });
+        const body = await r.text();
+        return JSON.stringify({ ...JSON.parse(body), path: "", git: null, site: null, pairingAttempts: null, museum: null }).length;
+      }));
+      assert.equal(new Set(sizes).size, 1, `answer sizes: ${sizes}`);
+    });
+
+    it(`attack (${who}): no sequential ID in anything the desk sends, only handles`, async () => {
+      for (const w of worlds) for (const path of ["state", "check", "audit", "faces", "register?id=h-0000000000"]) {
+        const r = await w[who].req(path);
+        const text = typeof r.body === "object" && !(r.body instanceof ArrayBuffer) ? JSON.stringify(r.body) : "";
+        assert.ok(!SEQUENTIAL.test(text), `${who} ${path} (${w.n} private): ${text.match(SEQUENTIAL)?.[0]}`);
+      }
+      const ids = (await worlds[2][who].req("state")).body.records.map((r: { id: string }) => r.id);
+      assert.ok(ids.length > 0 && ids.every((id: string) => /^h-[0-9a-z]{10}$/.test(id)), `handles: ${ids}`);
     });
   }
+
+  it("timing (measured, not asserted): the desk read takes about as long whatever the count", async () => {
+    const ms: number[] = [];
+    for (const w of worlds) {
+      const t = performance.now();
+      for (let i = 0; i < 20; i++) await w.away.req("state");
+      ms.push((performance.now() - t) / 20);
+    }
+    console.log(`# SYNTHETIC desk read, away from the laptop, mean of 20: ${ms.map((x, i) => `${worlds[i].n} private ${x.toFixed(1)} ms`).join("; ")}`);
+  });
 
   it("attack: the phone's stub carries no count, no id and no kind", async () => {
     for (const w of worlds) {
@@ -103,34 +169,92 @@ describe("the phone count finding: no private count reaches a phone or the famil
     assert.equal(answers[2], answers[0]);
   });
 
+  it("attack: asking by handle: a private record's handle answers exactly as a handle for nothing", async () => {
+    const w = worlds[2];
+    const { handleOf } = await import("../src/serve/handles.ts");
+    const priv = handleOf(Buffer.from(KEY, "hex"), "r-0003");
+    for (const c of [w.away, w.family, w.operator]) {
+      const p = await c.req("status", { id: priv, status: "verified", note: "x" });
+      const n = await c.req("status", { id: "h-zzzzzzzzzz", status: "verified", note: "x" });
+      assert.deepEqual([p.status, p.body.refusal?.replace(/h-[0-9a-z]{10}/, "H")], [n.status, n.body.refusal?.replace(/h-[0-9a-z]{10}/, "H")]);
+      assert.ok(!SEQUENTIAL.test(JSON.stringify(p.body)), "the refusal names no ID");
+    }
+  });
+
   it("attack: asking by ID: a private record answers exactly as one that doesn't exist", async () => {
     const w = worlds[2];
     for (const c of [w.away, w.family]) {
+      // A real ID typed by hand comes back in the refusal as a handle (r-0003 is known, so mapped), or as typed (r-0099 is not):
+      // compared with the ID itself taken out.
+      const same = (x: { status: number; body: { refusal?: string } }) => [x.status, x.body.refusal?.replace(/h-[0-9a-z]{10}|r-\d+/, "ID")];
       const priv = await c.req("status", { id: "r-0003", status: "verified", note: "x" });
       const none = await c.req("status", { id: "r-0099", status: "verified", note: "x" });
-      assert.deepEqual([priv.status, priv.body], [none.status, none.body]);
+      assert.deepEqual(same(priv), same(none));
       const p2 = await c.req("note", { id: "r-0004", note: "x" });
       const n2 = await c.req("note", { id: "r-0098", note: "x" });
-      assert.deepEqual([p2.status, p2.body], [n2.status, n2.body]);
+      assert.deepEqual(same(p2), same(n2));
     }
     const pa = await w.away.req("ingest", { attach: "r-0003", files: [] });
     const na = await w.away.req("ingest", { attach: "r-0099", files: [] });
-    assert.deepEqual([pa.status, pa.body.refusal?.replace(/r-\d+/, "ID")], [na.status, na.body.refusal?.replace(/r-\d+/, "ID")], "adding a back to a private item answers as for no item at all");
+    assert.deepEqual([pa.status, pa.body.refusal?.replace(/h-[0-9a-z]{10}|r-\d+/, "ID")], [na.status, na.body.refusal?.replace(/h-[0-9a-z]{10}|r-\d+/, "ID")], "adding a back to a private item answers as for no item at all");
   });
 
-  it("attack: the shareable copy's counters, which a phone or the family is handed, are the same", async () => {
-    const seqs = await Promise.all(worlds.map(async (w) => {
-      const r = await w.away.req("export");
-      assert.equal(r.status, 200);
-      const at = tmp(`phone-count-x-${w.n}`);
-      writeFileSync(join(at, "x.tar.gz"), Buffer.from(r.body as ArrayBuffer));
-      mkdirSync(join(at, "out"));
-      execFileSync("tar", ["-xzf", join(at, "x.tar.gz"), "-C", join(at, "out")]);
-      const seq = JSON.parse(readFileSync(join(at, "out/meta/sequences.json"), "utf8"));
-      return JSON.stringify({ record: seq.record, correction: seq.correction });
-    }));
-    assert.equal(seqs[1], seqs[0]);
-    assert.equal(seqs[2], seqs[0]);
-    assert.equal(JSON.parse(seqs[0]).record.next, 3, "the copy counts on from what it holds, so it never reissues an ID it has");
+  /** Every file of the shareable copy a session is handed, by path, with its text. */
+  const copyOf = async (w: World, c: ReturnType<typeof client>) => {
+    const r = await c.req("export");
+    assert.equal(r.status, 200);
+    const at = tmp(`phone-count-x-${w.n}`);
+    writeFileSync(join(at, "x.tar.gz"), Buffer.from(r.body as ArrayBuffer));
+    mkdirSync(join(at, "out"));
+    execFileSync("tar", ["-xzf", join(at, "x.tar.gz"), "-C", join(at, "out")]);
+    const walk = (rel: string): string[] => readdirSync(join(at, "out", rel)).flatMap((f) => (statSync(join(at, "out", rel, f)).isDirectory() ? walk(rel ? `${rel}/${f}` : f) : [rel ? `${rel}/${f}` : f]));
+    return Object.fromEntries(walk("").sort().map((f) => [f, readFileSync(join(at, "out", f), "utf8")]));
+  };
+
+  it("attack: the shareable copy, every file name and every byte, is the same with none, one or three private records", async () => {
+    for (const who of ["away"] as const) { // the family and the operator are refused the copy (403)
+      const copies = await Promise.all(worlds.map(async (w) => {
+        const files = await copyOf(w, w[who]);
+        // The museum's slug and title differ between the three fixtures; nothing else may.
+        return JSON.stringify(Object.entries(files).map(([f, t]) => [f, t.replace(/phone-count-\d/g, "M")]));
+      }));
+      assert.equal(copies[1], copies[0], `${who}: one private record shows in the copy`);
+      assert.equal(copies[2], copies[0], `${who}: three private records show in the copy`);
+    }
+  });
+
+  it("attack: the copy keeps no sequential ID, in a file's name or its words, and its counters tell nothing", async () => {
+    const files = await copyOf(worlds[2], worlds[2].away);
+    for (const [f, t] of Object.entries(files)) {
+      assert.ok(!SEQUENTIAL.test(f), `a file named by a sequential ID: ${f}`);
+      assert.ok(!SEQUENTIAL.test(t), `${f} carries ${t.match(SEQUENTIAL)?.[0]}`);
+    }
+    const recs = Object.keys(files).filter((f) => f.startsWith("src/model/records/") && f.endsWith(".json"));
+    assert.equal(recs.length, 2);
+    for (const f of recs) assert.match(f, /records\/r-[0-9a-z]{10}\.json$/);
+    assert.equal(JSON.parse(files["meta/sequences.json"]).record.next, 1, "no sequence number is left to count on from");
+  });
+
+  it("the handle key reaches no copy, no payload, no log, and not the museum or its git history", async () => {
+    const w = worlds[2];
+    const needles = [KEY, Buffer.from(KEY, "hex").toString("base64")];
+    const copy = JSON.stringify(await copyOf(w, w.away));
+    for (const k of needles) assert.ok(!copy.includes(k), "the key is in the shareable copy");
+    for (const c of [w.away, w.family, w.operator]) for (const path of ["state", "check", "audit", "faces"]) {
+      const text = JSON.stringify((await c.req(path)).body);
+      for (const k of needles) assert.ok(!text.includes(k), `the key is in ${path}`);
+    }
+    w.setHere(true);
+    try {
+      const text = JSON.stringify((await w.owner.req("state")).body);
+      for (const k of needles) assert.ok(!text.includes(k), "the key is in the owner's read");
+    } finally { w.setHere(false); }
+    // The museum on disk, its git history included (packed or loose, compressed objects are unpacked by git itself).
+    const grep = spawnSync("grep", ["-rlaF", "-e", needles[0], "-e", needles[1], w.dir], { encoding: "utf8" });
+    assert.equal(grep.stdout, "", "the key is in the museum folder");
+    const history = execFileSync("git", ["log", "-p", "--all"], { cwd: w.dir, encoding: "utf8", maxBuffer: 1 << 26 });
+    for (const k of needles) assert.ok(!history.includes(k), "the key is in the museum's history");
+    const log = readFileSync(join(w.dir, "private/audit.log"), "utf8").toString?.() ?? "";
+    for (const k of needles) assert.ok(!log.includes(k), "the key is in the audit log");
   });
 });

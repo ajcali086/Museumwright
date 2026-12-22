@@ -9,6 +9,7 @@
  * correction, proposed, accepted and applied, which keeps the words it
  * replaced.
  */
+import { OLD_CHECK, randomId, randomIdsAccepted } from "../newid.ts";
 import { faceFilesOf } from "../faces.ts";
 import { randomBytes } from "node:crypto";
 import { slugify } from "../util.ts";
@@ -24,16 +25,14 @@ const need = (v: string, what: string) => {
   return v;
 };
 
-/** The next ID in a sequence nobody has taken, and the sequences file that says it is taken. */
-function claimNext(m: Museum, which: "record" | "correction"): { id: string; write: Write } {
+/** A new random ID nobody has taken (never the next in a sequence: see newid.ts). The sequences file is written back unchanged. */
+function claimNext(dir: string, m: Museum, which: "record" | "correction"): { id: string; write: Write } {
+  if (!randomIdsAccepted(dir)) throw new DeskError(409, OLD_CHECK);
   const seq = m.sequences;
   if (!seq) throw new DeskError(409, "The museum has no meta/sequences.json.");
-  const s = { ...seq[which] } as { prefix: string; next: number; width?: number };
   const taken = new Set([...m.records.map((r) => r.id), ...m.corrections.map((c) => c.id), ...m.tombstones.map((t) => t.id), ...Object.values(seq.claims)]);
-  let id: string;
-  do id = s.prefix + String(s.next++).padStart(s.width ?? 4, "0");
-  while (taken.has(id));
-  return { id, write: { path: PATHS.sequences, after: body({ ...seq, [which]: s }) } };
+  const id = randomId(seq[which].prefix, taken);
+  return { id, write: { path: PATHS.sequences, after: body(seq) } };
 }
 
 export type RecordInput = { id?: string; kind?: string; title?: string; caption?: string; credit?: string; alt?: string; rights_holder?: string };
@@ -50,7 +49,7 @@ export function planSaveRecord(dir: string, input: RecordInput): Plan {
   if (!input.id) {
     const kind = text(input.kind) || "object";
     if (!["object", "document", "image"].includes(kind)) throw new DeskError(400, "A record by hand is an object, a document or an image.");
-    const { id, write } = claimNext(m, "record");
+    const { id, write } = claimNext(dir, m, "record");
     const r: Record_ = { id, kind, title, caption: text(input.caption), credit: text(input.credit), rights_holder: text(input.rights_holder) || "unknown", held: false, status: "not-held", media: [], notes: [] };
     if (text(input.alt)) r.alt = text(input.alt);
     return { summary: `Catalogue ${id}: ${title}`, writes: [write, { path: `${PATHS.records}/${id}.json`, after: body(r) }] };
@@ -169,7 +168,7 @@ export function planProposeText(dir: string, input: { target?: string; proposed_
   if (words === undefined) throw new DeskError(404, `No span ${target}.`);
   const proposed = need(typeof input.proposed_text === "string" ? input.proposed_text.trim() : "", "The corrected text");
   if (proposed === words) throw new DeskError(409, "That is how it reads already.");
-  const { id, write } = claimNext(m, "correction");
+  const { id, write } = claimNext(dir, m, "correction");
   const c = { id, kind: "text", target, proposed_text: proposed, reason: need(text(input.reason), "A reason"), proposed_by: who, date: today(), status: "proposed" };
   return { summary: `Propose a correction to ${target} (${id})`, writes: [write, { path: `${PATHS.corrections}/${id}.json`, after: body(c) }] };
 }

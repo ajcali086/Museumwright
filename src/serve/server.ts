@@ -12,6 +12,8 @@
  * the museum's own check:model and committed to its git history on the box.
  * Offline, nothing is lost; online, the same commits go to GitHub.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { handleKey, swapDeep, table, type Table } from "./handles.ts";
 import { networkInterfaces, tmpdir } from "node:os";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
@@ -107,6 +109,10 @@ export function createMuseumServer(opts: ServeOptions) {
   // A box that was killed mid-commit can leave git's lock behind; nothing of ours is running yet, so an old one goes.
   if (G.isRepo(dir)) G.clearStaleLock(dir);
   const desk = new Desk(stateDirFor(dir, opts.state), { idleMs: opts.idleMs });
+  // Opaque handles for every session away from the owner's laptop (Shuck, 2026-12-21, 17:36; see handles.ts). The key stays in the
+  // box's state folder: never in the museum, a payload, a log or a copy.
+  const hkey = handleKey(stateDirFor(dir, opts.state));
+  const maskStore = new AsyncLocalStorage<Table>();
   const pairing = new Pairing();
   const challenges = new Challenges();
   /** A claimed pairing window, until the phone's passkey is registered: two minutes, once. */
@@ -171,7 +177,8 @@ export function createMuseumServer(opts: ServeOptions) {
 
   const send = (res: ServerResponse, status: number, data: unknown) => {
     res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...SECURITY_HEADERS });
-    res.end(JSON.stringify(data));
+    const m = maskStore.getStore();
+    res.end(JSON.stringify(m ? swapDeep(data, m.out) : data));
   };
 
   function serveFile(res: ServerResponse, root: string, path: string, extra: Record<string, string> = {}) {
@@ -201,7 +208,8 @@ export function createMuseumServer(opts: ServeOptions) {
     try {
       const parsed = text ? JSON.parse(text) : {};
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
-      return parsed as Record<string, unknown>;
+      const m = maskStore.getStore();
+      return (m ? swapDeep(parsed, m.in) : parsed) as Record<string, unknown>;
     } catch {
       throw new DeskError(400, "That request isn't JSON the desk can read.");
     }
@@ -1272,7 +1280,7 @@ export function createMuseumServer(opts: ServeOptions) {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
       // A photograph of a private record answers as missing to a session that may not open private records (the id in a sealed file's name is the record's).
-      const ofRecord = /^private\/media\/(r-\d+)[-.]/.exec(p)?.[1];
+      const ofRecord = /^private\/media\/(r-[0-9a-z]+)[-.]/.exec(p)?.[1];
       if (!mayOpenPrivate(req, token, tier) && (privateMedia().has(p) || (ofRecord && privateIds().has(ofRecord)))) throw new DeskError(404, "No such photograph.");
       if (!/^(private\/media|public\/images\/uploads|media\/uploads)\/[\w.-]+$/.test(p) || p.includes("..") || !existsSync(join(dir, p))) throw new DeskError(404, "No such photograph.");
       const k = desk.key(token);
@@ -1294,7 +1302,7 @@ export function createMuseumServer(opts: ServeOptions) {
       // The owner's own copy is everything; any other session, or the owner asking for a shareable one, gets it without what is kept private.
       const shareable = !atLaptop(req, token, tier) || new URL(req.url ?? "", "http://x").searchParams.get("shareable") === "1";
       // MW-OVS-016: a shareable copy also drops every row and file that quotes or names a held-back record, not just its own file.
-      return res.end(shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into)) : G.archive(dir));
+      return res.end(shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into), table(dir, hkey, { keepPrefix: true })) : G.archive(dir));
     }
     if (path === "upload" && method === "POST") {
       // One file per request, streamed into the intake folder, outside the museum until it is ingested.
@@ -1336,10 +1344,12 @@ export function createMuseumServer(opts: ServeOptions) {
         const known = new Set(m0.records.map((r) => r.id));
         const word = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(word) : v && typeof v === "object" ? Object.values(v).flatMap(word) : []);
         for (const w of word(b)) {
-          const rec = /^(r-\d+)(?:#|$)/.exec(w)?.[1];
-          const c = /^c-\d+$/.test(w) ? m0.corrections.find((x) => x.id === w) as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } } | undefined : undefined;
+          // A handle the box never gave (handles.ts) answers as an unknown record does: a guessed one can't be told from a private one.
+          if (/^h-[0-9a-z]{10}(?:#|$)/.test(w)) throw new DeskError(404, "No such record.");
+          const rec = /^(r-[0-9a-z]+)(?:#|$)/.exec(w)?.[1];
+          const c = /^c-[0-9a-z]+$/.test(w) ? m0.corrections.find((x) => x.id === w) as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } } | undefined : undefined;
           const via = c ? [spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record] : [];
-          if ((rec && (hid.has(rec) || !known.has(rec))) || via.some((i) => !!i && hid.has(i)) || (/^c-\d+$/.test(w) && !c)) throw new DeskError(404, `No such ${rec ? "record" : "proposal"}.`);
+          if ((rec && (hid.has(rec) || !known.has(rec))) || via.some((i) => !!i && hid.has(i)) || (/^c-[0-9a-z]+$/.test(w) && !c)) throw new DeskError(404, `No such ${rec ? "record" : "proposal"}.`);
         }
       }
     }
@@ -1702,7 +1712,9 @@ export function createMuseumServer(opts: ServeOptions) {
 
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://x");
-    const path = decodeURIComponent(url.pathname);
+    let path = decodeURIComponent(url.pathname);
+    // A photograph's address as a phone was given it names a handle (handles.ts): read as the file's own name, then judged as ever.
+    if (!path.startsWith("/desk/") && /(?<![0-9A-Za-z])h-[0-9a-z]{10}(?![0-9a-z])/.test(path)) path = table(dir, hkey).in(path);
     if (!hostServed(req)) return void res.writeHead(421, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }).end("This box does not answer to that name.");
     try {
       if (path === "/desk") return res.writeHead(301, { location: "/desk/" }).end();
@@ -1713,6 +1725,13 @@ export function createMuseumServer(opts: ServeOptions) {
         const pairKey = t && atLaptop(req, t, desk.tier(t) ?? "") && vaultExists(dir) ? desk.key(t) : undefined;
         // MW-OVS-025: a Desk write may change what is hidden; the next public request works it out again.
         if (req.method !== "GET" && req.method !== "HEAD") res.once("close", () => forgetHidden(dir));
+        // Away from the owner's laptop, IDs go out as handles and come back as IDs: in the answer, the request's JSON and its query.
+        const masked = !(t && atLaptop(req, t, desk.tier(t) ?? ""));
+        if (masked) {
+          const m = table(dir, hkey);
+          req.url = m.in(req.url ?? "");
+          return await maskStore.run(m, () => withPairKey(pairKey, () => withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length)))));
+        }
         return await withPairKey(pairKey, () => withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length))));
       }
       if (path.startsWith("/desk/"))

@@ -8,9 +8,10 @@
  * Stand evidence that quoted a hidden record reads as the owner's decision. What it is judged against is the committed tree itself.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
 
 type J = unknown;
@@ -92,7 +93,7 @@ export function nameByShown(e: Record<string, J>, anchors: unknown[], shown: Map
 }
 
 /** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production). */
-export function shareableArchive(dir: string, committed: (into: string) => void): Buffer {
+export function shareableArchive(dir: string, committed: (into: string) => void, rename?: Table): Buffer {
   const at = mkdtempSync(join(tmpdir(), "mw-share-"));
   try {
     committed(at);
@@ -141,6 +142,23 @@ export function shareableArchive(dir: string, committed: (into: string) => void)
         const named = anchored && !lostAnchors ? nameByShown(clean as Record<string, J>, kept, shown) : clean;
         if (Array.isArray(clean) ? false : namesHidden(clean, hidden) || lostAnchors || !named) unlinkSync(join(at, f));
         else writeFileSync(join(at, f), JSON.stringify(named, null, 2) + "\n");
+      }
+    }
+    // No record or proposal keeps a sequential ID in the copy (Shuck, 2026-12-21, 17:36): each is renamed, in every text file and every
+    // file name, to its prefix and a keyed handle (handles.ts). The key that makes them never goes into the copy.
+    if (rename) {
+      for (const f of walk(at)) {
+        const bytes = readFileSync(join(at, f));
+        if (!bytes.subarray(0, 8192).includes(0)) {
+          const text = bytes.toString("utf8");
+          const out = rename.out(text);
+          if (out !== text) writeFileSync(join(at, f), out);
+        }
+        const moved = rename.out(f);
+        if (moved !== f) {
+          mkdirSync(dirname(join(at, moved)), { recursive: true });
+          renameSync(join(at, f), join(at, moved));
+        }
       }
     }
     // The next ID, less the records in the copy, would be the private count (the phone count finding, 2026-12-21). The copy's counters

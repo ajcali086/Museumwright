@@ -6,6 +6,7 @@
  * the curator last saved it; a tombstoned one is not re-created. Same
  * input, same IDs.
  */
+import { OLD_CHECK, randomId, randomIdsAccepted } from "./newid.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeMedia } from "./vault.ts";
@@ -75,11 +76,10 @@ export function commit(dir: string, plan: Item[], log: RunLog): Outcome {
     ),
   );
   const taken = new Set([...inUse, ...dead, ...Object.values(seq.claims)]);
+  // A random ID, never the next in a sequence: a sequence number tells how many came before (see newid.ts).
   const claim = (s: Sequence) => {
-    for (;;) {
-      const id = s.prefix + String(s.next++).padStart(s.width, "0");
-      if (!taken.has(id)) return taken.add(id), id;
-    }
+    if (!randomIdsAccepted(dir)) throw new Error(OLD_CHECK);
+    return randomId(s.prefix, taken);
   };
 
   const ref: Ref = (hash) => {

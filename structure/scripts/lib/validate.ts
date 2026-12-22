@@ -167,8 +167,9 @@ export const checks: Check[] = [
         ...dupes(claimed).map((id) => `${id}: claimed by two inputs`),
         ...claimed.flatMap((id) => {
           const seq = id.startsWith(correction.prefix) ? correction : record;
+          // New IDs are random (Shuck, 2026-12-21): only one shaped as a sequence number is held to its sequence.
           const n = seqNumber(seq, id);
-          return fail(n !== undefined && n < seq.next, `${id}: claimed, but past its sequence (next ${seq.next})`);
+          return fail(n === undefined || n < seq.next, `${id}: claimed, but past its sequence (next ${seq.next})`);
         }),
         ...live.flatMap((id) => fail(!dead.has(id), `${id}: tombstoned, but in use`)),
         ...m.tombstones.flatMap((t) => fail(!!t.id && iso.test(t.date ?? "") && !!t.reason?.trim(), `tombstone ${t.id}: needs an ID, a date and a reason`)),

@@ -8,10 +8,10 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { box, client, type Box } from "./admin/box.ts";
+import { box, client, type Box, handleIn } from "./admin/box.ts";
 import { Desk } from "../src/serve/auth.ts";
 import { createVault, isSealed, migrateMedia, openMedia, sealMedia, unlockOwner, unlockRecovery, VaultError } from "../src/vault.ts";
-import { freshMuseum, tmp } from "./helpers.ts";
+import { freshMuseum, tmp, claimedIds } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
 const fx = (n: string) => new Uint8Array(readFileSync(new URL(`./fixtures/angie/${n}`, import.meta.url)));
@@ -36,6 +36,7 @@ function collector(name: string) {
 }
 
 describe("photographs are sealed at rest", () => {
+  let ITEM = ""; // the first item: its ID random (Shuck, 2026-12-21), so read from the claims
   let dir: string;
   let b: Box;
   let c: ReturnType<typeof client>;
@@ -57,15 +58,16 @@ describe("photographs are sealed at rest", () => {
 
   it("(1) no plaintext photograph under private/ after upload, attach, show, hide, backup or restore", async () => {
     assert.equal((await take("front.jpg", FRONT)).body.ok, true);
+    ITEM = claimedIds(dir)[0];
     assert.deepEqual(plaintextUnder(join(dir, "private"), ...needles), [], "after upload");
-    assert.equal((await take("back.jpg", BACK, { attach: "r-0001" })).body.ok, true);
+    assert.equal((await take("back.jpg", BACK, { attach: ITEM })).body.ok, true);
     assert.deepEqual(plaintextUnder(join(dir, "private"), ...needles), [], "after attach");
     for (const f of walk(join(dir, "private/media"))) assert.ok(isSealed(readFileSync(f)), `${f} isn't sealed`);
 
-    assert.equal((await c.req("visibility", { id: "r-0001", visibility: "public" })).status, 200);
+    assert.equal((await c.req("visibility", { id: ITEM, visibility: "public" })).status, 200);
     assert.deepEqual(plaintextUnder(join(dir, "private"), ...needles), [], "after show");
     assert.equal(readdirSync(join(dir, "media/uploads")).filter((f) => f !== ".gitkeep").length, 2, "the stripped public copies exist");
-    assert.equal((await c.req("visibility", { id: "r-0001", visibility: "private" })).status, 200);
+    assert.equal((await c.req("visibility", { id: ITEM, visibility: "private" })).status, 200);
     assert.deepEqual(plaintextUnder(join(dir, "private"), ...needles), [], "after hide");
     assert.equal(readdirSync(join(dir, "media/uploads")).filter((f) => f !== ".gitkeep").length, 0, "hidden, the public copies are gone");
 
@@ -84,7 +86,7 @@ describe("photographs are sealed at rest", () => {
     try {
       const x = client(b2.url);
       await x.req("setup", { code: b2.setupCode, passcode: "owner passcode ok", name: "Owner" });
-      const got = await x.req("media?path=private/media/r-0001.jpg");
+      const got = await x.req(`media?path=private/media/${ITEM}.jpg`);
       assert.equal(got.status, 200);
       assert.ok(Buffer.from(got.body as ArrayBuffer).equals(Buffer.from(FRONT)), "the restored photograph is the original, whole");
     } finally {
@@ -93,23 +95,25 @@ describe("photographs are sealed at rest", () => {
   });
 
   it("(2) photographs open only with the vault key: no session, no key, no photo; wrong or expired gets nothing", async () => {
-    const ok = await c.req("media?path=private/media/r-0001.jpg");
+    const ok = await c.req(`media?path=private/media/${ITEM}.jpg`);
     assert.equal(ok.status, 200);
     assert.ok(Buffer.from(ok.body as ArrayBuffer).equals(Buffer.from(FRONT)));
-    assert.equal((await client(b.url).req("media?path=private/media/r-0001.jpg")).status, 401);
+    assert.equal((await client(b.url).req(`media?path=private/media/${ITEM}.jpg`)).status, 401);
     const bad = client(b.url);
     assert.equal((await bad.req("login", { passcode: "owner passcode wrong", name: "x" })).status, 403);
-    assert.equal((await bad.req("media?path=private/media/r-0001.jpg")).status, 401);
+    assert.equal((await bad.req(`media?path=private/media/${ITEM}.jpg`)).status, 401);
 
     await c.req("tier-set", { tier: "operator", passcode: "operator passcode ok" });
     const op = client(b.url);
     assert.equal((await op.req("login", { passcode: "operator passcode ok", name: "Op" })).status, 200);
-    assert.equal((await op.req("media?path=private/media/r-0001.jpg")).status, 404, "a private item's photograph is as missing to the operator until the owner allows it");
-    assert.equal(((await op.req("state")).body.records as { id: string }[]).some((r) => r.id === "r-0001"), false, "by default the operator doesn't see the owner's private items at all");
+    assert.equal((await op.req(`media?path=private/media/${ITEM}.jpg`)).status, 404, "a private item's photograph is as missing to the operator until the owner allows it");
+    // Away from the laptop, IDs go out as handles (Shuck, 2026-12-21): the item is looked for under the one the operator would be sent.
+    const H = await handleIn(b, ITEM);
+    assert.equal(((await op.req("state")).body.records as { id: string }[]).some((r) => r.id === H || r.id === ITEM), false, "by default the operator doesn't see the owner's private items at all");
     assert.equal((await c.req("register-private-share", { tier: "operator", on: true })).status, 200);
-    assert.equal((await op.req("media?path=private/media/r-0001.jpg")).status, 423, "once allowed, the operator still has no key, so no photograph");
+    assert.equal((await op.req(`media?path=private/media/${ITEM}.jpg`)).status, 423, "once allowed, the operator still has no key, so no photograph");
     const st = (await op.req("state")).body;
-    const item = st.records.find((r: { id: string }) => r.id === "r-0001");
+    const item = st.records.find((r: { id: string }) => r.id === H);
     assert.deepEqual(item.media, [], "no thumbnail address for a session without the key");
     assert.equal(JSON.stringify(st).includes("TOPPS"), false, "nor the words read off the photograph");
     assert.equal((item.passages ?? []).some((p: { machine_read?: boolean }) => p.machine_read), false);
@@ -122,27 +126,27 @@ describe("photographs are sealed at rest", () => {
       await x.req("setup", { code: b3.setupCode, passcode: "other passcode ok", name: "I" });
       assert.equal((await x.req("login", { passcode: "other passcode ok", name: "I" })).status, 200);
       await new Promise((r) => setTimeout(r, 300));
-      assert.equal((await x.req("media?path=private/media/r-0001.jpg")).status, 401);
+      assert.equal((await x.req(`media?path=private/media/${ITEM}.jpg`)).status, 401);
     } finally {
       b3.server.close();
     }
-    const f = join(dir, "private/media/r-0001.jpg");
+    const f = join(dir, `private/media/${ITEM}.jpg`);
     const good = readFileSync(f);
     const hurt = Buffer.from(good);
     hurt[hurt.length - 5] ^= 1;
     writeFileSync(f, hurt);
-    assert.equal((await c.req("media?path=private/media/r-0001.jpg")).status, 422);
+    assert.equal((await c.req(`media?path=private/media/${ITEM}.jpg`)).status, 422);
     writeFileSync(f, good);
   });
 
   it("(3) an older version's plaintext photographs are sealed in place on unlock", async () => {
-    const f = join(dir, "private/media/r-0001.jpg");
+    const f = join(dir, `private/media/${ITEM}.jpg`);
     writeFileSync(f, FRONT); // as an older version left it
     assert.equal(isSealed(readFileSync(f)), false);
     const again = client(b.url);
     assert.equal((await again.req("login", { passcode: "owner passcode ok", name: "Owner" })).status, 200);
     assert.equal(isSealed(readFileSync(f)), true, "sealed at sign-in");
-    assert.ok(Buffer.from((await again.req("media?path=private/media/r-0001.jpg")).body as ArrayBuffer).equals(Buffer.from(FRONT)), "and still the same photograph");
+    assert.ok(Buffer.from((await again.req(`media?path=private/media/${ITEM}.jpg`)).body as ArrayBuffer).equals(Buffer.from(FRONT)), "and still the same photograph");
     assert.deepEqual(plaintextUnder(join(dir, "private"), ...needles), []);
   });
 
@@ -153,7 +157,7 @@ describe("photographs are sealed at rest", () => {
     assert.equal((await client(b.url).req("login", { passcode: "owner passcode ok", name: "x" })).status, 403, "the old passcode stops");
     const x = client(b.url);
     assert.equal((await x.req("login", { passcode: "a brand new one", name: "Owner" })).status, 200);
-    assert.equal((await x.req("media?path=private/media/r-0001.jpg")).status, 200, "the new passcode opens the photographs");
+    assert.equal((await x.req(`media?path=private/media/${ITEM}.jpg`)).status, 200, "the new passcode opens the photographs");
     assert.equal((await client(b.url).req("login", { passcode: "operator passcode ok", name: "Op" })).status, 200, "other ways in are untouched");
     const code = unlockRecovery(dir, recovery);
     assert.ok(code.equals(unlockOwner(dir, "a brand new one")), "the recovery code opens the same vault");

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { stripMetadata } from "../src/media.ts";
 import { metadataIn } from "../structure/scripts/lib/media-check.ts";
-import { freshMuseum, mw, run, tmp } from "./helpers.ts";
+import { freshMuseum, mw, run, tmp, claimedIds } from "./helpers.ts";
 
 const PLATE = new Uint8Array(readFileSync(new URL("./fixtures/angie/plate-01.jpg", import.meta.url)));
 const cat = (...p: Uint8Array[]) => {
@@ -94,8 +94,9 @@ describe("mw add with media_policy strip", () => {
     policy(dir, "strip");
     const r = await mw(["add", intake("strip-in"), "--no-propose"], {}, dir);
     assert.equal(r.code, 0, r.out);
-    const pub = readFileSync(join(dir, "media/uploads/r-0001.jpg"));
-    const orig = readFileSync(join(dir, "private/originals/r-0001.jpg"));
+    const id = claimedIds(dir)[0]; // the one record added
+    const pub = readFileSync(join(dir, `media/uploads/${id}.jpg`));
+    const orig = readFileSync(join(dir, `private/originals/${id}.jpg`));
     assert.deepEqual(metadataIn(pub, "jpg"), []);
     assert.ok(metadataIn(orig, "jpg").includes("GPS"));
     assert.equal(run(dir, "scripts/check-model.ts").code, 0);
@@ -107,13 +108,14 @@ describe("mw add with media_policy strip", () => {
     policy(dir, "strip"); // the file went in verbatim, then the museum asked for strip
     const r = run(dir, "scripts/check-model.ts");
     assert.notEqual(r.code, 0);
-    assert.match(r.out, /r-0001: media\/uploads\/r-0001\.jpg carries .*GPS/);
+    const id = claimedIds(dir)[0];
+    assert.match(r.out, new RegExp(`${id}: media/uploads/${id}\\.jpg carries .*GPS`));
   });
 
   it("without the policy, files are held as received", async () => {
     const dir = freshMuseum("verbatim");
     await mw(["add", intake("verbatim-in"), "--no-propose"], {}, dir);
-    assert.ok(metadataIn(readFileSync(join(dir, "media/uploads/r-0001.jpg")), "jpg").includes("GPS"));
+    assert.ok(metadataIn(readFileSync(join(dir, `media/uploads/${claimedIds(dir)[0]}.jpg`)), "jpg").includes("GPS"));
     assert.equal(existsSync(join(dir, "private")), false);
   });
 });

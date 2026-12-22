@@ -24,9 +24,15 @@ export function client(base: string) {
     const type = res.headers.get("content-type") ?? "";
     return { status: res.status, body: type.includes("json") ? ((await res.json()) as Record<string, any>) : await res.arrayBuffer() } as { status: number; body: any };
   };
-  return { req, upload: async (intake: string, name: string, bytes: Uint8Array) => {
+  return { req, cookie: () => cookie, upload: async (intake: string, name: string, bytes: Uint8Array) => {
     const res = await fetch(`${base}/desk/api/upload?intake=${intake}&name=${encodeURIComponent(name)}`, { method: "POST", headers: { "x-mw-desk": "1", cookie }, body: Buffer.from(bytes) });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   } };
 }
 
+
+/** The handle a session away from the owner's laptop is sent for this ID (src/serve/handles.ts), from the box's own key. */
+export async function handleIn(b: Box, id: string): Promise<string> {
+  const { handleKey, handleOf } = await import("../../src/serve/handles.ts");
+  return handleOf(handleKey(b.state), id);
+}
