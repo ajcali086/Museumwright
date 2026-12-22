@@ -21,14 +21,25 @@ export const NOTE_OVERRIDE_LABEL = "Publish anyway — I understand this note ma
  * variation marks, tags, blank fillers and stray control codes. Inside a word they used to count as spacing, so the word came apart and
  * a private title passed. (Tabs and line ends are spacing, and stay so.)
  */
-const HIDDEN_CHARS = /[\p{Default_Ignorable_Code_Point}\p{Cf}\u0000\u0002-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f]/gu;
+const HIDDEN_CHARS = /[\p{Default_Ignorable_Code_Point}\p{Cf}\u200a\u0000\u0002-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f]/gu;
 /** Marks drawn over a letter that has no accented form (a strike-through, say) come off too: on these scripts only, since elsewhere they are vowels. */
 const OVERLAID = /([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu;
-/** The same characters as a hand-written page spells them. */
-const NAMED: Record<string, string> = { shy: "\u00ad", zwnj: "\u200c", zwj: "\u200d", lrm: "\u200e", rlm: "\u200f", ZeroWidthSpace: "\u200b", NoBreak: "\u2060" };
+/** The same characters as a hand-written page spells them, and the Greek and Cyrillic letters drawn like Latin ones. */
+const NAMED: Record<string, string> = {
+  shy: "\u00ad", zwnj: "\u200c", zwj: "\u200d", lrm: "\u200e", rlm: "\u200f", NoBreak: "\u2060", hairsp: "\u200a", VeryThinSpace: "\u200a",
+  ZeroWidthSpace: "\u200b", NegativeThinSpace: "\u200b", NegativeVeryThinSpace: "\u200b", NegativeMediumSpace: "\u200b", NegativeThickSpace: "\u200b",
+  af: "\u2061", ApplyFunction: "\u2061", it: "\u2062", InvisibleTimes: "\u2062", ic: "\u2063", InvisibleComma: "\u2063",
+  acy: "а", iecy: "е", ocy: "о", rcy: "р", scy: "с", ucy: "у", khcy: "х", iukcy: "і", jsercy: "ј", dscy: "ѕ",
+  Acy: "А", Vcy: "В", IEcy: "Е", Kcy: "К", Mcy: "М", Ncy: "Н", Ocy: "О", Rcy: "Р", Scy: "С", Tcy: "Т", Ucy: "У", KHcy: "Х", Iukcy: "І", Jsercy: "Ј", DScy: "Ѕ",
+  alpha: "α", iota: "ι", kappa: "κ", nu: "ν", omicron: "ο", rho: "ρ", upsilon: "υ", upsi: "υ",
+  Alpha: "Α", Beta: "Β", Epsilon: "Ε", Zeta: "Ζ", Eta: "Η", Iota: "Ι", Kappa: "Κ", Mu: "Μ", Nu: "Ν", Omicron: "Ο", Rho: "Ρ", Tau: "Τ", Upsilon: "Υ", Chi: "Χ",
+};
+/** As a browser reads them: a number, or `&shy`, needs no semicolon after it; the other names do. */
+const SPELLED = new RegExp(`&(?:#x0*([0-9a-f]{1,6});?|#0*(\\d{1,7});?|(shy);?|(${Object.keys(NAMED).join("|")});)`, "gi");
 const spelledOut = (s: string) =>
-  !s.includes("&") ? s : s.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(shy|zwnj|zwj|lrm|rlm|ZeroWidthSpace|NoBreak));/gi, (all, hex, dec, name) => {
-    if (name) return NAMED[name] ?? NAMED[String(name).toLowerCase()] ?? all;
+  !s.includes("&") ? s : s.replace(SPELLED, (all, hex, dec, shy, name) => {
+    if (shy) return NAMED.shy;
+    if (name) return NAMED[name] ?? all; // names are case-sensitive in a page
     const n = hex ? parseInt(hex, 16) : Number(dec);
     return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : all;
   });
@@ -45,48 +56,32 @@ const ANY_LOOKALIKE = new RegExp(`[${ALIKE}]`, "u");
 /** A letter of those alphabets that looks like nothing Latin. */
 const OWN_LETTER = new RegExp(`(?![${ALIKE}])[\\p{Script=Cyrillic}\\p{Script=Greek}]`, "u");
 const LATIN = /\p{Script=Latin}/u;
-const WORD_CHAR = /^[\p{L}\p{M}\u0001]$/u;
-/** The word around a place in the text, by its ends: letters, the marks on them, and the unseen-character mark. */
-function wordAt(s: string, i: number): [number, number] {
-  const inWord = (c: number) => (c < 128 ? (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 1 : WORD_CHAR.test(String.fromCodePoint(c)));
-  let from = i, to = i;
-  while (from > 0) {
-    const pair = from > 1 && (s.charCodeAt(from - 1) & 0xfc00) === 0xdc00 && (s.charCodeAt(from - 2) & 0xfc00) === 0xd800 ? 2 : 1;
-    if (!inWord(s.codePointAt(from - pair)!)) break;
-    from -= pair;
-  }
-  for (let c; to < s.length && inWord((c = s.codePointAt(to)!)); ) to += c > 0xffff ? 2 : 1;
-  return [from, to];
-}
-/** Is some word plainly written in one of those alphabets? */
-function foreignIn(s: string): boolean {
-  for (const at = new RegExp(OWN_LETTER, "gu"); ; ) {
-    const m = at.exec(s);
-    if (!m) return false;
-    const [from, to] = wordAt(s, m.index);
-    if (!LATIN.test(s.slice(from, to))) return true;
-    at.lastIndex = to;
-  }
-}
+const WORDS = /[\p{L}\p{M}\u0001]+/gu;
 /**
- * Look-alike letters read as the Latin ones they pass for. Real writing in another alphabet is left alone: a word is folded only when it
- * mixes alphabets (no real word does and still reads as Latin), or when every letter of it is a look-alike and nothing else in the text
- * is plainly written in that alphabet.
+ * Look-alike letters read as the Latin ones they pass for, word by word, whatever else the text holds: one genuine Russian or Greek word
+ * must not switch this off for the rest (Chief's finding on #118, 2026-12-22). The hidden texts are read the same way, so a private title
+ * in Cyrillic written with Latin letters is met too.
  */
-function folded(s: string, foreign = foreignIn(s)): string {
+const folded = (s: string) => (ANY_LOOKALIKE.test(s) ? s.replace(new RegExp(ANY_LOOKALIKE, "gu"), (c) => LOOKALIKE.get(c)!) : s);
+/**
+ * The same, but words of real Russian or Greek writing are left alone: for a title of one word, which such a word can be drawn exactly like
+ * (том, "volume", in capitals is Tom). Real writing is a run of words with no Latin letter in any, two or more of them holding a letter
+ * that looks like nothing Latin; one genuine word beside a look-alike is not enough.
+ */
+function foldedAlone(s: string): string {
   if (!ANY_LOOKALIKE.test(s)) return s;
-  let out = "", done = 0;
-  for (const at = new RegExp(ANY_LOOKALIKE, "gu"); ; ) {
-    const m = at.exec(s);
-    if (!m) break;
-    const [from, to] = wordAt(s, m.index);
-    const w = s.slice(from, to);
-    at.lastIndex = to;
-    if (OWN_LETTER.test(w) || (foreign && !LATIN.test(w))) continue;
-    out += s.slice(done, from) + Array.from(w, (c) => LOOKALIKE.get(c) ?? c).join("");
-    done = to;
+  const out: string[] = [];
+  let run: string[] = [], own = 0, done = 0;
+  const flush = () => { const real = own >= 2; for (const x of run) out.push(real ? x : folded(x)); run = []; own = 0; };
+  for (const m of s.matchAll(WORDS)) {
+    run.push(s.slice(done, m.index)); // what stands between words holds no letters: folding leaves it as it is
+    done = m.index + m[0].length;
+    if (LATIN.test(m[0])) { flush(); out.push(folded(m[0])); continue; }
+    if (OWN_LETTER.test(m[0])) own++;
+    run.push(m[0]);
   }
-  return out + s.slice(done);
+  flush();
+  return out.join("") + s.slice(done);
 }
 
 const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\u0001]+/gu, " ").trim();
@@ -193,20 +188,17 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
 export function overlaps(note: string, idx: NoteIndex): boolean {
   const s = spelledOut(note);
   if (overlapsAs(plain(spaced(s)), idx)) return true;
+  // Every part is looked at, however many there are.
   const parts = oddParts(s, idx.titles.reduce((n, t) => Math.max(n, t.split(" ").length), W) + 1);
-  if (!parts.length) return false;
-  for (const form of [bare, spaced]) {
-    const as = parts.map(form);
-    const foreign = as.some(foreignIn); // judged over the whole text
-    if (as.some((x) => overlapsAs(plain(x), idx) || overlapsAs(plain(folded(x, foreign)), idx))) return true;
-  }
-  const as = parts.map(marked);
-  const foreign = as.some(foreignIn);
-  return as.some((x) => titleAcross(x, idx) || titleAcross(folded(x, foreign), idx));
+  const one = { ...idx, titles: idx.titles.filter((t) => !t.includes(" ")) };
+  const more = { ...idx, titles: idx.titles.filter((t) => t.includes(" ")) };
+  return parts.some((part) =>
+    [bare(part), spaced(part)].some((x) => overlapsAs(plain(x), idx) || overlapsAs(plain(folded(x)), more) || titleIn(plain(foldedAlone(x)), one.titles)) ||
+    ((m) => titleAcross(m, idx) || titleAcross(folded(m), more) || titleAcross(foldedAlone(m), one))(marked(part)));
 }
+const titleIn = (n: string, titles: string[]) => ((padded) => titles.some((t) => padded.includes(` ${t} `)))(` ${n} `);
 function overlapsAs(n: string, idx: NoteIndex): boolean {
-  const padded = ` ${n} `;
-  if (idx.titles.some((t) => padded.includes(` ${t} `))) return true;
+  if (titleIn(n, idx.titles)) return true;
   const w = n.split(" ");
   for (let i = 0; i + 8 <= w.length; i++) if (idx.runs.has(w.slice(i, i + 8).join(" "))) return true;
   return windows(n, (h, i) => idx.hashes.has(h) && idx.chars.includes(n.slice(i, i + W)));

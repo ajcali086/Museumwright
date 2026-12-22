@@ -52,7 +52,7 @@ describe("notes gate: characters a reader can't see (attack: a private title spl
     assert.equal(overlaps("می\u200cخواهم کتاب\u200cها", idx), false, "Persian spelling uses one between parts of a word");
   });
   it("control: ordinary text has one reading, so it is judged exactly as before", () => {
-    for (const t of ["Grandma's house, 1931 — the well & the mill.", "Crème brûlée à Orléans", "Москва, весна 1931", "東京の写真"]) assert.equal(readings(t).length, 1, t);
+    for (const t of ["Grandma's house, 1931 — the well & the mill.", "Crème brûlée à Orléans", "東京の写真"]) assert.equal(readings(t).length, 1, t);
   });
 });
 
@@ -67,11 +67,6 @@ describe("notes gate: a big text with a few odd characters is re-read only aroun
     const big = noteIndex({ titles: [words.join(" ")], texts: ["a b c d e f g h i j k l m n o p q r s t u v w x y z a b c d e f g zebulon"] });
     for (const at of [0, 30, 59]) assert.equal(overlaps(`${far}${words.map((w, i) => (i === at ? `wo\u200b${w.slice(2)}` : w)).join(", ")}. ${far}`, big), true, `word ${at}`);
     assert.equal(overlaps(`${far}t u v w x y z a b c d e f g zebu\u200blon ${far}`, big), true);
-  });
-  it("control: whether other writing is Russian is judged over the whole text, not the part around a word", () => {
-    const tom = noteIndex({ titles: ["Tom"], texts: [] });
-    assert.equal(overlaps(`\u0422\u041e\u041c ${far}`, tom), true);
-    assert.equal(overlaps(`\u0422\u041e\u041c ${far} \u0436\u0438\u0437\u043d\u044c`, tom), false);
   });
 });
 
@@ -94,6 +89,60 @@ describe("notes gate: look-alike letters (attack: a private title with letters o
   it("control: units and symbols beside Latin letters block nothing", () => assert.equal(overlaps("5 μm film, α-helix, ΔT of 3 K, π and Ω", noteIndex({ titles: ["Tom", "Helix Diary"], texts: [] })), false));
 });
 
+const RU = "жизнь", GR = "ζωή";
+describe("notes gate: one genuine foreign word doesn't switch the look-alike letters off (Chief's probe A on #118)", () => {
+  const far = "harvest pond ".repeat(100);
+  const priv = noteIndex({ titles: ["Pax Cope letter", "Cope", "Tom"], texts: ["the pax cope boxes lay beneath the third willow by the mill"] });
+  for (const [lang, w] of [["Russian", RU], ["Greek", GR]]) {
+    it(`attack: a look-alike private title and one genuine ${lang} word, beside it or far off, before or after`, () => {
+      for (const t of ["P\u0430x \u0421\u043e\u0440\u0435 letter", "\u0420\u0430\u0445 \u0421\u043e\u0440\u0435 letter", "\u0422\u041e\u041c", "\u0421\u043e\u0440\u0435"])
+        for (const note of [`${t} ${w}`, `${w} ${t}`, `${t} ${far}${w}`, `${w} ${far}${t}`, `Seen: ${t}, ${w}.`]) assert.equal(overlaps(note, priv), true, note.slice(0, 40));
+    });
+    it(`attack: a title of several words, however much genuine ${lang} stands around it`, () => assert.equal(overlaps(`${`${w} `.repeat(20)}\u0420\u0430\u0445 \u0421\u043e\u0440\u0435 letter ${`${w} `.repeat(20)}`, priv), true));
+    it(`attack: eight look-alike words in a row beside genuine ${lang}`, () => assert.equal(overlaps(`${w} the \u0440\u0430\u0445 \u0441\u043e\u0440\u0435 boxes lay beneath the third ${w}`, priv), true));
+  }
+  it("attack: real Russian writing elsewhere in the note doesn't cover a title among English words", () => assert.equal(overlaps("Вера жила здесь много лет. Letters from \u0422\u041e\u041c about the farm.", priv), true));
+  it("attack: a private title in Cyrillic, written with Latin letters", () => assert.equal(overlaps("Письмо, Bepa Coкoлoвa, 1931", noteIndex({ titles: ["Вера Соколова"], texts: [] })), true));
+  it("attack: the letters as a page spells them", () => assert.equal(overlaps("P&acy;x C&ocy;&rcy;e letter", priv), true));
+  it("control: genuine Russian, Ukrainian, Bulgarian and Greek names block nothing", () => {
+    const names = noteIndex({ titles: ["Tom", "Cope", "Pax", "Roman", "Anna", "Maria", "Hope", "Eva Moor", "Pax Cope letter"], texts: [] });
+    for (const t of ["Вера Соколова", "Роман Попов", "Анна Каренина", "Photo by Тарас Шевченко, Kyiv", "Леся Українка", "Христо Ботев", "Γιώργος Σεφέρης", "Ελένη Παππά", "Μαρία Κάλλας, Athens", "Том Сойер и Гекльберри Финн"]) assert.equal(overlaps(t, names), false, t);
+  });
+  it("known limit, on the safe side: a private one-word title drawn like a genuine word that has one plainly Russian word beside it does block", () => {
+    assert.equal(overlaps("Вера Соколова", noteIndex({ titles: ["Bepa"], texts: [] })), true, "it can't be told from the attack; the owner may publish it anyway");
+  });
+});
+
+describe("notes gate: every odd part is looked at (Chief's probe B on #118)", () => {
+  const far = "harvest pond ".repeat(100);
+  for (const n of [4, 5, 6, 50, 500]) it(`attack: the title is in odd part ${n}`, () => {
+    const before = Array.from({ length: n - 1 }, (_, i) => (i % 2 ? `x\u200by ${far}` : `caf\u0435 ${far}`)).join("");
+    assert.equal(overlaps(`${before}The Quill\u200bfeather Letters`, idx), true, "split");
+    assert.equal(overlaps(`${before}The Quillfe\u0430ther Letters ${far}`, idx), true, "look-alike");
+    assert.equal(overlaps(`${before}The harvest\u200bpond`, idx), false);
+  });
+});
+
+describe("notes gate: the whole class of characters drawn as nothing (Chief's probe C on #118)", () => {
+  it("attack: every one Unicode lists as unseen or as formatting, inside a word and between words", () => {
+    let n = 0;
+    const missed: string[] = [];
+    for (let c = 1; c < 0xe1000; c++) {
+      if (c >= 0xd800 && c < 0xe000) continue;
+      const ch = String.fromCodePoint(c);
+      if (!/[\p{Default_Ignorable_Code_Point}\p{Cf}]/u.test(ch)) continue;
+      n++;
+      if (!overlaps(`The Quill${ch}feather Letters`, idx) || !overlaps(`The${ch}Quillfeather${ch}Letters`, idx)) missed.push(c.toString(16));
+    }
+    assert.ok(n > 4000, String(n));
+    assert.deepEqual(missed, []);
+  });
+  it("attack: a hair space, a third of a space wide", () => assert.equal(overlaps("The Quill\u200afeather\u200aLetters", idx), true));
+  it("attack: spelled out as a browser reads them, without the semicolon or by another name", () => {
+    for (const e of ["&shy", "&#173", "&#0000173;", "&#8203", "&#x200B;", "&#1564;", "&#x180E;", "&NegativeThinSpace;", "&NegativeMediumSpace;", "&InvisibleTimes;", "&it;", "&af;", "&ic;", "&InvisibleComma;", "&hairsp;", "&lrm;", "&rlm;"]) assert.equal(overlaps(`The Quill${e}feather Letters`, idx), true, e);
+  });
+});
+
 it("attack, on the published site: a note with a split private title keeps its record off, in the museum's own build", () => {
   const dir = freshMuseum("unseen");
   const w = (p: string, x: unknown) => writeFileSync(join(dir, p), JSON.stringify(x, null, 2) + "\n");
@@ -103,6 +152,8 @@ it("attack, on the published site: a note with a split private title keeps its r
   w("src/model/records/r-0001.json", { ...v, id: "r-0001", title: "Shown one", notes: note("With the Quill\u200bfeather Letters.") });
   w("src/model/records/r-0002.json", { ...v, id: "r-0002", title: "Shown two", notes: note("With the Quillfe\u0430ther Letters.") });
   w("src/model/records/r-0003.json", { ...v, id: "r-0003", title: "Shown three", notes: note("With the mill\u200bpond.") });
+  w("src/model/records/r-0005.json", { ...v, id: "r-0005", title: "Shown five", notes: note("\u0422\u041e\u041c \u0420\u0430\u0445, жизнь.") });
+  w("src/model/records/r-0006.json", { ...v, id: "r-0006", title: "Tom Pax", visibility: "private" });
   w("src/model/records/r-0004.json", { ...v, id: "r-0004", title: TITLE, visibility: "private" });
   const r = run(dir, "scripts/build-public.ts");
   assert.equal(r.code, 0, r.out);
