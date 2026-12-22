@@ -13,8 +13,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
-import { joinHidden, noteIndex, overlaps, rowCleared, textToScan } from "../notescan.ts";
-import { committedHiddenIn, sealedHidden } from "../notegate.ts";
+import { clearedFor, joinHidden, noteIndex, overlaps, textToScan } from "../notescan.ts";
+import { vaultExists } from "../vault.ts";
+import { committedHiddenIn, fromTemplate, sealedHidden } from "../notegate.ts";
 
 type J = unknown;
 
@@ -111,6 +112,9 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
     // notes, an entity's notes, a question, an evidence note, a Both Stand entry's history. Judged against what the copy was made from
     // (read here, before the hidden files go) and, when the one asking holds the key, what is sealed.
     const notes = noteIndex(joinHidden(committedHiddenIn(at), sealedHidden(dir, key)));
+    // With a vault and no key, the sealed words are out of reach, so no free text goes at all (Andrew, 2026-12-21: fail closed).
+    const keyless = vaultExists(dir) && !key;
+    const rowCleared = (kind: Parameters<typeof clearedFor>[0], r: Record<string, unknown>, idx: typeof notes) => clearedFor(kind, r, () => idx, keyless);
     const rows = (rel: string) => { try { return readdirSync(join(at, rel)).filter((f) => f.endsWith(".json")).map((f) => ({ f: `${rel}/${f}`, r: JSON.parse(readFileSync(join(at, rel, f), "utf8")) as Record<string, unknown> })); } catch { return []; } };
     const put = (f: string, r: unknown) => writeFileSync(join(at, f), JSON.stringify(r, null, 2) + "\n");
     const without = (r: Record<string, unknown>, ...keys: string[]) => Object.fromEntries(Object.entries(r).filter(([k]) => !keys.includes(k)));
@@ -124,7 +128,7 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
       else if (r.note_override) put(f, without(r, "note_override"));
     }
     for (const { f, r } of rows("src/model/both-stand")) {
-      if (!rowCleared("bothstand", r, notes)) put(f, without(r, "history", "note_override"));
+      if (!rowCleared("bothstand", r, notes)) put(f, without(r, "history", "settled_note", "note_override"));
       else if (r.note_override) put(f, without(r, "note_override"));
     }
     try {
@@ -135,7 +139,7 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
     }
     for (const { f, r } of rows("src/model/entities")) {
       if (!Array.isArray(r.notes)) continue;
-      const kept = (r.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, notes)));
+      const kept = (r.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && (keyless || overlaps(n.note, notes))));
       if (kept.length !== r.notes.length) put(f, { ...r, notes: kept });
     }
     // The finding itself: Markdown and other plain text the owner keeps in the museum isn't JSON, so the scrub below can't read it. A text
@@ -143,7 +147,9 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
     for (const f of walk(at).filter((p) => !p.endsWith(".json"))) {
       try {
         if (statSync(join(at, f)).size > 8 << 20) continue;
-        const t = textToScan(readFileSync(join(at, f))); // not text (a photograph, a font): left as it is
+        const b = readFileSync(join(at, f));
+        if (fromTemplate(f, b)) continue; // the program's own file, unchanged: nothing in it is the owner's (Andrew, 2026-12-21)
+        const t = textToScan(b); // not text (a photograph, a font): left as it is
         if (t !== undefined && overlaps(t, notes)) rmSync(join(at, f), { force: true });
       } catch {
         // unreadable: left as committed

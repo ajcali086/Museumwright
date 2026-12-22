@@ -58,7 +58,7 @@ import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, 
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
 import { nameByShown, shareableArchive } from "./shareable.ts";
-import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, freeText, hiddenEntry, rowCleared, rowPrint, visitorHidden, overlaps, textToScan, type Gated } from "../notescan.ts";
+import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, rowCleared, rowPrint, visitorHidden, overlaps, textToScan, type Gated } from "../notescan.ts";
 import { breaches, describeBreaches, hiddenSignature, isHandWritten, museumIndex, sealedSignature } from "../notegate.ts";
 import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
@@ -395,7 +395,10 @@ export function createMuseumServer(opts: ServeOptions) {
     const cleared = limited || !seesPrivate;
     let idx: ReturnType<typeof museumIndex> | undefined;
     const noteIdx = () => (idx ??= museumIndex(dir, key));
-    const ok = (kind: Gated, row: unknown) => !cleared || rowCleared(kind, row as Record<string, unknown>, noteIdx());
+    // With a vault and no key (the operator, a phone signed in without the passcode), the sealed words are out of reach, so the gate
+    // can't judge: no free text goes at all, only rows with none, or ones the owner overrode for exactly that text (Andrew, 2026-12-21).
+    const keyless = cleared && vaultExists(dir) && !key;
+    const ok = (kind: Gated, row: unknown) => !cleared || clearedFor(kind, row as Record<string, unknown>, noteIdx, keyless);
     const hiddenLinks = new Set(readLinks(dir).filter((l) => [l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))).map((l) => l.id));
     const m0 = !hiddenIds.size ? full : {
       ...full,
@@ -421,7 +424,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const m = !cleared ? m0 : {
       ...m0,
       records: m0.records.map((r) => (ok("record", r) ? strip(r, "note_override") : strip(r, "notes", "note_override"))),
-      entities: m0.entities.map((e) => (Array.isArray((e as { notes?: unknown }).notes) ? { ...e, notes: ((e as { notes: { note?: unknown }[] }).notes).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, noteIdx()))) } : e)),
+      entities: m0.entities.map((e) => (Array.isArray((e as { notes?: unknown }).notes) ? { ...e, notes: ((e as { notes: { note?: unknown }[] }).notes).filter((n) => !(typeof n?.note === "string" && (keyless || overlaps(n.note, noteIdx())))) } : e)),
       questions: m0.questions.filter((q) => ok("question", q)).map((q) => strip(q, "note_override")),
       evidence: (m0.evidence as Record<string, unknown>[]).filter((e) => ok("evidence", e)).map((e) => strip(e, "note_override")) as unknown as typeof full.evidence,
     };
@@ -434,7 +437,7 @@ export function createMuseumServer(opts: ServeOptions) {
       return all.filter((b) => {
         const spans = [(b as { claim_a?: { span: string } }).claim_a?.span, (b as { claim_b?: { span: string } }).claim_b?.span];
         return b.released === true && !isSealed(b as unknown as Pair) && !touchesHidden(...spans.map((x) => (x ? spanRecord(x) : undefined)));
-      }).map((b) => (ok("bothstand", b) ? strip(b, "note_override") : strip(b, "history", "note_override")));
+      }).map((b) => (ok("bothstand", b) ? strip(b, "note_override") : strip(b, "history", "settled_note", "note_override")));
     };
     const text = spans(m.records);
     // Words read off a photograph are sealed: only an owner or family session holding the vault key has them (see withOcr);

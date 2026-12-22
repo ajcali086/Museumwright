@@ -125,6 +125,17 @@ export function rowCleared(kind: Gated, row: Record<string, unknown>, idx: NoteI
   const o = row.note_override as { notes?: unknown } | undefined;
   return !!o && typeof o === "object" && o.notes === rowPrint(kind, row);
 }
+/**
+ * Cleared for a reader the gate can't fully judge for: a session (or a copy it asks for) without the vault's key while a vault exists, so
+ * the sealed words (photographs' words, face names, the private register) are out of reach (Andrew, 2026-12-21: fail closed). Only a row
+ * with no free text passes, or one the owner overrode for exactly this free text. `keyless` false is `rowCleared`.
+ */
+export function clearedFor(kind: Gated, row: Record<string, unknown>, idx: () => NoteIndex, keyless: boolean): boolean {
+  if (!keyless) return rowCleared(kind, row, idx());
+  if (!freeText(kind, row).length) return true;
+  const o = row.note_override as { notes?: unknown } | undefined;
+  return !!o && typeof o === "object" && o.notes === rowPrint(kind, row);
+}
 /** Is this record's note cleared for everyone who may see the record: no note overlaps, or the owner overrode for exactly these notes. */
 export const notesCleared = (r: Record<string, unknown>, idx: NoteIndex): boolean => rowCleared("record", r, idx);
 

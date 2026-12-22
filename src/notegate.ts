@@ -9,6 +9,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readState } from "./faces.ts";
+import { STRUCTURE } from "./init.ts";
 import { committedHidden, joinHidden, noteIndex, rowCleared, textToScan, overlaps, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
 import { readOcr } from "./ocrstore.ts";
 import { packFor } from "./pack.ts";
@@ -62,6 +63,22 @@ export function museumIndex(dir: string, key?: Buffer, shown?: string): NoteInde
   return noteIndex(joinHidden(committedHiddenIn(dir, shown), sealedHidden(dir, key)));
 }
 
+/**
+ * Is this file, byte for byte, the program's own template file at that path (Andrew, 2026-12-21: the template-file finding)? Then nothing
+ * in it is the owner's writing, and the gate leaves it alone: a template file that happens to share a word with a private title (a tool
+ * script, the site's own page) is not left out of the copy or held back from the box. A file the owner changed, or one init filled in
+ * with the museum's name, is not the template's and is checked. `rel` is the path in the museum (".gitignore" is kept as "gitignore").
+ */
+export function fromTemplate(rel: string, bytes: Uint8Array): boolean {
+  if (!rel || rel.split("/").includes("..")) return false;
+  try {
+    const t = readFileSync(join(STRUCTURE, rel === ".gitignore" ? "gitignore" : rel));
+    return t.length === bytes.length && Buffer.compare(t, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Files in public/ the build writes itself (from the slice the gate has already run over, and the editor's config); every other text file there is hand-written. */
 const GENERATED = new Set(["data/museum.json", "data/cite.json", "archive.html", "archive.css"]);
 /** A path under public/ (with "/"), hand-written unless the build writes it or a photograph's file was put there. */
@@ -86,7 +103,9 @@ export function handWrittenPages(dir: string): string[] {
 }
 export function pageOverlaps(dir: string, rel: string, idx: NoteIndex): boolean {
   try {
-    const t = textToScan(readFileSync(join(dir, "public", rel)));
+    const b = readFileSync(join(dir, "public", rel));
+    if (fromTemplate(`public/${rel}`, b)) return false;
+    const t = textToScan(b);
     return t !== undefined && overlaps(t, idx);
   } catch {
     return false;

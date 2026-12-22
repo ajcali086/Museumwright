@@ -42,7 +42,8 @@ async function world(n: number, gap = false): Promise<World> {
   write(dir, "src/model/records/r-0002.json", { ...v, id: "r-0002", kind: "object", title: "A public plate", passages: [{ id: "p1", text: "Plate words." }] });
   // The private ones, numbered after the public ones, and the counter after them, as the museum itself would have it. Their titles and
   // words are made up: a title word that is also in a template file (say "Kept") made the notes gate leave that file out of the copy,
-  // which this comparison would catch as a difference, though it is about words, not counts (reported to the designers, 2026-12-21).
+  // which this comparison would catch as a difference, though it is about words, not counts (fixed in the notes PR: a file byte-identical
+  // to the template is not scanned; test/notes-template-file.test.ts).
   for (let i = 0; i < n; i++) write(dir, `src/model/records/r-000${3 + i}.json`, { ...v, id: `r-000${3 + i}`, kind: i % 2 ? "document" : "object", title: `Quorrelwick ${i}`, visibility: "private", passages: [{ id: "p1", text: "Vexnorrel." }] });
   // The gap case: a record shown after the private ones, so its sequential ID would say how many came between.
   if (gap) write(dir, `src/model/records/r-000${3 + n}.json`, { ...v, id: `r-000${3 + n}`, kind: "document", title: "A later public letter", passages: [{ id: "p1", text: "Later words." }] });
