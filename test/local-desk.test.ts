@@ -5,7 +5,7 @@
  * accepted, applied), and see it on the site.
  */
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -108,7 +108,14 @@ describe("the local admin, in Chromium, no remote", { skip: noBrowser }, () => {
     await e.getByLabel(/Its words/).fill("May 1911");
     await e.getByLabel(/The record that bears/).selectOption(L());
     await write(e, "Show the link…");
-    await page.getByRole("cell", { name: "ev-001" }).waitFor();
+    // The ID is random now (Andrew, 2026-12-21: evidence and links too): read it from the file once the desk has written it.
+    let id = "";
+    for (let i = 0; i < 100 && !id; i++) {
+      try { id = (JSON.parse(readFileSync(join(root, "museum/src/model/evidence.json"), "utf8")) as { id: string }[])[0]?.id ?? ""; } catch { /* not yet */ }
+      if (!id) await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.match(id, /^ev-[0-9a-z]{8}$/);
+    await page.getByRole("cell", { name: id }).waitFor();
   });
 
   it("archival work: a passage corrected: proposed on the record, accepted and applied in the queue", async () => {

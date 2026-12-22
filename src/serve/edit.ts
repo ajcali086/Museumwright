@@ -151,11 +151,10 @@ export function planAddEvidence(dir: string, input: EvidenceInput, who: string):
   const words = spans(m.records).get(span);
   if (words === undefined) throw new DeskError(404, `No span ${span}.`);
   if (!words.includes(quote)) throw new DeskError(422, `The quote isn't in ${span}, word for word. The span reads: “${words}”`);
-  const used = new Set((m.evidence as { id: string }[]).map((e) => e.id));
-  let n = used.size + 1;
-  let id: string;
-  do id = `ev-${String(n++).padStart(3, "0")}`;
-  while (used.has(id));
+  // Random, never the next in a sequence (Andrew, 2026-12-21): a link resting on a private record is held back from other sessions,
+  // so a gap in sequential numbers would say how many there are.
+  if (!randomIdsAccepted(dir)) throw new DeskError(409, OLD_CHECK);
+  const id = randomId("ev-", new Set((m.evidence as { id: string }[]).map((e) => e.id)));
   const link = { id, claim: { span, quote }, record, type, ...(text(input.note) ? { note: text(input.note) } : {}), curator: who, date: today() };
   return { summary: `Evidence ${id}: ${record} ${type} ${span}`, writes: [{ path: PATHS.evidence, after: body([...m.evidence, link]) }] };
 }

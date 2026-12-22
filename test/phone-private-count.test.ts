@@ -31,19 +31,29 @@ const v = { rights_holder: "unknown", held: true, status: "verified", credit: ""
 type World = { n: number; setHere: (v: boolean) => void; b: Box; dir: string; owner: ReturnType<typeof client>; away: ReturnType<typeof client>; family: ReturnType<typeof client>; operator: ReturnType<typeof client> };
 /** One handle key for all three boxes (SYNTHETIC), so their reads compare byte for byte. */
 const KEY = "5e" + "a1".repeat(31);
-/** A sequential record or proposal ID, as it would leak: r-0003, c-0012. */
-const SEQUENTIAL = /(?<![0-9A-Za-z])[rc]-\d{3,}(?![0-9a-z])/;
+/** A sequential record, proposal, evidence or link ID, as it would leak: r-0003, c-0012, ev-004, ln-004 (Andrew, 2026-12-21: evidence and links too). */
+const SEQUENTIAL = /(?<![0-9A-Za-z])(?:r|c|ev|ln)-\d{3,}(?![0-9a-z])/;
 const worlds: World[] = [];
 const gaps: World[] = [];
 
 async function world(n: number, gap = false): Promise<World> {
   const dir = freshMuseum(`phone-count-${n}`);
   write(dir, "src/model/records/r-0001.json", { ...v, id: "r-0001", kind: "document", title: "A public letter", passages: [{ id: "p1", text: "Open words." }] });
-  write(dir, "src/model/records/r-0002.json", { ...v, id: "r-0002", kind: "object", title: "A public plate", passages: [] });
+  write(dir, "src/model/records/r-0002.json", { ...v, id: "r-0002", kind: "object", title: "A public plate", passages: [{ id: "p1", text: "Plate words." }] });
   // The private ones, numbered after the public ones, and the counter after them, as the museum itself would have it.
-  for (let i = 0; i < n; i++) write(dir, `src/model/records/r-000${3 + i}.json`, { ...v, id: `r-000${3 + i}`, kind: i % 2 ? "document" : "object", title: `Kept ${i}`, visibility: "private", passages: [] });
+  for (let i = 0; i < n; i++) write(dir, `src/model/records/r-000${3 + i}.json`, { ...v, id: `r-000${3 + i}`, kind: i % 2 ? "document" : "object", title: `Kept ${i}`, visibility: "private", passages: [{ id: "p1", text: "Kept words." }] });
   // The gap case: a record shown after the private ones, so its sequential ID would say how many came between.
   if (gap) write(dir, `src/model/records/r-000${3 + n}.json`, { ...v, id: `r-000${3 + n}`, kind: "document", title: "A later public letter", passages: [{ id: "p1", text: "Later words." }] });
+  // Evidence and links numbered as the desk once numbered them: a shown one, then one resting on each private record, and in the gap
+  // case a shown one after them, whose sequential number would say how many came between (Andrew, 2026-12-21: evidence and links get
+  // handles too).
+  const today = "2026-12-21";
+  const ev = (id: string, record: string) => ({ id, claim: { span: "r-0001#p1", quote: "Open" }, record, type: "supports", curator: "Owner", date: today });
+  const ln = (id: string, to: string, quote: string) => ({ id, from: "r-0001", to, basis: "shared name", cites: [{ span: "r-0001#p1", quote: "Open" }, { span: `${to}#p1`, quote }], curator: "Owner", date: today });
+  const pad = (k: number) => String(k).padStart(3, "0");
+  const privates = Array.from({ length: n }, (_, i) => `r-000${3 + i}`);
+  write(dir, "src/model/evidence.json", [ev("ev-001", "r-0002"), ...privates.map((r, i) => ev(`ev-${pad(2 + i)}`, r)), ...(gap ? [ev(`ev-${pad(2 + n)}`, "r-0002")] : [])]);
+  write(dir, "src/model/links.json", [ln("ln-001", "r-0002", "Plate"), ...privates.map((r, i) => ln(`ln-${pad(2 + i)}`, r, "Kept")), ...(gap ? [ln(`ln-${pad(2 + n)}`, "r-0002", "Plate")] : [])]);
   const seq = JSON.parse(readFileSync(join(dir, "meta/sequences.json"), "utf8"));
   seq.record.next = 3 + n + (gap ? 1 : 0);
   write(dir, "meta/sequences.json", seq);

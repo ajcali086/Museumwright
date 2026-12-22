@@ -43,12 +43,12 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
  * and the handle's ten characters (r-xxxxxxxxxx), so the copy is still a museum whose IDs read as IDs, and none of them in sequence.
  */
 export function table(dir: string, key: Buffer, { keepPrefix = false } = {}): Table {
-  let prefixes = ["r-", "c-"];
+  let prefixes = ["r-", "c-", "ev-", "ln-"];
   let retired: string[] = [];
   let claimed: string[] = [];
   try {
     const seq = JSON.parse(readFileSync(join(dir, "meta/sequences.json"), "utf8")) as { record?: { prefix?: string }; correction?: { prefix?: string }; claims?: Record<string, string> };
-    prefixes = [seq.record?.prefix ?? "r-", seq.correction?.prefix ?? "c-"];
+    prefixes = [seq.record?.prefix ?? "r-", seq.correction?.prefix ?? "c-", "ev-", "ln-"];
     claimed = Object.values(seq.claims ?? {});
   } catch {
     // no museum yet: the default prefixes
@@ -58,7 +58,16 @@ export function table(dir: string, key: Buffer, { keepPrefix = false } = {}): Ta
   } catch {
     // none
   }
-  const ids = new Set([...names(dir, "src/model/records"), ...names(dir, "src/data/corrections"), ...retired, ...claimed]);
+  // Evidence and link IDs too (Andrew, 2026-12-21): the ones resting on a private record are held back, so their numbers would show gaps.
+  const listed = (rel: string) => {
+    try {
+      const rows = JSON.parse(readFileSync(join(dir, rel), "utf8")) as { id?: unknown }[];
+      return Array.isArray(rows) ? rows.map((r) => String(r?.id ?? "")).filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  };
+  const ids = new Set([...names(dir, "src/model/records"), ...names(dir, "src/data/corrections"), ...retired, ...claimed, ...listed("src/model/evidence.json"), ...listed("src/model/links.json")]);
   const toHandle = new Map<string, string>();
   const toId = new Map<string, string>();
   const pre = (id: string) => prefixes.find((x) => id.startsWith(x)) ?? "h-";

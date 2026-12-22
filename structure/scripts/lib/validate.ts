@@ -81,7 +81,8 @@ export const checks: Check[] = [
       ]),
       ...m.questions.flatMap((q) => fail(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(q.id ?? ""), `question ${q.id}: malformed`)),
       ...m.corrections.flatMap((c) => fail(/^c-[a-z0-9-]+$/.test(c.id ?? ""), `correction ${c.id}: malformed`)),
-      ...m.evidence.flatMap((l) => fail(/^ev-\d{3}$/.test(l.id ?? ""), `evidence ${l.id}: malformed`)),
+      // New IDs are random, evidence and links too (Andrew, 2026-12-21): ev- and three digits as before, or ev- and 8 to 10 letters and digits.
+      ...m.evidence.flatMap((l) => fail(/^ev-(\d{3}|[0-9a-z]{8,10})$/.test(l.id ?? ""), `evidence ${l.id}: malformed`)),
       ...dupes(m.records.map((r) => r.id)).map((id) => `record ${id}: duplicate`),
       ...dupes(m.entities.map((e) => e.id)).map((id) => `entity ${id}: duplicate ID`),
       ...dupes(m.questions.map((q) => q.id)).map((id) => `question ${id}: duplicate`),
@@ -409,7 +410,7 @@ export const checks: Check[] = [
       return [
         ...dupes(m.links.map((l) => l.id)).map((id) => `link ${id}: duplicate`),
         ...m.links.flatMap((l) => [
-          ...fail(/^ln-\d{3,}$/.test(l.id ?? ""), `${l.id}: malformed`),
+          ...fail(/^ln-(\d{3,}|[0-9a-z]{8,10})$/.test(l.id ?? ""), `${l.id}: malformed`),
           ...fail(isRecord(l.from) && isRecord(l.to) && l.from !== l.to, `${l.id}: joins ${l.from} and ${l.to}`),
           ...fail(LINK_BASES.includes(l.basis), `${l.id}: basis ${l.basis}`),
           ...fail((l.cites ?? []).some((x) => spanRecord(x.span) === l.from) && (l.cites ?? []).some((x) => spanRecord(x.span) === l.to), `${l.id}: its basis isn't cited on both sides`),

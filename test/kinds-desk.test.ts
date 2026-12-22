@@ -108,7 +108,9 @@ describe("proposal kinds at the desk", () => {
     const k = await c.req("keep", { id: q.id });
     assert.equal(k.body.ok, true, JSON.stringify(k.body));
     const links = json(join(b.dir, "src/model/links.json"));
-    assert.deepEqual([links[0].id, links[0].from, links[0].basis], ["ln-001", post(root), "shared name"]);
+    assert.deepEqual([links[0].from, links[0].basis], [post(root), "shared name"]);
+    // A random ID, never the next in a sequence (Andrew, 2026-12-21: evidence and links too).
+    assert.ok(/^ln-[0-9a-z]{8}$/.test(links[0].id) && !/^ln-\d+$/.test(links[0].id), links[0].id);
     assert.match(await (await fetch(`${b.url}/data/museum.json`)).text(), /"basis": "shared name"/);
   });
 

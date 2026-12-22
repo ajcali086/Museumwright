@@ -13,6 +13,7 @@
  * a link never rendered) is the queue's own decision, unchanged.
  */
 import { DeskError } from "./auth.ts";
+import { OLD_CHECK, randomId, randomIdsAccepted } from "../newid.ts";
 import { body, today, type Plan, type Write } from "./actions.ts";
 import { planNote } from "./actions.ts";
 import { planRetire } from "./edit.ts";
@@ -140,11 +141,9 @@ export function planKeepLink(dir: string, id: string, who: string): Plan {
   const c = proposal(m, id, "link");
   guard(m, c);
   const links = readLinks(dir);
-  let n = links.length + 1;
-  const used = new Set(links.map((l) => l.id));
-  let lid: string;
-  do lid = `ln-${String(n++).padStart(3, "0")}`;
-  while (used.has(lid));
+  // Random, never the next in a sequence (Andrew, 2026-12-21): a link to a private record is held back from other sessions.
+  if (!randomIdsAccepted(dir)) throw new DeskError(409, OLD_CHECK);
+  const lid = randomId("ln-", new Set(links.map((l) => l.id)));
   const link = { id: lid, from: c.pair!.a, to: c.pair!.b, basis: c.basis, cites: c.cites, curator: who, date: today(), from_proposal: c.id };
   return { summary: `Link ${c.pair!.a} and ${c.pair!.b} (${c.basis}), from ${c.id}`, writes: [{ path: "src/model/links.json", after: body([...links, link]) }, accepted(c, who)] };
 }

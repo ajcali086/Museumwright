@@ -97,7 +97,9 @@ describe("the local admin, no remote", () => {
     assert.match(good.body.refusal, /a contradiction no question carries/);
     const ok = await save("evidence", { span: `${L()}#p2`, quote: "May 1911", record: `${L()}`, type: "supports" });
     assert.equal(ok.body.ok, true, JSON.stringify(ok.body));
-    assert.equal(json(join(b.dir, "src/model/evidence.json"))[0].id, "ev-001");
+    const id = json(join(b.dir, "src/model/evidence.json"))[0].id;
+    // A random ID, never the next in a sequence (Andrew, 2026-12-21: evidence and links too).
+    assert.ok(/^ev-[0-9a-z]{8}$/.test(id) && !/^ev-\d+$/.test(id), id);
   });
 
   it("opens a question, and refuses to answer it without evidence", async () => {
@@ -109,7 +111,7 @@ describe("the local admin, no remote", () => {
     const answered = await save("questions", { ...q, id: saved.id, status: "answered" });
     assert.equal(answered.body.ok, false);
     assert.match(answered.body.refusal, /answered, on no evidence/);
-    const withEvidence = await save("questions", { ...q, id: saved.id, status: "answered", evidence: ["ev-001"] });
+    const withEvidence = await save("questions", { ...q, id: saved.id, status: "answered", evidence: [json(join(b.dir, "src/model/evidence.json"))[0].id] });
     assert.equal(withEvidence.body.ok, true, JSON.stringify(withEvidence.body));
   });
 
