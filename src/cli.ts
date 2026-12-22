@@ -417,7 +417,8 @@ const COMMANDS: Record<string, Command> = {
       const { restoreBackup, VaultError } = await import("./vault.ts");
       const secret = process.env.MW_RECOVERY ? { recovery: process.env.MW_RECOVERY } : { passcode: process.env.MW_PASSCODE ?? (await ask("Owner passcode (or set MW_RECOVERY to the recovery code): ")) };
       try {
-        const out = restoreBackup(readFileSync(resolve(file)), resolve(into), secret);
+        console.error(`Opening ${resolve(file)} and restoring it into ${resolve(into)}/private. A large backup takes a while; this line is all you'll see until it's done.`);
+        const out = restoreBackup(resolve(file), resolve(into), secret); // the path, so a backup of any size is read a piece at a time
         console.log(`Restored ${out.files} files into ${resolve(into)}/private. Open the desk there and sign in with the passcode.`);
       } catch (e) {
         if (e instanceof VaultError) throw new Plain(`${e.message}\n  Nothing was written.`);

@@ -1,9 +1,12 @@
-/** A rolling key: each backup is sealed under a key made for it alone, so one backup's key opens that backup and nothing else. */
+/**
+ * A rolling key: each backup is sealed under a key made for it alone, so one backup's key opens that backup and nothing else.
+ * The layout checks here are of the second format (MWBACKUP2), which still opens; the third format's are in test/mw-defect-003-backup.test.ts.
+ */
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { createVault, makeBackup, makeBackupV1, open, restoreBackup, VaultError } from "../src/vault.ts";
+import { createVault, makeBackup, makeBackupV1, makeBackupV2, open, restoreBackup, VaultError } from "../src/vault.ts";
 import { tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
@@ -23,8 +26,8 @@ const parse = (file: Buffer) => {
 describe("a rolling backup key", () => {
   it("two backups of the same things share no key, no id and no ciphertext", () => {
     const { dir, key } = made();
-    const a = makeBackup(dir, key);
-    const b = makeBackup(dir, key);
+    const a = makeBackupV2(dir, key);
+    const b = makeBackupV2(dir, key);
     assert.equal(a.subarray(0, 10).toString(), "MWBACKUP2\n");
     const [pa, pb] = [parse(a), parse(b)];
     assert.notEqual(pa.id, pb.id);
@@ -46,8 +49,8 @@ describe("a rolling backup key", () => {
 
   it("one backup's own key opens that backup and not another's", () => {
     const { dir, key } = made();
-    const a = makeBackup(dir, key);
-    const b = makeBackup(dir, key);
+    const a = makeBackupV2(dir, key);
+    const b = makeBackupV2(dir, key);
     const [pa, pb] = [parse(a), parse(b)];
     const keyA = open(key, `mw-backup-key|${pa.id}`, pa.wrap);
     assert.ok(open(keyA, `mw-backup|${pa.id}`, pa.data).length > 0, "its own key opens it");
@@ -56,8 +59,8 @@ describe("a rolling backup key", () => {
 
   it("a wrap from one backup can't be paired with another's contents", () => {
     const { dir, key } = made();
-    const a = makeBackup(dir, key);
-    const b = makeBackup(dir, key);
+    const a = makeBackupV2(dir, key);
+    const b = makeBackupV2(dir, key);
     const n = a.readUInt32BE(10);
     const head = a.subarray(0, 14 + n);
     const swapped = Buffer.concat([head, Buffer.from(JSON.stringify({ ...parse(b), wrap: parse(a).wrap }))]);

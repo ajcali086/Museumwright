@@ -17,8 +17,9 @@
  * another item throws, and no partial data comes back.
  */
 import { createCipheriv, createHmac, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, scryptSync, timingSafeEqual, type KeyObject } from "node:crypto";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, closeSync, constants as fsc, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { open as openFile, type FileHandle } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { randomCode } from "./codes.ts";
 
 export class VaultError extends Error {}
@@ -368,8 +369,158 @@ function filesUnder(dir: string, rel: string): string[] {
  * audit log. The vault's wrapped keys travel in the clear header (they are
  * useless without the passcode or the recovery code), so the file opens on a
  * fresh machine with nothing else. Without either, it reveals nothing but its size.
+ *
+ * The third format (MW-DEFECT-003). The second format sealed everything as one piece and wrote it as base64 inside JSON, so a museum with
+ * 384 MiB or more of private files could not be backed up at all (the engine's longest string). This one seals in 1 MiB pieces written as
+ * bytes, so any size the disk holds can be made and opened, a piece at a time, without holding the whole museum in memory:
+ *
+ *   MWBACKUP3\n | u32 vault length | vault.json | u32 head length | head JSON { id, wrap, chunk } | pieces…
+ *   piece: u8 last | u32 length | iv (12) | tag (16) | sealed bytes, AES-256-GCM under the backup's own key,
+ *          with "mw-backup3|<id>|<piece number>|<last>" bound in, so a piece can't be moved, dropped, swapped or marked last early.
+ *
+ * The backup's own key is made for it alone and wrapped by the vault key, as in the second format (a rolling key). The file must end
+ * with exactly one piece marked last; anything cut short, added or changed is refused.
  */
 export function makeBackup(dir: string, key: Buffer): Buffer {
+  const out: Buffer[] = [];
+  const s = new BackupSealer(dir, key);
+  out.push(s.prefix());
+  for (const rel of backupFiles(dir)) {
+    const bytes = readFileSync(join(dir, rel));
+    out.push(...s.push(frameHead(rel, bytes.length)), ...s.push(bytes));
+  }
+  out.push(s.end());
+  return Buffer.concat(out);
+}
+
+/**
+ * The same file, written to `outFile` a piece at a time without stopping the box: memory stays at a few pieces whatever the museum's size,
+ * and the event loop turns between pieces. It is written beside `outFile` under a temporary name and moved into place only when whole, so a
+ * failure (or a kill) never leaves a partial backup under the real name and never touches an earlier backup. `outFile` must not exist.
+ */
+export async function writeBackup(dir: string, key: Buffer, outFile: string, progress?: (done: number, total: number) => void): Promise<{ files: number; bytes: number }> {
+  const rels = backupFiles(dir);
+  const sizes = rels.map((r) => lstatSync(join(dir, r)).size);
+  const total = sizes.reduce((a, b) => a + b, 0);
+  const temp = join(dirname(outFile), `.${basename(outFile)}.partial-${randomBytes(6).toString("hex")}`);
+  let out: FileHandle | undefined;
+  let written = 0;
+  const put = async (bufs: Buffer[]) => { for (const b of bufs) if (b.length) { await out!.write(b); written += b.length; } };
+  try {
+    if (existsSync(outFile)) throw new VaultError("A backup with that name is already there, so nothing was written over it.");
+    out = await openFile(temp, "wx", 0o600);
+    const s = new BackupSealer(dir, key);
+    await put([s.prefix()]);
+    let done = 0;
+    progress?.(0, total);
+    for (const rel of rels) {
+      const f = await openFile(join(dir, rel), fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0));
+      try {
+        const st = await f.stat();
+        if (!st.isFile()) throw new VaultError(`${rel} isn't a plain file any more, so nothing was backed up. Try again.`);
+        await put(s.push(frameHead(rel, st.size)));
+        const piece = Buffer.alloc(CHUNK);
+        for (let left = st.size; left > 0; ) {
+          const { bytesRead } = await f.read(piece, 0, Math.min(CHUNK, left), null);
+          if (bytesRead === 0) throw new VaultError(`${rel} changed while it was being backed up, so nothing was saved. Try again.`);
+          await put(s.push(Buffer.from(piece.subarray(0, bytesRead))));
+          left -= bytesRead;
+          done += bytesRead;
+          progress?.(Math.min(done, total), total);
+        }
+      } finally {
+        await f.close();
+      }
+    }
+    await put([s.end()]);
+    await out.sync();
+    await out.close();
+    out = undefined;
+    if (existsSync(outFile)) throw new VaultError("A backup with that name appeared while this one was being made, so nothing was written over it.");
+    renameSync(temp, outFile);
+    return { files: rels.length, bytes: written };
+  } catch (e) {
+    await out?.close().catch(() => {});
+    rmSync(temp, { force: true });
+    throw backupFailure(e);
+  }
+}
+
+/** What the owner is told when a backup fails: plain words, never the engine's own message. The detail goes to the box's log only. */
+export function backupFailure(e: unknown): VaultError {
+  if (e instanceof VaultError) return e;
+  const code = (e as NodeJS.ErrnoException)?.code;
+  const why = code === "ENOSPC" ? "The disk is full."
+    : code === "EACCES" || code === "EPERM" || code === "EROFS" || code === "ENOTDIR" || code === "EEXIST" ? "The folder for backups can't be written to."
+    : code === "ENOENT" ? "A file went missing while it was being backed up."
+    : "Something went wrong while sealing it.";
+  if (process.env.MW_QUIET !== "1") console.error(`backup failed: ${code ?? ""} ${(e as Error)?.message ?? e}`);
+  return new VaultError(`The backup didn't finish. ${why} Nothing was saved, and any earlier backup is untouched. Try again; if it happens again, note the time and tell whoever helps you with the archive.`);
+}
+
+const MAGIC3 = "MWBACKUP3\n";
+const CHUNK = 1 << 20;
+const frameHead = (rel: string, size: number) => {
+  const head = Buffer.alloc(12 + Buffer.byteLength(rel));
+  head.writeUInt32BE(Buffer.byteLength(rel), 0);
+  head.write(rel, 4);
+  head.writeBigUInt64BE(BigInt(size), 4 + Buffer.byteLength(rel));
+  return head;
+};
+const pieceAad = (id: string, i: number, last: boolean) => Buffer.from(`mw-backup3|${id}|${i}|${last ? 1 : 0}`);
+
+/** Seals the third format a piece at a time. */
+class BackupSealer {
+  private id = randomBytes(8).toString("hex");
+  private dataKey = randomBytes(32);
+  private pend: Buffer[] = [];
+  private pendLen = 0;
+  private i = 0;
+  private dir: string;
+  private key: Buffer;
+  constructor(dir: string, key: Buffer) {
+    this.dir = dir;
+    this.key = key;
+  }
+  prefix(): Buffer {
+    const vault = readFileSync(vaultFile(this.dir));
+    const head = Buffer.from(JSON.stringify({ id: this.id, wrap: seal(this.key, `mw-backup-key|${this.id}`, this.dataKey), chunk: CHUNK }));
+    const n = (x: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(x, 0); return b; };
+    return Buffer.concat([Buffer.from(MAGIC3), n(vault.length), vault, n(head.length), head]);
+  }
+  push(b: Buffer): Buffer[] {
+    this.pend.push(b);
+    this.pendLen += b.length;
+    const out: Buffer[] = [];
+    while (this.pendLen >= CHUNK) {
+      const all = this.pend.length === 1 ? this.pend[0] : Buffer.concat(this.pend);
+      out.push(this.piece(all.subarray(0, CHUNK), false));
+      const rest = all.subarray(CHUNK);
+      this.pend = rest.length ? [rest] : [];
+      this.pendLen = rest.length;
+    }
+    return out;
+  }
+  end(): Buffer {
+    const all = Buffer.concat(this.pend);
+    this.pend = [];
+    this.pendLen = 0;
+    return this.piece(all, true);
+  }
+  private piece(plain: Buffer, last: boolean): Buffer {
+    const iv = randomBytes(12);
+    const c = createCipheriv("aes-256-gcm", this.dataKey, iv);
+    c.setAAD(pieceAad(this.id, this.i++, last));
+    const ct = Buffer.concat([c.update(plain), c.final()]);
+    const head = Buffer.alloc(5);
+    head.writeUInt8(last ? 1 : 0, 0);
+    head.writeUInt32BE(ct.length, 1);
+    return Buffer.concat([head, iv, c.getAuthTag(), ct]);
+  }
+}
+
+/** The second format (one piece, base64 in JSON; fails from 384 MiB of private files). Kept so those files can still be made in tests and opened. */
+export function makeBackupV2(dir: string, key: Buffer): Buffer {
   const plain = backupPlain(dir);
   // Rolling key: every backup is sealed under a key made for it alone, and only that key is wrapped by the vault key. The id binds the two,
   // so a wrap from one backup can't be paired with another's contents. One backup's key opens that backup and no other.
@@ -393,20 +544,21 @@ export function makeBackupV1(dir: string, key: Buffer): Buffer {
   return Buffer.concat([Buffer.from(MAGIC), v, vault, Buffer.from(JSON.stringify(sealed))]);
 }
 
-function backupPlain(dir: string): Buffer {
+/** The files a backup takes, in order: only what is really inside private/ (no link, pipe, device or hard-linked file). */
+function backupFiles(dir: string): string[] {
   try {
     if (lstatSync(join(dir, "private")).isSymbolicLink()) throw new VaultError("private/ is a link, not a folder. A backup takes only what is really inside the museum, so nothing was backed up.");
   } catch (e) {
     if (e instanceof VaultError) throw e;
   }
+  return PARTS.flatMap((r) => filesUnder(dir, r));
+}
+
+function backupPlain(dir: string): Buffer {
   const parts: Buffer[] = [];
-  for (const rel of PARTS.flatMap((r) => filesUnder(dir, r))) {
+  for (const rel of backupFiles(dir)) {
     const bytes = readFileSync(join(dir, rel));
-    const head = Buffer.alloc(12 + Buffer.byteLength(rel));
-    head.writeUInt32BE(Buffer.byteLength(rel), 0);
-    head.write(rel, 4);
-    head.writeBigUInt64BE(BigInt(bytes.length), 4 + Buffer.byteLength(rel));
-    parts.push(head, bytes);
+    parts.push(frameHead(rel, bytes.length), bytes);
   }
   return Buffer.concat(parts);
 }
@@ -428,15 +580,112 @@ function plainRel(rel: string): boolean {
  * the destination (never through a link), and only when all are there is the finished private/ moved into place
  * in one step. If anything fails the staging folder is removed and the destination is as it was, so a retry works.
  * The destination must be a real folder whose private/ is absent or an empty real folder: nothing is merged, and no link is followed.
+ *
+ * `file` is the backup's bytes, or its path. Given a path, a third-format backup is read a piece at a time, so a backup of any size
+ * restores without being held in memory; the first two formats (all under 384 MiB, the most they could hold) are read whole.
  */
-export function restoreBackup(file: Buffer, dir: string, secret: { passcode?: string; recovery?: string }) {
-  const magic = file.subarray(0, MAGIC.length).toString();
-  if (magic !== MAGIC && magic !== MAGIC2) throw new VaultError("That isn't a Museumwright backup.");
+export function restoreBackup(file: Buffer | string, dir: string, secret: { passcode?: string; recovery?: string }) {
+  const src = typeof file === "string" ? fileSource(file) : bufferSource(file);
+  try {
+    const magic = src.read(MAGIC.length, "That isn't a Museumwright backup.").toString();
+    if (magic === MAGIC3) return restoreV3(src, dir, secret);
+    if (magic !== MAGIC && magic !== MAGIC2) throw new VaultError("That isn't a Museumwright backup.");
+    return restoreWhole(typeof file === "string" ? readFileSync(file) : file, magic, dir, secret);
+  } finally {
+    src.close();
+  }
+}
+
+type Source = { read(n: number, short?: string): Buffer; atEnd(): boolean; close(): void };
+const CUT = "The backup is cut short.";
+function bufferSource(b: Buffer): Source {
+  let at = 0;
+  return {
+    read(n, short = CUT) { if (at + n > b.length) throw new VaultError(short); const out = b.subarray(at, at + n); at += n; return out; },
+    atEnd: () => at >= b.length,
+    close() {},
+  };
+}
+function fileSource(path: string): Source {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+    if (!fstatSync(fd).isFile()) { closeSync(fd); throw new Error("not a file"); }
+  } catch {
+    throw new VaultError("That backup file can't be opened. Check the name and try again.");
+  }
+  let at = 0;
+  return {
+    read(n, short = CUT) {
+      const out = Buffer.alloc(n);
+      for (let got = 0; got < n; ) {
+        const r = readSync(fd, out, got, n - got, at);
+        if (r === 0) throw new VaultError(short);
+        got += r;
+        at += r;
+      }
+      return out;
+    },
+    atEnd: () => readSync(fd, Buffer.alloc(1), 0, 1, at) === 0,
+    close: () => closeSync(fd),
+  };
+}
+
+/** The destination, checked, and a staging folder beside it that becomes private/ in one step only when `fill` has written everything. */
+function intoStaging(dir: string, fill: (put: (rel: string, bytes: Buffer | Iterable<Buffer>) => void) => number): number {
+  // Where it goes: a real folder (not a link), with no vault and no private/ that holds anything.
+  try {
+    const st = lstatSync(dir);
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new VaultError("Restore into a real folder, not a link or a file.");
+  } catch (e) {
+    if (e instanceof VaultError) throw e;
+    mkdirSync(dir, { recursive: true });
+  }
+  const priv = join(dir, "private");
+  let privExists = false;
+  try {
+    const st = lstatSync(priv);
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new VaultError("private/ here is a link or a file. Restore into an empty folder.");
+    if (readdirSync(priv).length) throw new VaultError("There is already a vault here; restore into an empty folder.");
+    privExists = true;
+  } catch (e) {
+    if (e instanceof VaultError) throw e;
+  }
+  const staging = join(dir, `.private.restoring-${randomBytes(6).toString("hex")}`);
+  try {
+    mkdirSync(staging, { mode: 0o700 });
+    writeFileSync(join(staging, ".gitignore"), "*\n"); // a restore killed part-way must never be committed with the museum
+    const n = fill((rel, bytes) => {
+      const to = join(staging, rel.replace(/^private\//, ""));
+      mkdirSync(dirname(to), { recursive: true });
+      const fd = openSync(to, "wx", 0o600); // wx: never overwrite, never follow a link that is already there
+      try {
+        for (const b of Buffer.isBuffer(bytes) ? [bytes] : bytes) for (let o = 0; o < b.length; ) o += writeSync(fd, b, o);
+      } finally {
+        closeSync(fd);
+      }
+    });
+    rmSync(join(staging, ".gitignore"));
+    if (privExists) rmdirSync(priv); // empty, checked above (rmdir: a folder, not a file)
+    renameSync(staging, priv);
+    return n;
+  } catch (e) {
+    rmSync(staging, { recursive: true, force: true });
+    if (e instanceof VaultError) throw e;
+    throw new VaultError(`Restoring didn't finish (${(e as NodeJS.ErrnoException).code === "ENOSPC" ? "the disk is full" : (e as Error).message}). Nothing was kept; the folder is as it was, and you can try again.`);
+  }
+}
+
+const unwrapFor = (v: VaultFile, secret: { passcode?: string; recovery?: string }) =>
+  secret.recovery ? unwrap("recovery", normalizeRecovery(secret.recovery), v.kdf, v.recovery) : unwrap("owner", secret.passcode ?? "", v.kdf, v.owner);
+const jsonOf = <T>(b: Buffer): T => { try { return JSON.parse(b.toString("utf8")) as T; } catch { throw new VaultError("The backup has been changed or is damaged."); } };
+
+/** The first two formats: the whole file in memory (each is under 384 MiB: they could hold no more). */
+function restoreWhole(file: Buffer, magic: string, dir: string, secret: { passcode?: string; recovery?: string }) {
   const n = file.readUInt32BE(MAGIC.length);
   const vaultBytes = file.subarray(MAGIC.length + 4, MAGIC.length + 4 + n);
-  const v = JSON.parse(vaultBytes.toString("utf8")) as VaultFile;
-  const key = secret.recovery ? unwrap("recovery", normalizeRecovery(secret.recovery), v.kdf, v.recovery) : unwrap("owner", secret.passcode ?? "", v.kdf, v.owner);
-  const body = JSON.parse(file.subarray(MAGIC.length + 4 + n).toString("utf8"));
+  const key = unwrapFor(jsonOf<VaultFile>(vaultBytes), secret);
+  const body = jsonOf<any>(file.subarray(MAGIC.length + 4 + n));
   const plain = magic === MAGIC2
     ? open(open(key, `mw-backup-key|${String(body.id)}`, body.wrap as Sealed), `mw-backup|${String(body.id)}`, body.data as Sealed)
     : open(key, "mw-backup", body as Sealed);
@@ -454,47 +703,79 @@ export function restoreBackup(file: Buffer, dir: string, secret: { passcode?: st
     out.push({ rel, bytes: plain.subarray(at + 12 + len, at + 12 + len + size) });
     at += 12 + len + size;
   }
-  // Where it goes: a real folder (not a link), with no vault and no private/ that holds anything.
-  const root = (() => {
-    try {
-      const st = lstatSync(dir);
-      if (st.isSymbolicLink() || !st.isDirectory()) throw new VaultError("Restore into a real folder, not a link or a file.");
-    } catch (e) {
-      if (e instanceof VaultError) throw e;
-      mkdirSync(dir, { recursive: true });
-    }
-    return dir;
-  })();
-  const priv = join(root, "private");
-  let privExists = false;
-  try {
-    const st = lstatSync(priv);
-    if (st.isSymbolicLink() || !st.isDirectory()) throw new VaultError("private/ here is a link or a file. Restore into an empty folder.");
-    if (readdirSync(priv).length) throw new VaultError("There is already a vault here; restore into an empty folder.");
-    privExists = true;
-  } catch (e) {
-    if (e instanceof VaultError) throw e;
-  }
-  const staging = join(root, `.private.restoring-${randomBytes(6).toString("hex")}`);
-  try {
-    mkdirSync(staging, { mode: 0o700 });
-    writeFileSync(join(staging, ".gitignore"), "*\n"); // a restore killed part-way must never be committed with the museum
-    const put = (rel: string, bytes: Buffer) => {
-      const to = join(staging, rel.replace(/^private\//, ""));
-      mkdirSync(dirname(to), { recursive: true });
-      writeFileSync(to, bytes, { mode: 0o600, flag: "wx" }); // wx: never overwrite, never follow a link that is already there
-    };
+  const files = intoStaging(dir, (put) => {
     put("private/vault.json", vaultBytes);
     for (const f of out) put(f.rel, f.bytes);
-    rmSync(join(staging, ".gitignore"));
-    if (privExists) rmdirSync(priv); // empty, checked above (rmdir: a folder, not a file)
-    renameSync(staging, priv);
-  } catch (e) {
-    rmSync(staging, { recursive: true, force: true });
-    if (e instanceof VaultError) throw e;
-    throw new VaultError(`Restoring didn't finish (${(e as Error).message}). Nothing was kept; the folder is as it was, and you can try again.`);
-  }
-  return { files: out.length, key };
+    return out.length;
+  });
+  return { files, key };
+}
+
+/** The third format, a piece at a time: each piece is opened (and so checked) before a byte of it is written to the staging folder. */
+function restoreV3(src: Source, dir: string, secret: { passcode?: string; recovery?: string }) {
+  const n = src.read(4).readUInt32BE(0);
+  if (n > 16 << 20) throw new VaultError("The backup has been changed or is damaged.");
+  const vaultBytes = src.read(n);
+  const key = unwrapFor(jsonOf<VaultFile>(vaultBytes), secret);
+  const hn = src.read(4).readUInt32BE(0);
+  if (hn > 1 << 20) throw new VaultError("The backup has been changed or is damaged.");
+  const head = jsonOf<{ id: string; wrap: Sealed }>(src.read(hn));
+  const id = String(head.id);
+  const dataKey = open(key, `mw-backup-key|${id}`, head.wrap);
+  let buf: Buffer = Buffer.alloc(0);
+  let pos = 0;
+  let i = 0;
+  let ended = false;
+  /** The next piece, opened. False once the last piece has been read. */
+  const more = (): boolean => {
+    if (ended) return false;
+    const flag = src.read(1)[0];
+    const len = src.read(4).readUInt32BE(0);
+    if (flag > 1 || len > 16 << 20) throw new VaultError("The backup has been changed or is damaged.");
+    const iv = src.read(12);
+    const tag = src.read(16);
+    const ct = src.read(len);
+    let plain: Buffer;
+    try {
+      const d = createDecipheriv("aes-256-gcm", dataKey, iv);
+      d.setAAD(pieceAad(id, i++, flag === 1));
+      d.setAuthTag(tag);
+      plain = Buffer.concat([d.update(ct), d.final()]);
+    } catch {
+      throw new VaultError("That didn't open: the passcode is wrong, or the file has been changed.");
+    }
+    if (flag === 1) {
+      ended = true;
+      if (!src.atEnd()) throw new VaultError("The backup has something added after its end: it has been changed.");
+    }
+    buf = pos < buf.length ? Buffer.concat([buf.subarray(pos), plain]) : plain;
+    pos = 0;
+    return true;
+  };
+  const take = (k: number): Buffer => {
+    while (buf.length - pos < k) if (!more()) throw new VaultError(CUT);
+    const out = buf.subarray(pos, pos + k);
+    pos += k;
+    return out;
+  };
+  const done = (): boolean => { while (pos >= buf.length) if (!more()) return true; return false; };
+  const files = intoStaging(dir, (put) => {
+    put("private/vault.json", vaultBytes);
+    const seen = new Set<string>();
+    let count = 0;
+    while (!done()) {
+      const len = take(4).readUInt32BE(0);
+      if (len > 4096) throw new VaultError("The backup names a file it should not.");
+      const rel = take(len).toString();
+      const size = Number(take(8).readBigUInt64BE(0));
+      if (!plainRel(rel) || seen.has(rel)) throw new VaultError("The backup names a file it should not.");
+      seen.add(rel);
+      put(rel, (function* () { for (let left = size; left > 0; ) { const b = take(Math.min(left, CHUNK)); left -= b.length; yield b; } })());
+      count++;
+    }
+    return count;
+  });
+  return { files, key };
 }
 
 /* ── sealed photographs ──────────────────────────────────────────── */
