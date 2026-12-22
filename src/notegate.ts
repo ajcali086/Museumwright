@@ -6,11 +6,11 @@
  * (face matches), the sealed Both Stand entries (face readings among them), and the private register's values. Names and register
  * values count as titles (a distinctive one blocks alone); the rest as text (8 words, 40 characters).
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readState } from "./faces.ts";
 import { STRUCTURE } from "./init.ts";
-import { committedHidden, joinHidden, noteIndex, rowCleared, textToScan, overlaps, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
+import { committedHidden, joinHidden, noteIndex, rowCleared, scanFile, SCAN_LIMIT, tooBig, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
 import { readOcr } from "./ocrstore.ts";
 import { packFor } from "./pack.ts";
 import { readSealedEntries } from "./serve/sealedpairs.ts";
@@ -101,32 +101,46 @@ export function handWrittenPages(dir: string): string[] {
   walk("");
   return out;
 }
-export function pageOverlaps(dir: string, rel: string, idx: NoteIndex): boolean {
+/** A file's first n bytes, or all of it. */
+export function firstBytes(at: string, n?: number): Uint8Array {
+  if (n === undefined) return readFileSync(at);
+  const fd = openSync(at, "r");
+  try { const b = Buffer.alloc(n); return b.subarray(0, readSync(fd, b, 0, n, 0)); } finally { closeSync(fd); }
+}
+/** The gate over one file of the museum, `rel` from its root; the program's own template file, unchanged, is clean. One that can't be read is "unchecked". */
+export function scanMuseumFile(root: string, rel: string, idx: NoteIndex): "clean" | "mentions" | "unchecked" {
   try {
-    const b = readFileSync(join(dir, "public", rel));
-    if (fromTemplate(`public/${rel}`, b)) return false;
-    const t = textToScan(b);
-    return t !== undefined && overlaps(t, idx);
+    const at = join(root, rel);
+    const { size } = statSync(at);
+    if (size <= SCAN_LIMIT && fromTemplate(rel, readFileSync(at))) return "clean";
+    return scanFile(rel, size, (n) => firstBytes(at, n), idx);
   } catch {
-    return false;
+    return "unchecked";
   }
 }
 
 /** Something that would be published and isn't cleared: named by the owner's own record, question, evidence link or page, never by what it matched. */
-export type Breach = { kind: "record" | "question" | "evidence" | "page"; id: string };
+export type Breach = { kind: "record" | "question" | "evidence" | "page"; id: string; unchecked?: true };
 export function breaches(dir: string, idx: NoteIndex): Breach[] {
   const records = folder(dir, "src/model/records");
   const out: Breach[] = [];
   for (const r of records) if (!visitorHidden(r) && !rowCleared("record", r, idx)) out.push({ kind: "record", id: String(r.id) });
   for (const q of folder(dir, "src/model/questions")) if (!rowCleared("question", q, idx)) out.push({ kind: "question", id: String(q.id) });
   for (const e of json<Record<string, unknown>[]>(dir, "src/model/evidence.json", [])) if (!rowCleared("evidence", e, idx)) out.push({ kind: "evidence", id: String(e.id) });
-  for (const p of handWrittenPages(dir)) if (pageOverlaps(dir, p, idx)) out.push({ kind: "page", id: `public/${p}` });
+  for (const p of handWrittenPages(dir)) {
+    const is = scanMuseumFile(dir, `public/${p}`, idx);
+    if (is !== "clean") out.push({ kind: "page", id: `public/${p}`, ...(is === "unchecked" ? { unchecked: true as const } : {}) });
+  }
   return out;
 }
 
 /** The refusal for a push: what is the owner's to fix, never what it matched. */
-export const describeBreaches = (b: Breach[]) =>
+const describeMentions = (b: Breach[]) =>
   `Something that would be published mentions something kept private, so nothing was sent: ${b.slice(0, 12).map((x) => (x.kind === "page" ? `the page ${x.id}` : `${x.kind === "record" ? "the notes of" : x.kind === "question" ? "the question" : "the evidence link"} ${x.id}`)).join(", ")}${b.length > 12 ? `, and ${b.length - 12} more` : ""}. Edit them, or keep those records private; a note can also be published anyway from its record on the desk, by the owner at the laptop.`;
+export function describeBreaches(b: Breach[]): string {
+  const big = b.filter((x) => x.unchecked).map((x) => x.id), rest = b.filter((x) => !x.unchecked);
+  return [rest.length ? describeMentions(rest) : "", big.length ? `${tooBig(big.slice(0, 12))}${big.length > 12 ? ` (and ${big.length - 12} more)` : ""}, so nothing was sent. Make ${big.length === 1 ? "it" : "them"} smaller, or take ${big.length === 1 ? "it" : "them"} out of public/.` : ""].filter(Boolean).join(" ");
+}
 
 /** A signature of what the committed index is built from, cheap to take (stats only): the index is rebuilt only when it changes. */
 /**

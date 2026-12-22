@@ -57,9 +57,9 @@ import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
-import { nameByShown, shareableArchive } from "./shareable.ts";
-import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, rowCleared, rowPrint, visitorHidden, overlaps, textToScan, type Gated } from "../notescan.ts";
-import { breaches, describeBreaches, hiddenSignature, isHandWritten, museumIndex, sealedSignature } from "../notegate.ts";
+import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
+import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
+import { breaches, describeBreaches, firstBytes, hiddenSignature, isHandWritten, museumIndex, sealedSignature } from "../notegate.ts";
 import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
@@ -223,7 +223,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const known = pages.verdicts.get(k);
     if (sealedExists && !key) return !(known?.sealedChecked && known.clean); // locked: only a page already judged clean against the sealed words
     if (known !== undefined && (known.sealedChecked || !sealedExists)) return !known.clean;
-    const held = st.size <= 8 << 20 && ((t) => t !== undefined && overlaps(t, pages!.idx))(textToScan(readFileSync(real)));
+    const held = scanFile(rel, st.size, (n) => firstBytes(real, n), pages.idx) !== "clean"; // one too big to check answers as missing too
     if (pages.verdicts.size > 5000) pages.verdicts.clear();
     pages.verdicts.set(k, { clean: !held, sealedChecked: !!key });
     return held;
@@ -1472,11 +1472,19 @@ export function createMuseumServer(opts: ServeOptions) {
       needMuseum();
       if (!G.log(dir, 1).length) throw new DeskError(409, "Nothing is committed yet.");
       const slug = readMuseum(dir).museum?.slug ?? "museum";
-      res.writeHead(200, { "content-type": "application/gzip", "content-disposition": `attachment; filename="${slug}-${G.log(dir, 1)[0].hash}.tar.gz"` });
       // The owner's own copy is everything; any other session, or the owner asking for a shareable one, gets it without what is kept private.
       const shareable = !atLaptop(req, token, tier) || new URL(req.url ?? "", "http://x").searchParams.get("shareable") === "1";
       // MW-OVS-016: a shareable copy also drops every row and file that quotes or names a held-back record, not just its own file.
-      return res.end(shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into), desk.key(token), table(dir, hkey, { keepPrefix: true })) : G.archive(dir));
+      let copy: ReturnType<typeof G.archive>;
+      try {
+        copy = shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into), desk.key(token), table(dir, hkey, { keepPrefix: true })) : G.archive(dir);
+      } catch (e) {
+        if (!(e instanceof Unchecked)) throw e;
+        // Only the owner is told which file: its name may say something too.
+        throw new DeskError(409, tier === "owner" ? `${tooBig(e.files.slice(0, 12))}, so no copy was made. Make ${e.files.length === 1 ? "it" : "them"} smaller, or take ${e.files.length === 1 ? "it" : "them"} out of the museum.` : "No copy can be made just now. The owner has a file to see to first.");
+      }
+      res.writeHead(200, { "content-type": "application/gzip", "content-disposition": `attachment; filename="${slug}-${G.log(dir, 1)[0].hash}.tar.gz"` });
+      return res.end(copy);
     }
     if (path === "upload" && method === "POST") {
       // One file per request, streamed into the intake folder, outside the museum until it is ingested.

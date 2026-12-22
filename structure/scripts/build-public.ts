@@ -2,13 +2,19 @@
  * Writes the public slice (scripts/lib/public.ts) to public/data/museum.json,
  * for whatever render reads it. Run by `npm run build`, after the model check.
  */
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { ARCHIVE_CSS, archiveHtml } from "./lib/archive.ts";
 import { createCite, type Slice } from "./lib/cite.ts";
 import { noteGateIndex, publicSlice } from "./lib/public.ts";
-import { overlaps, textToScan } from "./lib/notescan.ts";
+import { scanFile, tooBig } from "./lib/notescan.ts";
 
 const root = new URL("../", import.meta.url);
+/** A file's first n bytes, or all of it. */
+function firstBytes(at: URL, n?: number): Uint8Array {
+  if (n === undefined) return readFileSync(at);
+  const fd = openSync(at, "r");
+  try { const b = Buffer.alloc(n); return b.subarray(0, readSync(fd, b, 0, n, 0)); } finally { closeSync(fd); }
+}
 // The editor's config (public/admin/config.yml, written by `npm run dev`) is never deployed (Andrew, 2026-12-21): `npm run build`, what a
 // host runs, passes --deploy, and a config left over from a dev run is taken out of public/ before the host publishes it.
 if (process.argv.includes("--deploy")) {
@@ -23,6 +29,7 @@ if (process.argv.includes("--deploy")) {
   const pub = new URL("public/", root);
   const generated = new Set(["data/museum.json", "data/cite.json", "archive.html", "archive.css"]);
   const held: string[] = [];
+  const big: string[] = [];
   const walk = (rel: string) => {
     let names: string[] = [];
     try { names = readdirSync(new URL(rel, pub)); } catch { return; }
@@ -32,17 +39,19 @@ if (process.argv.includes("--deploy")) {
       let st;
       try { st = lstatSync(new URL(r, pub)); } catch { continue; }
       if (st.isDirectory()) walk(r + "/");
-      else if (st.isFile() && st.size <= 8 << 20) {
-        const t = textToScan(readFileSync(new URL(r, pub)));
-        if (t !== undefined && overlaps(t, idx)) held.push(`public/${r}`);
+      else if (st.isFile()) {
+        const is = scanFile(r, st.size, (n) => firstBytes(new URL(r, pub), n), idx);
+        if (is !== "clean") (is === "mentions" ? held : big).push(`public/${r}`);
       }
     }
   };
   walk("");
   if (held.length) {
     console.error(`${held.join(", ")} ${held.length === 1 ? "mentions" : "mention"} something kept private, so the site wasn't built. Edit ${held.length === 1 ? "it" : "them"}, or take ${held.length === 1 ? "it" : "them"} out of public/.`);
-    process.exit(1);
   }
+  // Never passed over in silence: a file the gate can't read is named, and the site waits (Andrew, 2026-12-22).
+  if (big.length) console.error(`${tooBig(big)}, so the site wasn't built. Make ${big.length === 1 ? "it" : "them"} smaller, or take ${big.length === 1 ? "it" : "them"} out of public/.`);
+  if (held.length || big.length) process.exit(1);
 }
 
 mkdirSync(new URL("public/data/", root), { recursive: true });

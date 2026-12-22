@@ -297,5 +297,43 @@ export function committedHidden(records: Record<string, unknown>[], opts: { both
 /** Two lists of hidden text as one. */
 export const joinHidden = (...h: HiddenText[]): HiddenText => ({ titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts) });
 
-/** A hand-written file to scan: text, under 8 MB. Binary files (a photograph, a font) aren't text and aren't scanned. */
-export const textToScan = (b: Uint8Array): string | undefined => (b.length > 8 << 20 || b.subarray(0, 8192).includes(0) ? undefined : new TextDecoder().decode(b));
+/** A hand-written text file bigger than this isn't read: it is refused by name, never passed over. */
+export const SCAN_LIMIT = 8 << 20;
+/** Photographs, sound, film, fonts, PDFs and packed files, by name, and how each kind begins. A file is one only if both say so. */
+const MEDIA_NAME = /\.(?:jpe?g|png|gif|webp|avif|hei[cf]|bmp|tiff?|ico|mp[34]|m4[av]|mov|dng|cr[23]|nef|arw|psd|3gp|webm|mkv|avi|og[agv]|opus|flac|aac|wav|woff2?|ttf|otf|ttc|pdf|zip|gz|tgz|docx|xlsx|pptx|epub|odt|ods|wasm|glb)$/i;
+const MEDIA_START = /^(?:\xff\xd8\xff|\x89PNG|GIF8|RIFF|BM|II\*\0|MM\0\*|\0\0\x01\0|[^]{4}(?:ftyp|moov|mdat|wide|free|skip)|\x1a\x45\xdf\xa3|OggS|ID3|\xff[\xe0-\xff]|fLaC|8BPS|wOFF|wOF2|\0\x01\0\0|true|OTTO|ttcf|%PDF|PK\x03\x04|\x1f\x8b|\0asm|glTF)/;
+const isMedia = (name: string, start: Uint8Array) => MEDIA_NAME.test(name) && MEDIA_START.test(Array.from(start.subarray(0, 12), (c) => String.fromCharCode(c)).join(""));
+
+/**
+ * The texts a file may be read as. Plain UTF-8 is one. A file with a zero byte, a UTF-16 mark at its start, or bytes that aren't UTF-8 is
+ * read as UTF-16 both ways round and as Western text too; so is one that names its own encoding, in that. A zero byte alone never makes a
+ * file "not text" (a browser passes over one in a page).
+ */
+export function textsOf(b: Uint8Array): string[] {
+  const as = (label: string, bytes = b) => { try { return [new TextDecoder(label).decode(bytes)]; } catch { return []; } };
+  let odd = b.includes(0);
+  if (!odd) try { new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { odd = true; }
+  const out = as("utf-8");
+  const named = /(?:charset|encoding)\s*=\s*["']?\s*([\w:.-]{2,40})/i.exec(out[0]?.slice(0, 4096) ?? "")?.[1]?.toLowerCase();
+  if (named && !/^utf-?8$/.test(named)) out.push(...as(named));
+  if (odd) {
+    const swapped = new Uint8Array(b.subarray(0, b.length & ~1)); // a copy: a Buffer's own slice would change the file's bytes
+    for (let i = 0; i < swapped.length; i += 2) { const x = swapped[i]; swapped[i] = swapped[i + 1]; swapped[i + 1] = x; }
+    out.push(...as("utf-16le"), ...as("utf-16le", swapped), ...as("windows-1252"));
+  }
+  return [...new Set(out)];
+}
+
+/**
+ * The gate over one hand-written file: "clean", "mentions" something hidden, or "unchecked" (text, or a file that can't be told from text,
+ * too big to read: whoever asks must refuse it by name). `read(n)` gives its first n bytes, or all of it. A photograph, a film, a font or
+ * a packed file is passed over, as before: its words aren't in reach of this gate.
+ */
+export function scanFile(name: string, size: number, read: (n?: number) => Uint8Array, idx: NoteIndex): "clean" | "mentions" | "unchecked" {
+  const start = read(8192);
+  if (isMedia(name, start) && (size > SCAN_LIMIT || start.includes(0))) return "clean";
+  if (size > SCAN_LIMIT) return "unchecked";
+  return textsOf(read()).some((t) => overlaps(t, idx)) ? "mentions" : "clean";
+}
+/** What to say of files too big to check. */
+export const tooBig = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "is" : "are"} over 8 MB, too big to check for something kept private`;

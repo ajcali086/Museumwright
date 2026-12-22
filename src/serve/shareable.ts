@@ -13,9 +13,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
-import { clearedFor, joinHidden, noteIndex, overlaps, textToScan } from "../notescan.ts";
+import { clearedFor, joinHidden, noteIndex, overlaps } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
-import { committedHiddenIn, fromTemplate, sealedHidden } from "../notegate.ts";
+import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
 type J = unknown;
 
@@ -95,6 +95,14 @@ export function nameByShown(e: Record<string, J>, anchors: unknown[], shown: Map
   return next ? { ...named, label: next.name, aliases: aliases.filter((a) => a !== next) } : undefined;
 }
 
+/** The vault's own folders: what is in them is sealed, so there is nothing to read. A file there with no zero byte near its start isn't sealed, and is read. */
+const SEALED_STORE = /^private\/(?:media|originals|ocr|faces|both-stand|register)\//;
+/** Files the notes gate can't read (text over 8 MB): no copy is made until the owner has seen to them. */
+export class Unchecked extends Error {
+  files: string[];
+  constructor(files: string[]) { super("too big to check"); this.files = files; }
+}
+
 /** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production). */
 export function shareableArchive(dir: string, committed: (into: string) => void, key?: Buffer, rename?: Table): Buffer {
   const at = mkdtempSync(join(tmpdir(), "mw-share-"));
@@ -143,20 +151,20 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
       if (kept.length !== r.notes.length) put(f, { ...r, notes: kept });
     }
     // The finding itself: Markdown and other plain text the owner keeps in the museum isn't JSON, so the scrub below can't read it. A text
-    // file that mentions a hidden record, or a private value, is left out of the copy whole.
-    for (const f of walk(at).filter((p) => !p.endsWith(".json"))) {
-      try {
-        if (statSync(join(at, f)).size > 8 << 20) continue;
-        const b = readFileSync(join(at, f));
-        if (fromTemplate(f, b)) continue; // the program's own file, unchanged: nothing in it is the owner's (Andrew, 2026-12-21)
-        const t = textToScan(b); // not text (a photograph, a font): left as it is
-        if (t !== undefined && overlaps(t, notes)) rmSync(join(at, f), { force: true });
-      } catch {
-        // unreadable: left as committed
-      }
-    }
-    // A hidden record's own file goes with it (MW-OVS-018): only its JSON was left out before.
+    // file that mentions a hidden record, or a private value, is left out of the copy whole. A .json file that isn't JSON we can read (one
+    // saved as UTF-16, say) is such a text file too. One too big to read stops the copy, by name (Andrew, 2026-12-22).
+    // A hidden record's own file goes first (MW-OVS-018): only its JSON was left out before.
     for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..")) rmSync(join(at, f), { force: true });
+    const isJson = (f: string) => { try { JSON.parse(readFileSync(join(at, f), "utf8")); return true; } catch { return false; } };
+    const big: string[] = [];
+    for (const f of walk(at)) {
+      if (f.endsWith(".json") && isJson(f)) continue;
+      if (SEALED_STORE.test(f) && firstBytes(join(at, f), 8192).includes(0)) continue;
+      const is = scanMuseumFile(at, f, notes); // the program's own file, unchanged, is clean: nothing in it is the owner's (Andrew, 2026-12-21)
+      if (is === "mentions") rmSync(join(at, f), { force: true });
+      else if (is === "unchecked") big.push(f);
+    }
+    if (big.length) throw new Unchecked(big);
     if (hidden.size) {
       const shown = shownWords(at);
       for (const f of walk(at).filter((p) => p.endsWith(".json"))) {
