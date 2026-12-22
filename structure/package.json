@@ -6,7 +6,7 @@
   "scripts": {
     "check:model": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/check-model.ts",
     "cms:build": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/cms-build.ts",
-    "build": "npm run cms:build && npm run check:model && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/build-public.ts",
+    "build": "npm run check:model && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/build-public.ts --deploy",
     "dev": "npm run cms:build && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/build-public.ts && node scripts/serve.mjs"
   },
   "devDependencies": {

@@ -103,7 +103,11 @@ describe("/admin, opened in Chromium", { skip: noBrowser }, () => {
     const o = await openAdmin(browser, dir, url, "someone", "admin-pulled");
     await signIn(o);
     assert.deepEqual(await counts(o.page), { Corrections: queued, Records: 11, Entities: 0, "Open questions": 0, Evidence: 0 });
-    assert.match(await o.text(), /name · r-0001#p\d+ — .* · proposed · (Watts Towers|Virginia Sullivan|Martinez Daily Standard)/);
+    // The pulled records are unverified, so off the visitor view: the editor's lists (visitor-safe, Andrew 2026-12-21) don't carry their
+    // words, and a proposal shows the span it names, not the caption beside it.
+    const listed = await o.text();
+    assert.match(listed, /name · r-0001#p\d+ · proposed · (Watts Towers|Virginia Sullivan|Martinez Daily Standard)/);
+    assert.doesNotMatch(listed, /r-0001#p\d+ — /, "no unverified record's words in the editor's lists");
 
     await o.page.goto(`${url}admin/#/collections/records/entries/r-0003`);
     await o.page.getByText("Caption (verbatim)").first().waitFor({ timeout: 15_000 });

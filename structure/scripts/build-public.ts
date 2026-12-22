@@ -8,6 +8,12 @@ import { createCite, type Slice } from "./lib/cite.ts";
 import { publicSlice } from "./lib/public.ts";
 
 const root = new URL("../", import.meta.url);
+// The editor's config (public/admin/config.yml, written by `npm run dev`) is never deployed (Andrew, 2026-12-21): `npm run build`, what a
+// host runs, passes --deploy, and a config left over from a dev run is taken out of public/ before the host publishes it.
+if (process.argv.includes("--deploy")) {
+  rmSync(new URL("public/admin/config.yml", root), { force: true });
+  console.log("left the editor's config out of what is deployed");
+}
 mkdirSync(new URL("public/data/", root), { recursive: true });
 const slice = publicSlice(root);
 writeFileSync(new URL("public/data/museum.json", root), JSON.stringify(slice, null, 2) + "\n");
