@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
+import { joinHidden, noteIndex, overlaps, rowCleared, textToScan } from "../notescan.ts";
+import { committedHiddenIn, sealedHidden } from "../notegate.ts";
 
 type J = unknown;
 
@@ -93,7 +95,7 @@ export function nameByShown(e: Record<string, J>, anchors: unknown[], shown: Map
 }
 
 /** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production). */
-export function shareableArchive(dir: string, committed: (into: string) => void, rename?: Table): Buffer {
+export function shareableArchive(dir: string, committed: (into: string) => void, key?: Buffer, rename?: Table): Buffer {
   const at = mkdtempSync(join(tmpdir(), "mw-share-"));
   try {
     committed(at);
@@ -105,6 +107,48 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
         return "";
       }
     }).filter(Boolean));
+    // The notes gate (Shuck, 2026-12-21; scope, Andrew, 17:23 PT): phones and family get cleared free text only, as visitors do: a record's
+    // notes, an entity's notes, a question, an evidence note, a Both Stand entry's history. Judged against what the copy was made from
+    // (read here, before the hidden files go) and, when the one asking holds the key, what is sealed.
+    const notes = noteIndex(joinHidden(committedHiddenIn(at), sealedHidden(dir, key)));
+    const rows = (rel: string) => { try { return readdirSync(join(at, rel)).filter((f) => f.endsWith(".json")).map((f) => ({ f: `${rel}/${f}`, r: JSON.parse(readFileSync(join(at, rel, f), "utf8")) as Record<string, unknown> })); } catch { return []; } };
+    const put = (f: string, r: unknown) => writeFileSync(join(at, f), JSON.stringify(r, null, 2) + "\n");
+    const without = (r: Record<string, unknown>, ...keys: string[]) => Object.fromEntries(Object.entries(r).filter(([k]) => !keys.includes(k)));
+    for (const { f, r } of rows("src/model/records")) {
+      if (hidden.has(String(r.id))) continue;
+      if (!rowCleared("record", r, notes)) put(f, without(r, "notes", "note_override"));
+      else if (r.note_override) put(f, without(r, "note_override"));
+    }
+    for (const { f, r } of rows("src/model/questions")) {
+      if (!rowCleared("question", r, notes)) rmSync(join(at, f), { force: true });
+      else if (r.note_override) put(f, without(r, "note_override"));
+    }
+    for (const { f, r } of rows("src/model/both-stand")) {
+      if (!rowCleared("bothstand", r, notes)) put(f, without(r, "history", "note_override"));
+      else if (r.note_override) put(f, without(r, "note_override"));
+    }
+    try {
+      const ev = JSON.parse(readFileSync(join(at, "src/model/evidence.json"), "utf8")) as Record<string, unknown>[];
+      if (Array.isArray(ev)) put("src/model/evidence.json", ev.filter((e) => rowCleared("evidence", e, notes)).map((e) => without(e, "note_override")));
+    } catch {
+      // no evidence file
+    }
+    for (const { f, r } of rows("src/model/entities")) {
+      if (!Array.isArray(r.notes)) continue;
+      const kept = (r.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, notes)));
+      if (kept.length !== r.notes.length) put(f, { ...r, notes: kept });
+    }
+    // The finding itself: Markdown and other plain text the owner keeps in the museum isn't JSON, so the scrub below can't read it. A text
+    // file that mentions a hidden record, or a private value, is left out of the copy whole.
+    for (const f of walk(at).filter((p) => !p.endsWith(".json"))) {
+      try {
+        if (statSync(join(at, f)).size > 8 << 20) continue;
+        const t = textToScan(readFileSync(join(at, f))); // not text (a photograph, a font): left as it is
+        if (t !== undefined && overlaps(t, notes)) rmSync(join(at, f), { force: true });
+      } catch {
+        // unreadable: left as committed
+      }
+    }
     // A hidden record's own file goes with it (MW-OVS-018): only its JSON was left out before.
     for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..")) rmSync(join(at, f), { force: true });
     if (hidden.size) {

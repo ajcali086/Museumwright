@@ -8,6 +8,7 @@
  */
 import { readFolder, readJson } from "./files.ts";
 import { loadPack, privateFieldNames } from "./pack.ts";
+import { committedHidden, noteIndex, notesCleared, overlaps, rowCleared } from "./notescan.ts";
 
 export const PUBLIC_FOLDERS = ["src/model/records", "src/model/entities", "src/model/questions", "src/model/both-stand"] as const;
 export const PUBLIC_FILES = ["src/model/museum.json", "src/model/evidence.json", "src/model/links.json"] as const;
@@ -42,6 +43,13 @@ export const heldOffByDefault = (r: Row) => r.visibility === undefined && r.stat
 const wordsOf = (r: Row) => [r.title, r.caption ?? "", r.credit ?? "", r.alt ?? "", ...((r.passages as { text: string }[] | undefined) ?? []).map((p) => p.text)].join("\n");
 const recordOf = (span: string) => (span.startsWith("plate:") ? span.slice(6) : span.split("#")[0]);
 
+/** The notes gate's index from what is committed (no key: sealed words are the push's to check). The build checks hand-written pages with it. */
+export function noteGateIndex(base: URL) {
+  const [allRecords, , , allBothStand] = PUBLIC_FOLDERS.map((dir) => readFolder(base, dir).map((f) => f.data as Row));
+  const [museum] = PUBLIC_FILES.map((path) => readJson<unknown>(base, path, null));
+  return noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret: privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack)) }));
+}
+
 export function publicSlice(base: URL) {
   const [allRecords, allEntities, questions, allBothStand] = PUBLIC_FOLDERS.map((dir) =>
     readFolder(base, dir).map((f) => f.data as Row),
@@ -49,13 +57,20 @@ export function publicSlice(base: URL) {
   const [museum, allEvidence, allLinks] = PUBLIC_FILES.map((path) => readJson<unknown>(base, path, null));
   const secret = privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack));
   const hidden = new Set(allRecords.filter((r) => r.visibility === HIDDEN || heldOffByDefault(r)).map((r) => String(r.id)));
+  // The notes S1 gate (Shuck, 2026-12-21): a shown record whose note mentions a hidden record, or a private value, is not published until the
+  // owner edits the note or explicitly publishes anyway (`note_override`, for exactly these notes). It is then hidden like any other, so
+  // nothing that rests on it is published either. Sealed text (in private/) is checked by whoever holds the key: the desk when the note is
+  // written, and every push (the desk's and `mw sync`), so a hand edit made outside the desk is caught before it reaches the host.
+  const notes = noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret, also: hidden }));
+  const noteHeld = allRecords.filter((r) => !hidden.has(String(r.id)) && !notesCleared(r, notes)).map((r) => String(r.id));
+  for (const id of noteHeld) hidden.add(id);
   const out = (id: unknown) => typeof id === "string" && hidden.has(recordOf(id));
   const cites = (c: unknown) => out((c as { span?: string } | undefined)?.span);
 
   const records = allRecords
     .filter((r) => !hidden.has(String(r.id)))
     // Words a machine read off a photograph (OCR) are the owner's to check, not the public's: they stay in the repository, never in the slice.
-    .map(({ private: _private, ...r }): Row => ({ ...r, ...(Array.isArray(r.passages) ? { passages: (r.passages as { machine_read?: boolean }[]).filter((p) => !p.machine_read) } : {}) }))
+    .map(({ private: _private, note_override: _override, ...r }): Row => ({ ...r, ...(Array.isArray(r.passages) ? { passages: (r.passages as { machine_read?: boolean }[]).filter((p) => !p.machine_read) } : {}) }))
     .map((r) => {
       const f = r.fields as Record<string, unknown> | undefined;
       return f ? { ...r, fields: Object.fromEntries(Object.entries(f).filter(([k]) => !secret.has(k))) } : r;
@@ -91,22 +106,28 @@ export function publicSlice(base: URL) {
     const next = aliases.find((a) => spelled(a.name));
     return next ? [{ ...named, label: next.name, aliases: aliases.filter((a) => a !== next) }] : [];
   });
-  const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !out(e.record) && !cites(e.claim));
+  // An evidence link whose note mentions something kept private goes, unless the owner published it anyway (Andrew, 2026-12-21: gated the same way).
+  const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !out(e.record) && !cites(e.claim) && rowCleared("evidence", e, notes)).map(({ note_override: _o, ...e }) => e);
   // BOTH_STAND_RELEASE_RULE: a pair is public only when the owner released it, never when a side is sealed, never when it rests on a withheld record.
   const sealedPair = (b: Row) => (Array.isArray(b.sealed_sides) && b.sealed_sides.length > 0) || [b.claim_a, b.claim_b].some((c) => String((c as { span?: string } | undefined)?.span ?? "").startsWith("sealed:"));
   const bothStand = allBothStand
     .filter((b) => b.released === true && !sealedPair(b) && !cites(b.claim_a) && !cites(b.claim_b))
-    .map(({ history: _h, leaning: _l, sealed_sides: _s, released: _r, believed_a: _ba, believed_b: _bb, ...b }) => b)
+    // Its settling note is published with it: one that mentions something kept private keeps the entry off, unless the owner published it anyway.
+    .filter((b) => !(typeof b.settled_note === "string" && overlaps(b.settled_note, notes)) || rowCleared("bothstand", b, notes))
+    .map(({ history: _h, leaning: _l, sealed_sides: _s, released: _r, believed_a: _ba, believed_b: _bb, note_override: _o, ...b }) => b)
     // MW-OVS-011: closing evidence that quotes a hidden record goes; the pair then reads as the owner's decision, with no citation to it.
     .map((b) => (Array.isArray(b.resolution_cites) && (b.resolution_cites as unknown[]).some(cites) ? (({ resolution_cites: _rc, ...rest }) => ({ ...rest, resolution: "decision" }))(b) : b));
   // MW-OVS-011: a link stays when both its ends are shown, but a citation into a hidden record (the check allows extra ones) is dropped.
   const links = ((allLinks as Row[] | null) ?? [])
     .filter((l) => !out(l.from) && !out(l.to))
     .map((l) => (Array.isArray(l.cites) && (l.cites as unknown[]).some(cites) ? { ...l, cites: (l.cites as unknown[]).filter((c) => !cites(c)) } : l));
-  const asked = questions.map((q) => ({
+  // A question whose words mention something kept private goes, unless the owner published it anyway (gated the same way as notes).
+  const asked = questions.filter((q) => rowCleared("question", q, notes)).map(({ note_override: _o, ...q }) => q).map((q) => ({
     ...q,
     ...(Array.isArray(q.last_known_source) ? { last_known_source: (q.last_known_source as string[]).filter((x) => !out(x)) } : {}),
     ...(Array.isArray(q.evidence) ? { evidence: (q.evidence as string[]).filter((x) => !out(x)) } : {}),
   }));
-  return { museum, records, entities, questions: unqueued(asked), evidence, bothStand: unqueued(bothStand), links: unqueued(links) };
+  // An entity's note that mentions something kept private is left out (the owner's override is for a record's notes, as ruled).
+  const entityNotes = (e: Row): Row => (Array.isArray(e.notes) ? { ...e, notes: (e.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, notes))) } : e);
+  return { museum, records, entities: entities.map(entityNotes), questions: unqueued(asked), evidence, bothStand: unqueued(bothStand), links: unqueued(links) };
 }

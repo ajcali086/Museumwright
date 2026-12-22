@@ -97,7 +97,7 @@ export const checks: Check[] = [
     run: (m) =>
       m.records.filter(isItemRecord).flatMap((r) => {
         const rec = r as unknown as Record<string, unknown>;
-        const allowed = ["id", "kind", "title", "credit", "caption", "alt", "visibility", "rights_holder", "held", "status", "media", "source", "notes", "subtype", "fields"];
+        const allowed = ["id", "kind", "title", "credit", "caption", "alt", "visibility", "rights_holder", "held", "status", "media", "source", "notes", "note_override", "subtype", "fields"];
         const sourceKeys = ["url", "file", "file_url", "page", "bytes_hashes", "extracted_at", "input_hash", "tool"];
         const problems: string[] = [];
         for (const k of Object.keys(rec)) if (!allowed.includes(k)) problems.push(`${r.id}: has a field "${k}" an item doesn't have (the words read off a photograph are sealed, not kept here)`);

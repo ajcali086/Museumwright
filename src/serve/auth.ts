@@ -269,6 +269,15 @@ export class Desk {
     if (!s || s.until < Date.now() || Date.now() - s.last > this.idleMs) return undefined;
     return s.key;
   }
+  /**
+   * The vault key while the box is unlocked: held by a live owner sign-in. For the box's own checks only (the page check judges a hand-written
+   * page against the sealed words with it); never sent, and asking doesn't count as that session being used.
+   */
+  unlockedKey(): Buffer | undefined {
+    const now = Date.now();
+    for (const s of this.sessions.values()) if (s.tier === "owner" && s.key && s.until >= now && now - s.last <= this.idleMs) return s.key;
+    return undefined;
+  }
   /** After the vault key changes: every other sign-in held the old key, so each ends and signs in again. */
   dropOthers(token: string | undefined) {
     for (const t of [...this.sessions.keys()]) if (t !== token) this.sessions.delete(t);
@@ -286,8 +295,11 @@ export class Desk {
 /** A refusal the desk shows as it is: a status and a sentence. */
 export class DeskError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** More for the desk's page to act on (never private words): the notes gate's `noteGate`, say. */
+  extra?: Record<string, unknown>;
+  constructor(status: number, message: string, extra?: Record<string, unknown>) {
     super(message);
     this.status = status;
+    this.extra = extra;
   }
 }

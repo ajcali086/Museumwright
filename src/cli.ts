@@ -514,7 +514,19 @@ const COMMANDS: Record<string, Command> = {
         const ex = exposure(dir);
         if (ex.undecided.length && !flags["exposure-ok"]) throw new Plain(`${describeExposure(ex)} would reach the visitor view. Nothing was sent.\n  Decide them on the Site screen (keep off, or say you looked), or:  mw sync --exposure-ok`);
         const w = withheld(dir);
-        if (!anyWithheld(w)) return;
+        if (anyWithheld(w)) await visibility(w);
+        // The notes gate beyond the desk (Andrew, 2026-12-21): a hand edit is checked against what is committed and what is sealed before it goes.
+        const { breaches, describeBreaches, museumIndex } = await import("./notegate.ts");
+        const { unlockOwner, vaultExists } = await import("./vault.ts");
+        let sealedKey: Buffer | undefined;
+        if (vaultExists(dir)) {
+          const passcode = process.env.MW_PASSCODE ?? (await ask("Owner passcode (to check what would be published against what is sealed): "));
+          try { sealedKey = unlockOwner(dir, passcode); } catch { throw new Plain("That passcode doesn't open this museum's private store, so what would be published can't be checked against it. Nothing was sent."); }
+        }
+        const bad = breaches(dir, museumIndex(dir, sealedKey));
+        if (bad.length) throw new Plain(describeBreaches(bad));
+      };
+      const visibility = async (w: ReturnType<typeof withheld>) => {
         const origin = G.git(dir, ["remote", "get-url", "origin"]).out;
         const seen = (process.env.MW_REPO_VISIBILITY_FOR_TESTS as "public" | "private" | "unknown" | undefined) ?? (await repoVisibility(origin));
         if (seen === "public") throw new Plain(`${origin} is a public repository, and this museum holds ${describeWithheld(w)}. Nothing was sent.\n  Make the repository private, or release or remove those first.`);

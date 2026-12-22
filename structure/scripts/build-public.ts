@@ -5,7 +5,8 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { ARCHIVE_CSS, archiveHtml } from "./lib/archive.ts";
 import { createCite, type Slice } from "./lib/cite.ts";
-import { publicSlice } from "./lib/public.ts";
+import { noteGateIndex, publicSlice } from "./lib/public.ts";
+import { overlaps, textToScan } from "./lib/notescan.ts";
 
 const root = new URL("../", import.meta.url);
 // The editor's config (public/admin/config.yml, written by `npm run dev`) is never deployed (Andrew, 2026-12-21): `npm run build`, what a
@@ -14,6 +15,36 @@ if (process.argv.includes("--deploy")) {
   rmSync(new URL("public/admin/config.yml", root), { force: true });
   console.log("left the editor's config out of what is deployed");
 }
+
+// The notes gate (Andrew, 2026-12-21): a page put straight into public/ by hand is published as it is, so one that mentions something kept
+// private stops the build, named by the page, never by what it matched. The pages this build writes come from the slice, already gated.
+{
+  const idx = noteGateIndex(root);
+  const pub = new URL("public/", root);
+  const generated = new Set(["data/museum.json", "data/cite.json", "archive.html", "archive.css"]);
+  const held: string[] = [];
+  const walk = (rel: string) => {
+    let names: string[] = [];
+    try { names = readdirSync(new URL(rel, pub)); } catch { return; }
+    for (const n of names) {
+      const r = rel + n;
+      if (generated.has(r) || r === "images/uploads" || r.startsWith("images/uploads/")) continue;
+      let st;
+      try { st = lstatSync(new URL(r, pub)); } catch { continue; }
+      if (st.isDirectory()) walk(r + "/");
+      else if (st.isFile() && st.size <= 8 << 20) {
+        const t = textToScan(readFileSync(new URL(r, pub)));
+        if (t !== undefined && overlaps(t, idx)) held.push(`public/${r}`);
+      }
+    }
+  };
+  walk("");
+  if (held.length) {
+    console.error(`${held.join(", ")} ${held.length === 1 ? "mentions" : "mention"} something kept private, so the site wasn't built. Edit ${held.length === 1 ? "it" : "them"}, or take ${held.length === 1 ? "it" : "them"} out of public/.`);
+    process.exit(1);
+  }
+}
+
 mkdirSync(new URL("public/data/", root), { recursive: true });
 const slice = publicSlice(root);
 writeFileSync(new URL("public/data/museum.json", root), JSON.stringify(slice, null, 2) + "\n");
