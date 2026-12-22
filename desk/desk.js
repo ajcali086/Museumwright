@@ -1888,7 +1888,8 @@ function records(id) {
   queueMicrotask(apply);
   return [
     h("div", { class: "head-row" }, h("h1", {}, `Records (${S.records.length})`), h("a", { href: "#/records/new" }, h("button", { type: "button", class: "primary" }, "Catalogue a record"))),
-    S.privateStub ? h("p", { class: "meta", id: "private-stub" }, `${S.privateStub.count} private record${S.privateStub.count === 1 ? " is" : "s are"} kept on the laptop. ${S.privateStub.note}`) : null,
+    // No count (Shuck, 2026-12-19): the phone is told private records stay on the laptop, never how many there are.
+    S.privateStub ? h("p", { class: "meta", id: "private-stub" }, S.privateStub.note) : null,
     S.records.length
       ? [tools,
          h("div", { class: "bulkbar", id: "records-bar" }, h("label", { class: "check" }, selAll, "Select all shown"), count, selNote, h("span", { class: "actions", style: "flex:1 1 24rem" }, note, verify)),

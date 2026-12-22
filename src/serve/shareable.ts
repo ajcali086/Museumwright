@@ -143,6 +143,26 @@ export function shareableArchive(dir: string, committed: (into: string) => void)
         else writeFileSync(join(at, f), JSON.stringify(named, null, 2) + "\n");
       }
     }
+    // The next ID, less the records in the copy, would be the private count (the phone count finding, 2026-12-21). The copy's counters
+    // start after what it holds instead (its records, proposals and retired IDs), so it is still a museum that never reissues an ID it has.
+    // Always, not only when something is withheld: otherwise the counter alone says whether anything is.
+    {
+      const seqFile = join(at, "meta/sequences.json");
+      try {
+        const seq = JSON.parse(readFileSync(seqFile, "utf8")) as Record<string, { prefix?: string; next?: number } | unknown>;
+        const ids = (rel: string) => { try { return readdirSync(join(at, rel)).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)); } catch { return []; } };
+        let retired: string[] = [];
+        try { retired = (JSON.parse(readFileSync(join(at, "meta/tombstones.json"), "utf8")) as { id?: unknown }[]).map((t) => String(t?.id ?? "")); } catch { /* none */ }
+        const after = (prefix: string, have: string[]) => 1 + Math.max(0, ...have.filter((i) => i.startsWith(prefix)).map((i) => Number(i.slice(prefix.length))).filter(Number.isFinite));
+        for (const [k, rel] of [["record", "src/model/records"], ["correction", "src/data/corrections"]] as const) {
+          const c = seq[k] as { prefix?: string; next?: number } | undefined;
+          if (c && typeof c.prefix === "string" && typeof c.next === "number") c.next = after(c.prefix, [...ids(rel), ...retired]);
+        }
+        writeFileSync(seqFile, JSON.stringify(seq, null, 2) + "\n");
+      } catch {
+        // no counters to adjust
+      }
+    }
     return execFileSync("tar", ["-czf", "-", "-C", at, "."], { maxBuffer: 1 << 30 });
   } finally {
     rmSync(at, { recursive: true, force: true });

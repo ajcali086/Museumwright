@@ -282,13 +282,15 @@ export function createMuseumServer(opts: ServeOptions) {
     }
   }
 
-  function state(who: string, keyed = true, limited = false, seesPrivate = true, phone = false) {
+  function state(who: string, keyed = true, limited = false, seesPrivate = true, phone = false, own: Set<string> = new Set()) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
     const full = readMuseum(dir);
     // Records the owner marked private are the owner's: another way in sees them only when the owner has allowed that tier.
     const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id));
-    // A phone, or the owner's passcode from another device, is told a private record exists (its id and kind, so what it just photographed can have its back added) and nothing of what is in it. Stubs are not records: they are listed apart and counted nowhere.
-    const privateStub = phone && hiddenIds.size ? { count: hiddenIds.size, note: "Private records are kept on the laptop and open only there.", records: full.records.filter((r) => hiddenIds.has(r.id)).map((r) => ({ id: r.id, kind: r.kind })) } : undefined;
+    // A phone, or the owner's passcode from another device, is told nothing of the private records: not how many there are, not their ids
+    // or kinds (Shuck, 2026-12-19: no private count anywhere; the phone count finding, 2026-12-21). The one exception is what this very
+    // session photographed, so it can add a back: it knows those already. Stubs are not records: they are listed apart and counted nowhere.
+    const privateStub = phone ? { note: "Private records are kept on the laptop and open only there.", records: full.records.filter((r) => hiddenIds.has(r.id) && own.has(r.id)).map((r) => ({ id: r.id, kind: r.kind })) } : undefined;
     const hiddenLinks = new Set(readLinks(dir).filter((l) => [l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))).map((l) => l.id));
     const m = !hiddenIds.size ? full : {
       ...full,
@@ -357,10 +359,14 @@ export function createMuseumServer(opts: ServeOptions) {
       links: readLinks(dir).filter((l) => ![l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))),
       evidence: m.evidence,
       site: { ...site(), exposure: limited ? undefined : exposure(dir), uploads: limited ? undefined : uploadsNeedMoving(dir) },
-      ids: { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones },
+      // The next ID, less the records shown, would be the private count (the phone count finding): a session that can't open private
+      // records is told the prefix only, and neither the claimed inputs nor the retired IDs, which would close the sum.
+      ids: seesPrivate
+        ? { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones }
+        : { record: m.sequences?.record ? { prefix: m.sequences.record.prefix } : null, correction: m.sequences?.correction ? { prefix: m.sequences.correction.prefix } : null, claims: null, tombstones: [] },
       // A problem that names something withheld from this session is withheld with it (it can quote the words).
       // A problem line can quote a private record, or a link to one (retest finding 3): it is withheld by the same rule as the record, for everyone who can't open it.
-      check: { ok: c.ok, problems: c.problems.filter((p) => !(limited && withheldPairs.some((t) => p.includes(t))) && ![...hiddenIds, ...hiddenLinks].some((id) => new RegExp(`(^|[^\\w-])${id}([^\\w-]|$)`).test(p))) },
+      check: ((problems) => ({ ok: !hiddenIds.size && !limited ? c.ok : problems.length === 0, problems }))(c.problems.filter((p) => !(limited && withheldPairs.some((t) => p.includes(t))) && ![...hiddenIds, ...hiddenLinks].some((id) => new RegExp(`(^|[^\\w-])${id}([^\\w-]|$)`).test(p)))),
       git: { log: limited ? G.log(dir).map(({ hash, author, date }) => ({ hash, author, date, subject: "A saved change" })) : G.log(dir), dirty: limited ? [] : G.dirty(dir), ...G.sync(dir), repo: s.remote?.repo ?? null, token: !!s.remote?.token, tokenKind: tokenKind(s.remote?.token) },
       modelUrl: opts.modelUrl ?? process.env.MW_MODEL_URL ?? DEFAULT_MODEL_URL,
     };
@@ -1261,7 +1267,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const m = readMuseum(dir);
       return send(res, 200, { ok: true, ...agenda(readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }) });
     }
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), !atLaptop(req, token, tier), mayOpenPrivate(req, token, tier), tier === "owner" && !atLaptop(req, token, tier)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: fromThisComputer(req), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), !atLaptop(req, token, tier), mayOpenPrivate(req, token, tier), tier === "owner" && !atLaptop(req, token, tier), madeHere.get(token ?? "") ?? new Set()), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: fromThisComputer(req), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
@@ -1320,17 +1326,20 @@ export function createMuseumServer(opts: ServeOptions) {
     // No write reaches a record the session may not open (overseer gate recheck M8): a stub is read-only, and an id is no way round the owner's choice.
     // A photograph a phone adds to its own new item (ingest, by the owner tier) is the one thing a session does to a record it can't read.
     // The exception has an edge: a back added to a private item is for one this session itself photographed, never one named by its id (retest finding 2).
-    if (path === "ingest" && tier === "owner" && typeof b.attach === "string" && !mayOpenPrivate(req, token, tier) && privateIds().has(b.attach) && !madeHere.get(token ?? "")?.has(b.attach)) throw new DeskError(404, `No item ${b.attach}.`);
+    // A private record and one that doesn't exist answer alike to a session that can't open private records: otherwise each ID asked
+    // about says whether it is private, and the private count follows (the phone count finding, 2026-12-21).
+    if (path === "ingest" && tier === "owner" && typeof b.attach === "string" && !mayOpenPrivate(req, token, tier) && !madeHere.get(token ?? "")?.has(b.attach) && (privateIds().has(b.attach) || !readMuseum(dir).records.some((r) => r.id === b.attach))) throw new DeskError(404, `No item ${b.attach}.`);
     if (method === "POST" && !(path === "ingest" && tier === "owner") && !mayOpenPrivate(req, token, tier)) {
       const hid = privateIds();
-      if (hid.size) {
+      {
         const m0 = readMuseum(dir);
+        const known = new Set(m0.records.map((r) => r.id));
         const word = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(word) : v && typeof v === "object" ? Object.values(v).flatMap(word) : []);
         for (const w of word(b)) {
           const rec = /^(r-\d+)(?:#|$)/.exec(w)?.[1];
           const c = /^c-\d+$/.test(w) ? m0.corrections.find((x) => x.id === w) as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } } | undefined : undefined;
           const via = c ? [spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record] : [];
-          if ((rec && hid.has(rec)) || via.some((i) => !!i && hid.has(i))) throw new DeskError(404, `No such ${rec ? "record" : "proposal"}.`);
+          if ((rec && (hid.has(rec) || !known.has(rec))) || via.some((i) => !!i && hid.has(i)) || (/^c-\d+$/.test(w) && !c)) throw new DeskError(404, `No such ${rec ? "record" : "proposal"}.`);
         }
       }
     }
@@ -1586,9 +1595,15 @@ export function createMuseumServer(opts: ServeOptions) {
           case "retire":
             needMuseum();
             return planned(planRetire(dir, str(b.id, "the record"), str(b.reason, "a reason")), preview, who);
-          case "check":
+          case "check": {
             needMuseum();
-            return check(dir);
+            const c = check(dir);
+            if (mayOpenPrivate(req, token, tier)) return c;
+            // As in the desk's own read: a problem that names a private record goes with it, and "ok" is said of what is left.
+            const hid = privateIds();
+            const problems = c.problems.filter((p) => ![...hid].some((id) => new RegExp(`(^|[^\\w-])${id}([^\\w-]|$)`).test(p)));
+            return { ok: problems.length === 0, problems, out: problems.join("\n") }; // the raw output counts every record
+          }
           case "discard": {
             needMuseum();
             const d = G.discard(dir);
