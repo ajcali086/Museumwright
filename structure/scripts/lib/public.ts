@@ -8,6 +8,7 @@
  */
 import { readFolder, readJson } from "./files.ts";
 import { loadPack, privateFieldNames } from "./pack.ts";
+import { noteIndex, notesCleared, overlaps, recordTexts } from "./notescan.ts";
 
 export const PUBLIC_FOLDERS = ["src/model/records", "src/model/entities", "src/model/questions", "src/model/both-stand"] as const;
 export const PUBLIC_FILES = ["src/model/museum.json", "src/model/evidence.json", "src/model/links.json"] as const;
@@ -49,13 +50,21 @@ export function publicSlice(base: URL) {
   const [museum, allEvidence, allLinks] = PUBLIC_FILES.map((path) => readJson<unknown>(base, path, null));
   const secret = privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack));
   const hidden = new Set(allRecords.filter((r) => r.visibility === HIDDEN || heldOffByDefault(r)).map((r) => String(r.id)));
+  // The notes S1 gate (Shuck, 2026-12-21): a shown record whose note mentions a hidden record, or a private value, is not published until the
+  // owner edits the note or explicitly publishes anyway (`note_override`, for exactly these notes). It is then hidden like any other, so
+  // nothing that rests on it is published either. Sealed text (in private/) is checked at the desk when the note is written.
+  const hiddenRows = allRecords.filter((r) => hidden.has(String(r.id)));
+  const secretOf = (r: Row) => [r.private, ...Object.entries((r.fields as Record<string, unknown> | undefined) ?? {}).filter(([k]) => secret.has(k)).map(([, v]) => v)];
+  const notes = noteIndex({ titles: hiddenRows.map((r) => String(r.title ?? "")), texts: [...hiddenRows.flatMap(recordTexts), ...allRecords.flatMap((r) => recordTexts({ x: secretOf(r) }))] });
+  const noteHeld = allRecords.filter((r) => !hidden.has(String(r.id)) && !notesCleared(r, notes)).map((r) => String(r.id));
+  for (const id of noteHeld) hidden.add(id);
   const out = (id: unknown) => typeof id === "string" && hidden.has(recordOf(id));
   const cites = (c: unknown) => out((c as { span?: string } | undefined)?.span);
 
   const records = allRecords
     .filter((r) => !hidden.has(String(r.id)))
     // Words a machine read off a photograph (OCR) are the owner's to check, not the public's: they stay in the repository, never in the slice.
-    .map(({ private: _private, ...r }): Row => ({ ...r, ...(Array.isArray(r.passages) ? { passages: (r.passages as { machine_read?: boolean }[]).filter((p) => !p.machine_read) } : {}) }))
+    .map(({ private: _private, note_override: _override, ...r }): Row => ({ ...r, ...(Array.isArray(r.passages) ? { passages: (r.passages as { machine_read?: boolean }[]).filter((p) => !p.machine_read) } : {}) }))
     .map((r) => {
       const f = r.fields as Record<string, unknown> | undefined;
       return f ? { ...r, fields: Object.fromEntries(Object.entries(f).filter(([k]) => !secret.has(k))) } : r;
@@ -108,5 +117,7 @@ export function publicSlice(base: URL) {
     ...(Array.isArray(q.last_known_source) ? { last_known_source: (q.last_known_source as string[]).filter((x) => !out(x)) } : {}),
     ...(Array.isArray(q.evidence) ? { evidence: (q.evidence as string[]).filter((x) => !out(x)) } : {}),
   }));
-  return { museum, records, entities, questions: unqueued(asked), evidence, bothStand: unqueued(bothStand), links: unqueued(links) };
+  // An entity's note that mentions something kept private is left out (the owner's override is for a record's notes, as ruled).
+  const entityNotes = (e: Row): Row => (Array.isArray(e.notes) ? { ...e, notes: (e.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, notes))) } : e);
+  return { museum, records, entities: entities.map(entityNotes), questions: unqueued(asked), evidence, bothStand: unqueued(bothStand), links: unqueued(links) };
 }

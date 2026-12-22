@@ -43,7 +43,7 @@ import { DEFAULT_MODEL_URL } from "../propose.ts";
 import { pull } from "../pull.ts";
 import { RunLog, bytesHash } from "../util.ts";
 import { migrateOcr } from "../ocrstore.ts";
-import { apply, check, diffOf, museumScript, undoDecisions, today, planDecide, planKeep, planKeepGroup, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
+import { apply, body, check, diffOf, museumScript, undoDecisions, today, planDecide, planKeep, planKeepGroup, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
 import { Desk, DeskError, stateDirFor } from "./auth.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
@@ -56,6 +56,7 @@ import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, 
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
 import { shareableArchive } from "./shareable.ts";
+import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, noteIndex, notesCleared, notesPrint, overlaps, recordTexts } from "../notescan.ts";
 import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
@@ -100,6 +101,12 @@ export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: 
 
 /** What a saved GitHub token is, from its look alone (never the token). A classic one reaches every repository its owner has. */
 const tokenKind = (t?: string): "fine-grained" | "classic" | "unknown" | undefined => (!t ? undefined : t.startsWith("github_pat_") ? "fine-grained" : /^gh[pousr]_/.test(t) ? "classic" : "unknown");
+
+/** The notes S1 gate's index: the hidden records' words and every record's private value, plus any sealed words given (the desk, unlocked). */
+export function noteIndexOf(records: Record<string, unknown>[], hidden: Set<string>, sealed: string[] = []) {
+  const rows = records.filter((r) => hidden.has(String(r.id)));
+  return noteIndex({ titles: rows.map((r) => String(r.title ?? "")), texts: [...rows.flatMap(recordTexts), ...records.flatMap((r) => recordTexts({ x: r.private })), ...sealed] });
+}
 
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
@@ -289,11 +296,14 @@ export function createMuseumServer(opts: ServeOptions) {
     const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id));
     // A phone, or the owner's passcode from another device, is told a private record exists (its id and kind, so what it just photographed can have its back added) and nothing of what is in it. Stubs are not records: they are listed apart and counted nowhere.
     const privateStub = phone && hiddenIds.size ? { count: hiddenIds.size, note: "Private records are kept on the laptop and open only there.", records: full.records.filter((r) => hiddenIds.has(r.id)).map((r) => ({ id: r.id, kind: r.kind })) } : undefined;
+    let idx: ReturnType<typeof noteIndex> | undefined;
+    const noteIdx = () => (idx ??= noteIndexOf(full.records as unknown as Record<string, unknown>[], hiddenIds));
     const hiddenLinks = new Set(readLinks(dir).filter((l) => [l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))).map((l) => l.id));
     const m = !hiddenIds.size ? full : {
       ...full,
-      records: full.records.filter((r) => !hiddenIds.has(r.id)),
-      entities: full.entities.map((e) => ({ ...e, anchors: (e.anchors ?? []).filter((a) => !hiddenIds.has(a)) })),
+      // The notes S1 gate (Shuck, 2026-12-21): only cleared notes reach a phone or the family, as on the published site.
+      records: full.records.filter((r) => !hiddenIds.has(r.id)).map((r) => (notesCleared(r as never, noteIdx()) ? r : (({ notes: _n, ...rest }) => rest)(r as typeof r & { notes?: unknown }))),
+      entities: full.entities.map((e) => ({ ...e, anchors: (e.anchors ?? []).filter((a) => !hiddenIds.has(a)), ...(Array.isArray((e as { notes?: unknown }).notes) ? { notes: ((e as { notes: { note?: unknown }[] }).notes).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, noteIdx()))) } : {}) })),
       corrections: full.corrections.filter((x) => {
         const c = x as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } };
         return ![spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record].some((i) => !!i && hiddenIds.has(i));
@@ -394,6 +404,34 @@ export function createMuseumServer(opts: ServeOptions) {
     const r = apply(dir, routed.git, who);
     if (r.ok) writeSealed(dir, routed.sealed);
     return r;
+  }
+
+  /**
+   * The notes S1 gate at the desk (Shuck, 2026-12-21 16:31 PT). A record that is, or would be, on the published site, whose notes mention a
+   * hidden record (its title or its words, sealed words included when the desk is unlocked) or a private value, is refused in the ruled
+   * words, never naming or quoting what matched. Only the owner at the laptop may publish anyway, and only by asking for it: the record then
+   * holds `note_override` for exactly these notes, with the time, and the audit log notes it by record id (no words). Any edit of the notes,
+   * or a change of visibility, voids an override and the scan runs again. Phones and the family can't override.
+   */
+  type Gate = { override: boolean; atLaptop: boolean; who: string; tier: string; republish?: boolean; preview?: boolean };
+  const visitorHidden = (x: Record<string, unknown>) => x.visibility === "private" || (x.visibility === undefined && x.status !== "verified" && x.status !== "not-held");
+  function gateRecord(after: Record<string, unknown>, g: Gate): Record<string, unknown> {
+    const r = { ...after };
+    const o = r.note_override as { notes?: unknown } | undefined;
+    if (g.republish || (o && o.notes !== notesPrint(r.notes))) delete r.note_override;
+    if (visitorHidden(r) || !Array.isArray(r.notes) || !r.notes.length) return r;
+    const recs = readMuseum(dir).records as unknown as Record<string, unknown>[];
+    const hidden = new Set(recs.filter((x) => String(x.id) !== String(r.id) && visitorHidden(x)).map((x) => String(x.id)));
+    const sealed = recs.filter((x) => hidden.has(String(x.id))).flatMap((x) => ((x as { sealedPassages?: { text: string }[] }).sealedPassages ?? []).map((p) => String(p.text)));
+    if (notesCleared(r, noteIndexOf(recs, hidden, sealed))) return r;
+    if (!g.override) throw new DeskError(409, NOTE_REFUSAL, { noteGate: true, record: String(r.id), ...(g.atLaptop ? { overrideLabel: NOTE_OVERRIDE_LABEL } : {}) });
+    if (!g.atLaptop) throw new DeskError(403, "Only the owner, at the laptop, can publish a note like this anyway.");
+    if (!g.preview && vaultExists(dir)) audit(dir, { who: g.who, tier: g.tier, action: "note-override", item: String(r.id) });
+    return { ...r, note_override: { notes: notesPrint(r.notes), at: new Date().toISOString() } };
+  }
+  /** The gate over a plan: every record it writes. */
+  function gated(plan: Plan, g: Gate): Plan {
+    return { ...plan, writes: plan.writes.map((w) => (!w.delete && w.after !== undefined && /^src\/model\/records\/[^/]+\.json$/.test(w.path) ? { ...w, after: body(gateRecord(JSON.parse(w.after), g)) } : w)) };
   }
 
   /** OCR an older version left in item records in the clear is sealed out of them (no key needed), committed, and noted in the audit log: no values. */
@@ -1317,6 +1355,8 @@ export function createMuseumServer(opts: ServeOptions) {
 
     const b = method === "POST" ? await readJson(req) : {};
     const preview = b.preview === true;
+    /** The notes gate for this request: the owner's explicit "publish anyway" is `noteOverride: true`, never a default. */
+    const noteGate = (): Gate => ({ override: b.noteOverride === true, atLaptop: atLaptop(req, token, tier), who, tier, preview });
     // No write reaches a record the session may not open (overseer gate recheck M8): a stub is read-only, and an id is no way round the owner's choice.
     // A photograph a phone adds to its own new item (ingest, by the owner tier) is the one thing a session does to a record it can't read.
     // The exception has an edge: a back added to a private item is for one this session itself photographed, never one named by its id (retest finding 2).
@@ -1455,9 +1495,14 @@ export function createMuseumServer(opts: ServeOptions) {
             }
             try {
               if (path === "pair") pair(dir, str(b.id, "the item"), str(b.into, "the item it joins"), desk.key(token));
-              else setVisibility(dir, str(b.id, "the item"), str(b.visibility, "private, public or public-no-value"), desk.key(token));
+              else {
+                setVisibility(dir, str(b.id, "the item"), str(b.visibility, "private, public or public-no-value"), desk.key(token));
+                const f = join(dir, "src/model/records", `${str(b.id, "the item")}.json`);
+                if (existsSync(f)) writeFileSync(f, body(gateRecord(JSON.parse(readFileSync(f, "utf8")), { ...noteGate(), republish: true })));
+              }
             } catch (e) {
               G.discard(dir);
+              if (e instanceof DeskError) throw e;
               throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message);
             }
             return settle(dir, path === "pair" ? `Pair ${b.id} into ${b.into}` : `Show ${b.id} as ${b.visibility}`, who);
@@ -1472,16 +1517,21 @@ export function createMuseumServer(opts: ServeOptions) {
             try {
               for (const id of ids) {
                 if (!/^[\w.-]+$/.test(id)) throw new Error(`${id} isn't a record.`);
-                if (itemsIn(dir).some((r) => r.id === id)) { setVisibility(dir, id, v, desk.key(token)); continue; }
+                if (itemsIn(dir).some((r) => r.id === id)) {
+                  setVisibility(dir, id, v, desk.key(token));
+                  const f = join(dir, "src/model/records", `${id}.json`);
+                  if (existsSync(f)) writeFileSync(f, body(gateRecord(JSON.parse(readFileSync(f, "utf8")), { ...noteGate(), republish: true })));
+                  continue;
+                }
                 // A record that is not a photographed item (a hand-made museum's): its own file says it.
                 const file = join(dir, "src/model/records", `${id}.json`);
                 if (!existsSync(file)) throw new Error(`${id} isn't a record.`);
                 if (!["private", "public", "public-no-value"].includes(v)) throw new Error("Visibility is private, public or public-no-value.");
                 const rec = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
                 rec.visibility = v;
-                writeFileSync(file, JSON.stringify(rec, null, 2) + "\n");
+                writeFileSync(file, body(gateRecord(rec, { ...noteGate(), republish: true })));
               }
-            } catch (e) { G.discard(dir); throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message); }
+            } catch (e) { G.discard(dir); if (e instanceof DeskError) throw e; throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message); }
             return settle(dir, `Show ${ids.length} record${ids.length === 1 ? "" : "s"} as ${v}`, who);
           }
           case "triage-revert": {
@@ -1563,10 +1613,10 @@ export function createMuseumServer(opts: ServeOptions) {
           }
           case "status":
             needMuseum();
-            return planned(planStatus(dir, str(b.id, "the record"), b.status === "verified" ? "verified" : "unverified", str(b.note, "a note")), preview, who);
+            return planned(gated(planStatus(dir, str(b.id, "the record"), b.status === "verified" ? "verified" : "unverified", str(b.note, "a note")), noteGate()), preview, who);
           case "note":
             needMuseum();
-            return planned(planNote(dir, str(b.id, "the record"), str(b.note, "a note")), preview, who);
+            return planned(gated(planNote(dir, str(b.id, "the record"), str(b.note, "a note")), noteGate()), preview, who);
           case "save": {
             needMuseum();
             const data = (b.data ?? {}) as Record<string, unknown>;
@@ -1578,7 +1628,7 @@ export function createMuseumServer(opts: ServeOptions) {
               : b.collection === "corrections" ? planProposeText(dir, data, who)
               : undefined;
             if (!plan) throw new DeskError(400, "Records, entities, questions, evidence or corrections.");
-            return planned(plan, preview, who);
+            return planned(gated(plan, noteGate()), preview, who);
           }
           case "apply":
             needMuseum();
@@ -1751,7 +1801,7 @@ export function createMuseumServer(opts: ServeOptions) {
       return serveFile(res, root, rel, policy);
     } catch (e) {
       const err = e as DeskError;
-      if (!res.headersSent) send(res, err.status ?? 500, { ok: false, refusal: err.message });
+      if (!res.headersSent) send(res, err.status ?? 500, { ...(e instanceof DeskError ? err.extra : undefined), ok: false, refusal: err.message });
       if (!(e instanceof DeskError) && !opts.quiet) console.error(e);
     }
   };

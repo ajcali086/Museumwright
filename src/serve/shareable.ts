@@ -12,6 +12,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hiddenFiles, withheld } from "./withheld.ts";
+import { noteIndex, notesCleared, overlaps, recordTexts } from "../notescan.ts";
 
 type J = unknown;
 
@@ -104,6 +105,35 @@ export function shareableArchive(dir: string, committed: (into: string) => void)
         return "";
       }
     }).filter(Boolean));
+    // The notes S1 gate (Shuck, 2026-12-21): phones and family get cleared notes only, as visitors do. Judged against the hidden records'
+    // words (read here, before their files go) and any private value a record carries.
+    const rows = (rel: string) => { try { return readdirSync(join(at, rel)).filter((f) => f.endsWith(".json")).map((f) => ({ f: `${rel}/${f}`, r: JSON.parse(readFileSync(join(at, rel, f), "utf8")) as Record<string, unknown> })); } catch { return []; } };
+    const recs = rows("src/model/records");
+    const hiddenRecs = recs.filter((x) => hidden.has(String(x.r.id)));
+    const notes = noteIndex({ titles: hiddenRecs.map((x) => String(x.r.title ?? "")), texts: [...hiddenRecs.flatMap((x) => recordTexts(x.r)), ...recs.flatMap((x) => recordTexts({ x: x.r.private }))] });
+    for (const { f, r } of recs) {
+      if (hidden.has(String(r.id))) continue;
+      if (!notesCleared(r, notes)) { const { notes: _n, note_override: _o, ...rest } = r; writeFileSync(join(at, f), JSON.stringify(rest, null, 2) + "\n"); }
+      else if (r.note_override) { const { note_override: _o, ...rest } = r; writeFileSync(join(at, f), JSON.stringify(rest, null, 2) + "\n"); }
+    }
+    for (const { f, r } of rows("src/model/entities")) {
+      if (!Array.isArray(r.notes)) continue;
+      const kept = (r.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, notes)));
+      if (kept.length !== r.notes.length) writeFileSync(join(at, f), JSON.stringify({ ...r, notes: kept }, null, 2) + "\n");
+    }
+    // The finding itself: Markdown and other plain text the owner keeps in the museum isn't JSON, so the scrub below can't read it. A text
+    // file that mentions a hidden record, or a private value, is left out of the copy whole.
+    for (const f of walk(at).filter((p) => !p.endsWith(".json"))) {
+      try {
+        const st = statSync(join(at, f));
+        if (st.size > 8 << 20) continue;
+        const b = readFileSync(join(at, f));
+        if (b.subarray(0, 8192).includes(0)) continue; // not text: a photograph, a font
+        if (overlaps(b.toString("utf8"), notes)) rmSync(join(at, f), { force: true });
+      } catch {
+        // unreadable: left as committed
+      }
+    }
     // A hidden record's own file goes with it (MW-OVS-018): only its JSON was left out before.
     for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..")) rmSync(join(at, f), { force: true });
     if (hidden.size) {

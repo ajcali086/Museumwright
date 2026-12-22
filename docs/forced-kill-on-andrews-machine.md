@@ -32,7 +32,7 @@ The report's labels read: data SYNTHETIC, CPU REAL (your machine).
    ```
 2. Run it. It takes a few minutes. One line (in Windows PowerShell, use `${PWD}` in place of `$PWD`):
    ```
-   docker run --rm --cpus=4 --memory=8g --memory-swap=8g -v "$PWD":/src:ro -v "$PWD/fk-out":/out node:22 bash -c "tar -C /src --exclude=./node_modules -cf - . | tar -C /mw -xf - && cd /mw && npm ci --no-audit --no-fund && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/stress/forced-kill.ts --out /out/forced-kill.json 2>&1 | tee /out/forced-kill.log"
+   docker run --rm --cpus=4 --memory=8g --memory-swap=8g -v "$PWD":/src:ro -v "$PWD/fk-out":/out node:22 bash -c "mkdir -p /mw && tar -C /src --exclude=./node_modules -cf - . | tar -C /mw -xf - && cd /mw && npm ci --no-audit --no-fund && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/stress/forced-kill.ts --out /out/forced-kill.json 2>&1 | tee /out/forced-kill.log"
    ```
    - **If `npm ci` fails inside Docker** (a network or proxy problem): run `npm ci` once on the machine itself, in the `Museumwright` folder, then use this line instead:
      ```

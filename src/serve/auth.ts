@@ -286,8 +286,11 @@ export class Desk {
 /** A refusal the desk shows as it is: a status and a sentence. */
 export class DeskError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** More for the desk's page to act on (never private words): the notes gate's `noteGate`, say. */
+  extra?: Record<string, unknown>;
+  constructor(status: number, message: string, extra?: Record<string, unknown>) {
     super(message);
     this.status = status;
+    this.extra = extra;
   }
 }

@@ -55,6 +55,8 @@ async function call(path, body, { method = body === undefined ? "GET" : "POST", 
     return { status: 0, ok: false, refusal: slow ? `Museumwright did not answer in ${Math.round(timeoutMs / 1000)} seconds. It may be busy, or its window may have closed: check that the program is still running, then try again. If this was a change, look before you repeat it.` : "Museumwright could not be reached. Check that the program is still running on this computer, then try again." };
   }
   const data = await res.json().catch(() => ({ ok: false, refusal: `The server answered ${res.status}.` }));
+  // The notes gate (Shuck, 2026-12-21): remember what was asked, so the owner's explicit "publish anyway" can ask it again with the override.
+  if (data?.noteGate && method !== "GET") data.retry = { path, body: { ...(body ?? {}), preview: false, noteOverride: true } };
   // Signed out underneath (a restart, an expired session): back to the gate.
   if (res.status === 401 && path !== "state") {
     S = null;
@@ -70,6 +72,14 @@ function say(result) {
     notice.textContent = result.refusal ?? "That didn't work.";
     // A refusal that points at the tools update has nowhere to go from here: put the way there in the notice.
     if (/publishing tools are older/.test(notice.textContent)) notice.append(" ", h("a", { href: "#/both-stand" }, "Update them now"));
+    // Only offered to the owner at the laptop (the box sends the label only then); never a default, and logged by the box.
+    if (result.noteGate && result.overrideLabel && result.retry) notice.append(" ", h("button", { type: "button", class: "danger", id: "note-override", onclick: async (e) => {
+      const done = busy(e.currentTarget, "Publishing…");
+      const r = await call(result.retry.path, result.retry.body);
+      done();
+      say(r);
+      if (r.ok !== false && !r.refusal) await refresh(false);
+    } }, result.overrideLabel));
   } else {
     notice.className = "ok";
     notice.textContent = [result.summary, result.commit ? `committed ${result.commit}` : ""].filter(Boolean).join(" · ") || "Done.";
