@@ -14,7 +14,7 @@ import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 import { migrateOcr, ocrSpansOf, readOcr } from "../src/ocrstore.ts";
 import { createVault, unlockOwner } from "../src/vault.ts";
-import { freshMuseum, jsonIn, MW, mw, run, stubModel, tmp } from "./helpers.ts";
+import { claimedIds, freshMuseum, jsonIn, MW, mw, run, stubModel, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
 const MARK = "ZQCERT7741";
@@ -166,14 +166,15 @@ describe("sealed OCR at the desk: tiers, leaks, audit, backup", () => {
 
   it("probe 3: the planted words are nowhere in public/, cite.json, the slice, the repo tree or history: private, shown, public-no-value, and show-then-hide", async () => {
     sweep("private");
+    const item = claimedIds(dir)[0]; // the one item added
     for (const v of ["public", "public-no-value", "private"]) {
-      const r = await owner.req("visibility", { id: "r-0001", visibility: v });
+      const r = await owner.req("visibility", { id: item, visibility: v });
       assert.equal(r.status, 200, JSON.stringify(r.body));
       sweep(v === "private" ? "show-then-hide" : v);
       assert.ok(!slice().includes(MARK));
-      if (v === "public") assert.ok(slice().includes("r-0001"), "the item is shown");
+      if (v === "public") assert.ok(slice().includes(item), "the item is shown");
     }
-    assert.ok(!slice().includes("r-0001"), "hidden again");
+    assert.ok(!slice().includes(item), "hidden again");
   });
 
   it("probe 7: the audit log records that the words were opened, by kind and tier, and holds no value", async () => {

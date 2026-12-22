@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { box, client, type Box } from "./admin/box.ts";
+import { box, client, handleIn, type Box } from "./admin/box.ts";
 import { freshMuseum, tmp } from "./helpers.ts";
 import { readAudit, audit } from "../src/vault.ts";
 
@@ -52,7 +52,8 @@ describe("retest findings 1, 2 and 4", () => {
     try {
       const away = JSON.stringify((await owner.req("state")).body.links);
       assert.ok(!away.includes("ZXQ-LINK-BASIS") && !away.includes("r-0002"), away);
-      assert.ok(away.includes("ln-001"), "the public link is still there");
+      // Away from the laptop a link is named by its handle, not its ID (Andrew, 2026-12-21: evidence and links too).
+      assert.ok(away.includes(await handleIn(b, "ln-001")) && !away.includes("ln-001"), "the public link is still there, by its handle");
     } finally { atLaptop = true; }
   });
 

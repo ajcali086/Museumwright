@@ -16,7 +16,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { commit, devServer, executablePath, noBrowser } from "./admin/browser.ts";
 import { githubStub } from "./admin/github.ts";
 import { angiePage } from "./fixtures/angie/page.ts";
-import { freshMuseum, mw, serve, stubModel } from "./helpers.ts";
+import { freshMuseum, mw, serve, stubModel, claimedIds } from "./helpers.ts";
 
 const SVELTIA = fileURLToPath(new URL("../node_modules/@sveltia/cms/dist/", import.meta.url));
 const pinned = (dir: string) => /vendor\/sveltia-cms-([\d.]+)\.js/.exec(readFileSync(join(dir, "public/admin/index.html"), "utf8"))![1];
@@ -106,10 +106,11 @@ describe("/admin, opened in Chromium", { skip: noBrowser }, () => {
     // The pulled records are unverified, so off the visitor view: the editor's lists (visitor-safe, Andrew 2026-12-21) don't carry their
     // words, and a proposal shows the span it names, not the caption beside it.
     const listed = await o.text();
-    assert.match(listed, /name · r-0001#p\d+ · proposed · (Watts Towers|Virginia Sullivan|Martinez Daily Standard)/);
-    assert.doesNotMatch(listed, /r-0001#p\d+ — /, "no unverified record's words in the editor's lists");
+    const [post, , plate2] = claimedIds(dir); // the page's text, then its plates, in the order the pull claimed them
+    assert.match(listed, new RegExp(`name · ${post}#p\\d+ · proposed · (Watts Towers|Virginia Sullivan|Martinez Daily Standard)`));
+    assert.doesNotMatch(listed, new RegExp(`${post}#p\\d+ — `), "no unverified record's words in the editor's lists");
 
-    await o.page.goto(`${url}admin/#/collections/records/entries/r-0003`);
+    await o.page.goto(`${url}admin/#/collections/records/entries/${plate2}`);
     await o.page.getByText("Caption (verbatim)").first().waitFor({ timeout: 15_000 });
     const captions = await o.page.locator("textarea").evaluateAll((els) => els.map((e) => (e as HTMLTextAreaElement).value));
     assert.ok(captions.includes(fx.captions[1]), `the editor shows the caption verbatim: ${JSON.stringify(captions)}`);

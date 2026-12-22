@@ -65,7 +65,7 @@ describe("the collector's screen, in Chromium", { skip: noBrowser }, () => {
     copyFileSync(new URL("./fixtures/angie/plate-01.jpg", import.meta.url), join(front, "front.jpg"));
     copyFileSync(new URL("./fixtures/angie/plate-02.jpg", import.meta.url), join(front, "back.jpg"));
     await page.locator('input[type=file]:not([capture]):not([webkitdirectory])').first().setInputFiles(join(front, "front.jpg"));
-    const card = page.locator('[data-item="r-0001"]');
+    const card = page.locator("[data-item]").first(); // the one draft (its ID random)
     await card.waitFor();
     assert.match((await card.textContent()) ?? "", /private draft/);
     assert.equal(await card.locator(".chip-card").count(), 3);

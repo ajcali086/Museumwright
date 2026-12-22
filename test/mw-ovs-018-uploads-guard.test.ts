@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -90,8 +90,15 @@ describe("MW-OVS-018 the box and the shareable copy keep a hidden record's files
   });
 
   it("the shareable copy leaves the hidden files out and keeps the shown one", () => {
-    for (const f of ["r-0002.txt", "r-0002-1.jpg", "will-scan.txt"]) for (const u of ["media/uploads", "public/images/uploads"]) assert.ok(!existsSync(join(copy, u, f)), `${u}/${f}`);
-    assert.ok(existsSync(join(copy, "media/uploads/r-0001.txt")));
+    // The copy renames every ID (Shuck, 2026-12-21), so the files are told apart by what they hold, not by name.
+    for (const u of ["media/uploads", "public/images/uploads"]) {
+      const there = existsSync(join(copy, u)) ? readdirSync(join(copy, u)) : [];
+      const held = there.map((f) => readFileSync(join(copy, u, f), "utf8")).filter((t) => /HELD-FILE|HELD-SECOND|PRIVATE-FILE/.test(t));
+      assert.deepEqual(held, [], `${u}: a hidden record's file is in the copy`);
+    }
+    const kept = readdirSync(join(copy, "media/uploads")).filter((f) => f !== ".gitkeep");
+    assert.deepEqual(kept.map((f) => readFileSync(join(copy, "media/uploads", f), "utf8")), ["SHOWN-FILE\n"]);
+    assert.match(kept[0], /^r-[0-9a-z]{10}\.txt$/, "renamed, no sequential ID");
   });
 
   // MW-OVS-022 keeps the hidden list between requests: it must still follow a record the owner hides (run last; it changes the fixture).

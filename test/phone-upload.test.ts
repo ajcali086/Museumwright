@@ -89,7 +89,8 @@ describe("uploading from a paired phone, in Chromium", { skip: noBrowser }, () =
     await phone.getByRole("heading", { name: "Saved as a private draft" }).waitFor({ timeout: 20000 });
     await shot(phone, "phone-saved");
     await phone.locator("#camera-back").setInputFiles(fixture("plate-02.jpg"));
-    await phone.getByText(/Added to r-/).waitFor({ timeout: 20000 });
+    // Away from the laptop the item is named by its handle, even the one just made (MW-OVS-038: every ID-shaped token goes out as a handle).
+    await phone.getByText(/Added to h-[0-9a-z]{10}/).waitFor({ timeout: 20000 });
     // The notice shows before the screen redraws: wait for the prompt to go rather than count it once.
     await phone.getByRole("heading", { name: "Saved as a private draft" }).waitFor({ state: "detached", timeout: 10000 });
     await shot(phone, "phone-collection");

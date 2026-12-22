@@ -5,11 +5,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { angiePage } from "./fixtures/angie/page.ts";
-import { MW, mw, serve, stubModel, tmp } from "./helpers.ts";
+import { MW, mw, serve, stubModel, tmp, claimedIds } from "./helpers.ts";
 
 const git = (dir: string, ...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
 const NO_MODEL = { MW_MODEL_URL: "http://127.0.0.1:9" };
@@ -74,7 +74,9 @@ describe("the shell", () => {
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /propose: .* names noticed/);
     assert.match(r.out, /✓ The museum's check passes\.\n✓ Committed [0-9a-f]+: Pull /);
-    assert.ok(readFileSync(join(museum, "src/data/corrections/c-0001.json"), "utf8").includes('"proposed"'));
+    const first = claimedIds(museum, "c-")[0] ?? readdirSync(join(museum, "src/data/corrections")).filter((f) => f.endsWith(".json")).sort()[0]?.replace(/\.json$/, "");
+    assert.match(first, /^c-[0-9a-z]{8}$/, "a proposal's ID is random too (Andrew, 2026-12-21)");
+    assert.ok(readFileSync(join(museum, `src/data/corrections/${first}.json`), "utf8").includes('"proposed"'));
     assert.equal(git(museum, "status", "--porcelain"), "");
   });
 

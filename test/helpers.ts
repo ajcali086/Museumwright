@@ -138,3 +138,20 @@ export async function showAllVia(c: { req: (path: string, body?: unknown) => Pro
   const ids = recs.filter((r) => r.visibility === undefined).map((r) => r.id);
   if (ids.length) return (await c.req("visibility-many", { ids, visibility: "public" })).body;
 }
+
+/**
+ * New IDs are random (Shuck, 2026-12-21, 17:36), so a test no longer knows a pulled record as r-0001. A pull claims its inputs in
+ * order, and meta/sequences.json keeps the claims in that order: the nth record or proposal a pull made is claimedIds(dir, "r-")[n - 1].
+ */
+export function claimedIds(dir: string, prefix: "r-" | "c-" = "r-"): string[] {
+  const seq = JSON.parse(readFileSync(join(dir, "meta/sequences.json"), "utf8")) as { claims: Record<string, string> };
+  return Object.values(seq.claims).filter((id) => id.startsWith(prefix));
+}
+
+/** The ID of the one record whose file mentions `needle` (a photograph's name, a title): how a test finds a record now that IDs are random. */
+export function recordWith(dir: string, needle: string): string {
+  const folder = join(dir, "src/model/records");
+  const hits = readdirSync(folder).filter((f) => f.endsWith(".json") && readFileSync(join(folder, f), "utf8").includes(needle));
+  if (hits.length !== 1) throw new Error(`recordWith ${needle}: ${hits.length} records`);
+  return hits[0].slice(0, -5);
+}

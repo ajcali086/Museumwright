@@ -113,7 +113,8 @@ describe("what rides the repository and the export", () => {
     assert.ok(full.includes("unrel.json") && full.includes("r-0002.json"), "the owner's own copy is whole");
     const shareable = (await listing(owner, "?shareable=1")).join("\n");
     assert.ok(!/ZXQ-|unrel\.json|r-0002\.json/.test(shareable), "the shareable copy still holds something private");
-    assert.ok(shareable.includes("pub.json") && shareable.includes("r-0001.json"), "and still holds what is public");
+    // The copy renames every record ID (Shuck, 2026-12-21): the public record is there under its handle-shaped name.
+    assert.ok(shareable.includes("pub.json") && /records\/r-[0-9a-z]{10}\.json/.test(shareable), "and still holds what is public");
     const op = client(b.url);
     assert.equal((await op.req("login", { passcode: "operator passcode ok", name: "Op" })).status, 200);
     assert.ok(!/ZXQ-|unrel\.json|r-0002\.json/.test((await listing(op)).join("\n")), "an operator's export holds something private");

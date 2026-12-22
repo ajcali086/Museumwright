@@ -11,7 +11,7 @@ import { after, before, describe, it } from "node:test";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { devServer, executablePath, noBrowser } from "./admin/browser.ts";
 import { angiePage } from "./fixtures/angie/page.ts";
-import { freshMuseum, jsonIn, mw, serve, showAll, stubModel } from "./helpers.ts";
+import { freshMuseum, jsonIn, mw, serve, showAll, stubModel, claimedIds } from "./helpers.ts";
 
 describe("the viewer, opened in Chromium", { skip: noBrowser }, () => {
   let browser: Browser;
@@ -58,6 +58,8 @@ describe("the viewer, opened in Chromium", { skip: noBrowser }, () => {
     let url: string;
     let dir: string;
     let queue: { id: string; proposed_text: string }[];
+    // IDs are random (Shuck, 2026-12-21): read in the order the pull claimed them (the document, then its plates).
+    let ids: string[] = [];
 
     before(async () => {
       const routes = new Map<string, { type: string; body: Uint8Array | string }>([["/post/angie", { type: "text/html", body: fx.html }]]);
@@ -68,10 +70,11 @@ describe("the viewer, opened in Chromium", { skip: noBrowser }, () => {
       dir = freshMuseum("viewer-pulled");
       const pulled = await mw(["pull", `${site.url}/post/angie`, "--propose", "--model-url", model.url, "--museum", dir]);
       assert.equal(pulled.code, 0, pulled.out);
+      ids = claimedIds(dir);
       showAll(dir); // a pulled page is unverified: the owner decides to show it
       queue = jsonIn(join(dir, "src/data/corrections"));
       assert.ok(queue.length > 0);
-      writeFileSync(join(dir, "src/model/entities/watts-towers.json"), JSON.stringify({ id: "0a1b2c3d", slug: "watts-towers", kind: "place", label: "Watts Towers", anchors: ["r-0001"] }, null, 2));
+      writeFileSync(join(dir, "src/model/entities/watts-towers.json"), JSON.stringify({ id: "0a1b2c3d", slug: "watts-towers", kind: "place", label: "Watts Towers", anchors: [ids[0]] }, null, 2));
       // A hand-made record whose words look like markup: they must stay words.
       writeFileSync(join(dir, "src/model/records/hostile.json"), JSON.stringify({ id: "hostile", kind: "object", title: '<img src=x onerror="window.pwned=1">', caption: "<script>window.pwned=2</script>", held: false, status: "not-held", media: [] }, null, 2));
       const built = await devServer(dir);
@@ -90,7 +93,7 @@ describe("the viewer, opened in Chromium", { skip: noBrowser }, () => {
 
     it("shows the document's text with each plate after the passage it follows, captions verbatim", async () => {
       const page = await open(url);
-      await go(page, "#/records/r-0001");
+      await go(page, `#/records/${ids[0]}`);
       const passages = await page.locator("main p.passage").allInnerTexts();
       assert.deepEqual(passages, fx.paragraphs.slice(1), "every passage but the title, which is the heading");
       const captions = (await page.locator("main figure.plate figcaption").allInnerTexts()).map((c) => c.split("\n")[0]);
@@ -104,12 +107,12 @@ describe("the viewer, opened in Chromium", { skip: noBrowser }, () => {
           return [f.id, el?.id ?? ""];
         }),
       );
-      assert.deepEqual(placed, records.map((r) => [r.id, r.follows ? `r-0001-${r.follows}` : ""]));
+      assert.deepEqual(placed, records.map((r) => [r.id, r.follows ? `${ids[0]}-${r.follows}` : ""]));
     });
 
     it("opens a plate with its image, caption and source", async () => {
       const page = await open(url);
-      await go(page, "#/records/r-0003");
+      await go(page, `#/records/${ids[2]}`);
       const img = page.locator("main figure.plate img");
       await img.waitFor();
       assert.ok(await img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0), "the held file loads");
@@ -123,7 +126,7 @@ describe("the viewer, opened in Chromium", { skip: noBrowser }, () => {
       const page = await open(url);
       await go(page, "#/entities/watts-towers");
       assert.match(await text(page), /PLACE\s+Watts Towers[\s\S]*Records that name it/i);
-      await go(page, "#/records/r-0001");
+      await go(page, `#/records/${ids[0]}`);
       assert.match(await text(page), /Names it\s+Watts Towers/);
     });
 
@@ -137,7 +140,7 @@ describe("the viewer, opened in Chromium", { skip: noBrowser }, () => {
 
     it("never shows the queue, on any page", async () => {
       const page = await open(url);
-      const pages = ["#/", "#/records/r-0001", "#/records/r-0003", "#/records/r-0011", "#/entities", "#/entities/watts-towers", "#/questions", "#/evidence"];
+      const pages = ["#/", `#/records/${ids[0]}`, `#/records/${ids[2]}`, `#/records/${ids[10]}`, "#/entities", "#/entities/watts-towers", "#/questions", "#/evidence"];
       for (const hash of pages) {
         await go(page, hash);
         const body = await page.locator("body").innerText();
@@ -151,7 +154,7 @@ describe("the viewer, opened in Chromium", { skip: noBrowser }, () => {
 
     it("fits a phone: no sideways scroll", async () => {
       const page = await open(url, 375);
-      for (const hash of ["#/", "#/records/r-0001", "#/records/r-0003"]) {
+      for (const hash of ["#/", `#/records/${ids[0]}`, `#/records/${ids[2]}`]) {
         await go(page, hash);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, hash);
       }

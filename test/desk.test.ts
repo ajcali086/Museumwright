@@ -13,7 +13,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { createMuseumServer } from "../src/serve/server.ts";
 import { executablePath, noBrowser } from "./admin/browser.ts";
 import { angiePage } from "./fixtures/angie/page.ts";
-import { serve, stubModel, tmp } from "./helpers.ts";
+import { claimedIds, serve, stubModel, tmp } from "./helpers.ts";
 
 describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
   let browser: Browser;
@@ -188,7 +188,8 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
     await page.locator("#notice.ok").waitFor({ timeout: 30_000 });
     await nav(/Records/).click();
     await page.getByRole("heading", { name: /^Records/ }).waitFor();
-    await page.getByRole("link", { name: "r-0012" }).click();
+    // The photograph is the last record claimed (its ID random, so read from the claims, not assumed to be the twelfth).
+    await page.getByRole("link", { name: claimedIds(join(root, "museum")).at(-1)! }).click();
     await page.getByRole("heading", { name: "plate-07.jpg" }).waitFor();
     assert.match(await page.locator("main").innerText(), /plate-07\.jpg[\s\S]*Andrew: The garden, from the porch\./);
   });
@@ -201,7 +202,7 @@ describe("the desk, in Chromium, from nothing", { skip: noBrowser }, () => {
     await visitor.goto(`${url}/#/entities`);
     await visitor.getByRole("link", { name: "Watts Towers" }).waitFor();
     const text = await visitor.locator("body").innerText();
-    assert.ok(!/\bproposed\b|c-000\d/.test(text));
+    assert.ok(!/\bproposed\b|c-000\d|\bc-[0-9a-z]{8}\b/.test(text));
     assert.equal((await visitor.request.get(`${url}/desk/api/state`)).status(), 401, "a visitor has no way into the desk");
     await visitor.close();
   });

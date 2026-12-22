@@ -14,7 +14,7 @@ import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 import { createVault, unlockOwner } from "../src/vault.ts";
 import { ocrSpansOf, readOcr } from "../src/ocrstore.ts";
-import { freshMuseum, jsonIn, mw, run, stubModel, tmp } from "./helpers.ts";
+import { freshMuseum, jsonIn, mw, run, stubModel, tmp, claimedIds } from "./helpers.ts";
 
 const CARD = "1952 TOPPS MICKEY MANTLE No. 311 PSA 7 NM Cert 12345678";
 const write = (dir: string, path: string, data: unknown) => writeFileSync(join(dir, path), JSON.stringify(data, null, 2) + "\n");
@@ -80,7 +80,7 @@ describe("OCR spans and field proposals", () => {
     assert.deepEqual(got, [["grader", "grader: PSA"], ["player", "player: MICKEY MANTLE"], ["year", "year: 1952"]]);
     for (const c of queue()) {
       assert.equal(c.status, "proposed");
-      assert.equal(c.cites[0].span, "r-0001#ocr");
+      assert.equal(c.cites[0].span, `${claimedIds(dir)[0]}#ocr`); // the one item added
       assert.equal(c.field.subtype, "card");
     }
     assert.match(out.out, /dropped by the span rule/);
@@ -107,7 +107,7 @@ describe("OCR spans and field proposals", () => {
       const year = queue().find((x) => x.field.name === "year");
       const r = await c.req("keep", { id: year.id });
       assert.equal(r.status, 200, JSON.stringify(r.body));
-      const rec = jsonIn(join(dir, "src/model/records")).find((x) => x.id === "r-0001");
+      const rec = jsonIn(join(dir, "src/model/records")).find((x) => x.id === claimedIds(dir)[0]);
       assert.equal(rec.subtype, "card");
       assert.deepEqual(rec.fields, { year: 1952 });
       assert.equal(run(dir, "scripts/check-model.ts").code, 0, run(dir, "scripts/check-model.ts").out);

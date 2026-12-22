@@ -71,8 +71,9 @@ describe("the owner's desk, in Chromium", { skip: noBrowser }, () => {
     const up = tmp("rdesk-up");
     copyFileSync(new URL("./fixtures/angie/plate-01.jpg", import.meta.url), join(up, "front.jpg"));
     await page.locator("input[type=file]:not([capture]):not([webkitdirectory])").first().setInputFiles(join(up, "front.jpg"));
-    const card = page.locator('[data-item="r-0001"]');
+    const card = page.locator("[data-item]").first(); // the one item (its ID random)
     await card.waitFor();
+    const itemId = await card.getAttribute("data-item");
     await page.getByRole("heading", { name: /Needs your eye \(1\)/ }).waitFor();
     assert.match((await card.textContent()) ?? "", /read in 1 place: check it/);
     await shot("1-collection");
@@ -87,7 +88,7 @@ describe("the owner's desk, in Chromium", { skip: noBrowser }, () => {
     await page.getByRole("button", { name: "Add" }).click();
     await page.getByRole("heading", { name: "Fireproof safe" }).waitFor();
 
-    await page.goto(`${b.url}/desk/#/item/r-0001`);
+    await page.goto(`${b.url}/desk/#/item/${itemId}`);
     await page.getByRole("heading", { name: "Private register" }).waitFor();
     await page.getByLabel("Purchase price").fill("48000");
     await page.getByLabel("Purchase price").blur();
@@ -105,7 +106,7 @@ describe("the owner's desk, in Chromium", { skip: noBrowser }, () => {
     let said = "";
     page.once("dialog", (d) => { said = d.message(); void d.accept(); });
     await card.getByLabel("Visibility").selectOption("public");
-    await page.waitForFunction(() => document.querySelector('[data-item="r-0001"] .chip.good')?.textContent === "shown");
+    await page.waitForFunction(() => document.querySelector("[data-item] .chip.good")?.textContent === "shown");
     assert.match(said, /history keeps a copy/);
     assert.match(said, /Hiding it removes it from the site, not from history/);
     await shot("5-shown");

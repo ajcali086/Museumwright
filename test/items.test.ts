@@ -21,6 +21,7 @@ const fx = (n: string) => new Uint8Array(readFileSync(new URL(`./fixtures/angie/
 const write = (path: string, data: unknown) => writeFileSync(path, JSON.stringify(data, null, 2) + "\n");
 
 describe("the collector desk: items, chips, nothing public until shown", () => {
+  let first = "";
   let dir: string;
   let b: Box;
   let c: ReturnType<typeof client>;
@@ -72,19 +73,20 @@ describe("the collector desk: items, chips, nothing public until shown", () => {
     assert.equal(r.body.ok, true, JSON.stringify(r.body));
     assert.equal(items().length, 1);
     const item = items()[0];
+    first = item.id; // the first item: its ID random (Shuck, 2026-12-21), so read, not assumed
     assert.equal(item.visibility, "private");
-    assert.match(item.media[0], /^private\/media\/r-\d+\.jpg$/);
+    assert.match(item.media[0], /^private\/media\/r-[0-9a-z]{8}\.jpg$/);
     assert.equal(execFileSync("git", ["check-ignore", item.media[0]], { cwd: dir, encoding: "utf8" }).trim(), item.media[0]);
   });
 
   it("chips: only public fields, each cited, each read in one place so far", () => {
-    const got = proposals("r-0001").map((q) => q.field.name).sort();
+    const got = proposals(first).map((q) => q.field.name).sort();
     assert.deepEqual(got, ["grader", "player", "set", "year"]);
-    for (const q of proposals("r-0001")) assert.equal(new Set(q.cites.map((x: { span: string }) => x.span)).size, 1);
+    for (const q of proposals(first)) assert.equal(new Set(q.cites.map((x: { span: string }) => x.span)).size, 1);
   });
 
   it("the draft is not public: not in the slice, not in public/, and its file is served only to the signed-in desk", async () => {
-    assert.ok(!slice().includes("r-0001"), "the slice names the draft");
+    assert.ok(!slice().includes(first), "the slice names the draft");
     assert.ok(!slice().includes("MICKEY"), "the slice carries the label's words");
     assert.deepEqual(uploads(), [], "a photograph is in media/uploads");
     const path = items()[0].media[0];
@@ -105,40 +107,40 @@ describe("the collector desk: items, chips, nothing public until shown", () => {
   });
 
   it("the back attaches to the item; then a value read in two places says so, and only that is kept in bulk", async () => {
-    const r = await take("back.jpg", fx("plate-02.jpg"), { attach: "r-0001" });
+    const r = await take("back.jpg", fx("plate-02.jpg"), { attach: first });
     assert.equal(r.body.ok, true, JSON.stringify(r.body));
-    const item = items().find((x) => x.id === "r-0001");
+    const item = items().find((x) => x.id === first);
     assert.equal(items().length, 1);
     assert.equal(item.media.length, 2);
     assert.equal(item.passages, undefined, "OCR is not in the record");
     assert.deepEqual(ocrSpansOf(dir, item.source.input_hash).sort(), ["ocr", "ocr-2"]);
-    const places = Object.fromEntries(proposals("r-0001").map((q) => [q.field.name, new Set(q.cites.map((x: { span: string }) => x.span)).size]));
+    const places = Object.fromEntries(proposals(first).map((q) => [q.field.name, new Set(q.cites.map((x: { span: string }) => x.span)).size]));
     assert.deepEqual(places, { grader: 1, player: 1, set: 2, year: 2 });
     const kept = await c.req("keep-confirmed", {});
     assert.equal(kept.status, 200, JSON.stringify(kept.body));
-    assert.deepEqual(items().find((x) => x.id === "r-0001").fields, { set: "TOPPS", year: 1952 });
+    assert.deepEqual(items().find((x) => x.id === first).fields, { set: "TOPPS", year: 1952 });
   });
 
   it("edit and dismiss: the owner's word is written; a private field is refused; a dismissed chip is gone", async () => {
-    const edit = await c.req("edit-field", { id: "r-0001", name: "player", value: "Mickey Mantle" });
+    const edit = await c.req("edit-field", { id: first, name: "player", value: "Mickey Mantle" });
     assert.equal(edit.status, 200, JSON.stringify(edit.body));
     assert.equal(items()[0].fields.player, "Mickey Mantle");
-    assert.equal(proposals("r-0001").some((q) => q.field.name === "player"), false);
-    const secret = await c.req("edit-field", { id: "r-0001", name: "current_value", value: "48000" });
+    assert.equal(proposals(first).some((q) => q.field.name === "player"), false);
+    const secret = await c.req("edit-field", { id: first, name: "current_value", value: "48000" });
     assert.equal(secret.status, 422);
     assert.match(JSON.stringify(secret.body), /private/);
-    const grader = proposals("r-0001").find((q) => q.field.name === "grader");
+    const grader = proposals(first).find((q) => q.field.name === "grader");
     const gone = await c.req("decide", { ids: [grader.id], status: "rejected" });
     assert.equal(gone.status, 200, JSON.stringify(gone.body));
-    assert.equal(proposals("r-0001").length, 0);
+    assert.equal(proposals(first).length, 0);
   });
 
   it("pairing is one tap: another item's photograph joins this one, and the other is retired for good", async () => {
     const r = await take("second.jpg", fx("plate-03.jpg"));
     assert.equal(r.body.ok, true, JSON.stringify(r.body));
     assert.equal(items().length, 2);
-    const other = items().find((x) => x.id !== "r-0001")!.id;
-    const p = await c.req("pair", { id: other, into: "r-0001" });
+    const other = items().find((x) => x.id !== first)!.id;
+    const p = await c.req("pair", { id: other, into: first });
     assert.equal(p.status, 200, JSON.stringify(p.body));
     assert.equal(items().length, 1);
     assert.equal(items()[0].media.length, 3);
@@ -147,22 +149,22 @@ describe("the collector desk: items, chips, nothing public until shown", () => {
 
   it("showing the item publishes stripped copies and its public fields, and never a private field; hiding it takes them away", async () => {
     // A value the owner holds privately must never travel, even if it somehow lands in the record's `fields`.
-    const shown = await c.req("visibility", { id: "r-0001", visibility: "public" });
+    const shown = await c.req("visibility", { id: first, visibility: "public" });
     assert.equal(shown.status, 200, JSON.stringify(shown.body));
     assert.equal(uploads().length, 3);
-    assert.ok(slice().includes("r-0001"));
+    assert.ok(slice().includes(first));
     assert.ok(slice().includes("Mickey Mantle"));
     for (const word of ["12345678", "48000", "current_value", "cert_number", "purchase_price", "private/media"]) assert.ok(!slice().includes(word), `the slice carries ${word}`);
     const page = readFileSync(join(dir, "public/archive.html"), "utf8");
-    assert.ok(page.includes("Mickey Mantle") && page.includes("/images/uploads/r-0001-2.jpg"), "archive.html shows the item and its photographs");
+    assert.ok(page.includes("Mickey Mantle") && page.includes(`/images/uploads/${first}-2.jpg`), "archive.html shows the item and its photographs");
     for (const word of ["12345678", "48000", "private/media", "<script"]) assert.ok(!page.includes(word), `archive.html carries ${word}`);
     assert.ok(existsSync(join(dir, "public/archive.css")));
-    const noValue = await c.req("visibility", { id: "r-0001", visibility: "public-no-value" });
+    const noValue = await c.req("visibility", { id: first, visibility: "public-no-value" });
     assert.equal(noValue.status, 200);
-    const hidden = await c.req("visibility", { id: "r-0001", visibility: "private" });
+    const hidden = await c.req("visibility", { id: first, visibility: "private" });
     assert.equal(hidden.status, 200, JSON.stringify(hidden.body));
     assert.deepEqual(uploads(), []);
-    assert.ok(!slice().includes("r-0001"));
+    assert.ok(!slice().includes(first));
     assert.equal(existsSync(join(dir, "public/archive.html")), false, "hidden, the archive page goes with it");
     assert.ok(existsSync(join(dir, items()[0].media[0])), "the original stays");
     assert.equal(run(dir, "scripts/check-model.ts").code, 0);
@@ -170,7 +172,7 @@ describe("the collector desk: items, chips, nothing public until shown", () => {
 
   // Held files live in media/uploads (committed) since MW-OVS-018; public/images/uploads is the build's copy, which drops hidden files.
   it("the check refuses a private record whose photograph is in media/uploads, however it got there", () => {
-    const f = join(dir, "src/model/records/r-0001.json");
+    const f = join(dir, `src/model/records/${first}.json`);
     const was = readFileSync(f, "utf8");
     const rec = JSON.parse(was);
     mkdirSync(join(dir, "media/uploads"), { recursive: true });

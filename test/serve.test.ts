@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { settle } from "../src/serve/actions.ts";
 import { angiePage } from "./fixtures/angie/page.ts";
-import { serve, showAllVia, stubModel, tmp } from "./helpers.ts";
+import { serve, showAllVia, stubModel, tmp, claimedIds } from "./helpers.ts";
 import { box, client, type Box } from "./admin/box.ts";
 
 process.env.MW_NOW = "2026-10-04T12:00:00Z";
@@ -131,7 +131,8 @@ describe("mw serve", () => {
 
   it("refuses to keep a name its span doesn't contain, and the refusal names the span", async () => {
     // A bad proposal arriving from elsewhere (a hand edit, another tool), committed past the check.
-    const bad = { id: "c-9999", kind: "name", target: "r-0001#p3", proposed_text: "Josephine Bonaparte", entity_kind: "person", reason: "r", proposed_by: "elsewhere", date: "2026-10-04", status: "proposed" };
+    const P = claimedIds(b.dir)[0]; // the page's own text, first claimed
+    const bad = { id: "c-9999", kind: "name", target: `${P}#p3`, proposed_text: "Josephine Bonaparte", entity_kind: "person", reason: "r", proposed_by: "elsewhere", date: "2026-10-04", status: "proposed" };
     writeFileSync(join(b.dir, "src/data/corrections/c-9999.json"), JSON.stringify(bad, null, 2) + "\n");
     git(b.dir, "add", "-A");
     git(b.dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a bad proposal");
@@ -140,7 +141,7 @@ describe("mw serve", () => {
     assert.equal(s.check.ok, false, "the check sees it too");
     const r = await c.req("keep", { id: "c-9999", as: { mode: "new", label: "Josephine Bonaparte", kind: "person" } });
     assert.equal(r.status, 422);
-    assert.match(r.body.refusal, /the span r-0001#p3 doesn't contain it/);
+    assert.match(r.body.refusal, new RegExp(`the span ${P}#p3 doesn't contain it`));
     assert.ok(!existsSync(join(b.dir, "src/model/entities/josephine-bonaparte.json")));
     // Rejecting it is a decision the check still refuses (the span rule holds for any status), so nothing is kept.
     const rej = await c.req("decide", { ids: ["c-9999"], status: "rejected" });
@@ -155,7 +156,7 @@ describe("mw serve", () => {
     const q = s.queue.find((x: { proposed_text: string; status: string }) => x.proposed_text === "Virginia Sullivan" && x.status === "proposed");
     const r = await c.req("keep", { id: q.id, as: { mode: "new", label: "Virginia Calicura Sullivan", kind: "person" } });
     assert.equal(r.status, 422);
-    assert.match(r.body.refusal, /isn't how r-\d+ spells it/);
+    assert.match(r.body.refusal, /isn't how r-[0-9a-z]+ spells it/);
   });
 
   it("holds back a proposal: a decision, recorded; the public slice is unchanged", async () => {
@@ -171,10 +172,11 @@ describe("mw serve", () => {
   });
 
   it("changes a record's status only with a dated note", async () => {
-    assert.equal((await c.req("status", { id: "r-0003", status: "verified", note: " " })).status, 400);
-    const r = await c.req("status", { id: "r-0003", status: "verified", note: "The family's print, scanned at the museum." });
+    const plate2 = claimedIds(b.dir)[2];
+    assert.equal((await c.req("status", { id: plate2, status: "verified", note: " " })).status, 400);
+    const r = await c.req("status", { id: plate2, status: "verified", note: "The family's print, scanned at the museum." });
     assert.equal(r.body.ok, true, JSON.stringify(r.body));
-    const rec = json(join(b.dir, "src/model/records/r-0003.json"));
+    const rec = json(join(b.dir, `src/model/records/${plate2}.json`));
     assert.equal(rec.status, "verified");
     assert.deepEqual(rec.notes.at(-1), { date: "2026-10-04", note: "The family's print, scanned at the museum." });
   });
@@ -227,7 +229,7 @@ describe("mw serve", () => {
     writeFileSync(join(other, "src/model/museum.json"), JSON.stringify({ ...q, rights_holder: "Someone" }, null, 2) + "\n");
     git(other, "-c", "user.name=Sveltia", "-c", "user.email=s@s", "commit", "-qam", "Again");
     git(other, "push", "-q", "origin", "main");
-    await c.req("note", { id: "r-0002", note: "Meanwhile, on the box." });
+    await c.req("note", { id: claimedIds(b.dir)[1], note: "Meanwhile, on the box." });
     const pushRefused = await c.req("sync", { action: "push", exposureOk: true });
     assert.match(pushRefused.body.refusal, /GitHub has commits the box doesn't/);
     const pullRefused = await c.req("sync", { action: "pull" });

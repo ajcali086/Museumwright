@@ -8,9 +8,10 @@
  * Stand evidence that quoted a hidden record reads as the owner's decision. What it is judged against is the committed tree itself.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
 
 type J = unknown;
@@ -92,7 +93,7 @@ export function nameByShown(e: Record<string, J>, anchors: unknown[], shown: Map
 }
 
 /** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production). */
-export function shareableArchive(dir: string, committed: (into: string) => void): Buffer {
+export function shareableArchive(dir: string, committed: (into: string) => void, rename?: Table): Buffer {
   const at = mkdtempSync(join(tmpdir(), "mw-share-"));
   try {
     committed(at);
@@ -141,6 +142,43 @@ export function shareableArchive(dir: string, committed: (into: string) => void)
         const named = anchored && !lostAnchors ? nameByShown(clean as Record<string, J>, kept, shown) : clean;
         if (Array.isArray(clean) ? false : namesHidden(clean, hidden) || lostAnchors || !named) unlinkSync(join(at, f));
         else writeFileSync(join(at, f), JSON.stringify(named, null, 2) + "\n");
+      }
+    }
+    // No record or proposal keeps a sequential ID in the copy (Shuck, 2026-12-21, 17:36): each is renamed, in every text file and every
+    // file name, to its prefix and a keyed handle (handles.ts). The key that makes them never goes into the copy.
+    if (rename) {
+      for (const f of walk(at)) {
+        const bytes = readFileSync(join(at, f));
+        if (!bytes.subarray(0, 8192).includes(0)) {
+          const text = bytes.toString("utf8");
+          const out = rename.out(text);
+          if (out !== text) writeFileSync(join(at, f), out);
+        }
+        const moved = rename.out(f);
+        if (moved !== f) {
+          mkdirSync(dirname(join(at, moved)), { recursive: true });
+          renameSync(join(at, f), join(at, moved));
+        }
+      }
+    }
+    // The next ID, less the records in the copy, would be the private count (the phone count finding, 2026-12-21). The copy's counters
+    // start after what it holds instead (its records, proposals and retired IDs), so it is still a museum that never reissues an ID it has.
+    // Always, not only when something is withheld: otherwise the counter alone says whether anything is.
+    {
+      const seqFile = join(at, "meta/sequences.json");
+      try {
+        const seq = JSON.parse(readFileSync(seqFile, "utf8")) as Record<string, { prefix?: string; next?: number } | unknown>;
+        const ids = (rel: string) => { try { return readdirSync(join(at, rel)).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)); } catch { return []; } };
+        let retired: string[] = [];
+        try { retired = (JSON.parse(readFileSync(join(at, "meta/tombstones.json"), "utf8")) as { id?: unknown }[]).map((t) => String(t?.id ?? "")); } catch { /* none */ }
+        const after = (prefix: string, have: string[]) => 1 + Math.max(0, ...have.filter((i) => i.startsWith(prefix)).map((i) => Number(i.slice(prefix.length))).filter(Number.isFinite));
+        for (const [k, rel] of [["record", "src/model/records"], ["correction", "src/data/corrections"]] as const) {
+          const c = seq[k] as { prefix?: string; next?: number } | undefined;
+          if (c && typeof c.prefix === "string" && typeof c.next === "number") c.next = after(c.prefix, [...ids(rel), ...retired]);
+        }
+        writeFileSync(seqFile, JSON.stringify(seq, null, 2) + "\n");
+      } catch {
+        // no counters to adjust
       }
     }
     return execFileSync("tar", ["-czf", "-", "-C", at, "."], { maxBuffer: 1 << 30 });

@@ -23,6 +23,7 @@ import { join, relative, sep } from "node:path";
 import { DeskError } from "./auth.ts";
 import { body, today, type Plan, type Write } from "./actions.ts";
 import { STRUCTURE } from "../init.ts";
+import { randomIdsAccepted } from "../newid.ts";
 import { earliestOf, readWhen } from "../when.ts";
 
 export type Pair = { id: string; title: string; status: string; claim_a: { span: string; quote?: string }; claim_b: { span: string; quote?: string }; released?: boolean; sealed_sides?: string[]; history?: { on: string; by: string; change: string; note?: string }[]; [k: string]: unknown };
@@ -32,7 +33,8 @@ const RULE = "BOTH_STAND_RELEASE_RULE";
 /** The museum's publishing tool knows the release rule. */
 export function toolsCurrent(dir: string): boolean {
   const f = join(dir, "scripts/lib/public.ts");
-  return existsSync(f) && readFileSync(f, "utf8").includes(RULE);
+  // ...and its check accepts the random IDs new records get (newid.ts), or a new record would be refused.
+  return existsSync(f) && readFileSync(f, "utf8").includes(RULE) && randomIdsAccepted(dir);
 }
 
 export function needCurrentTools(dir: string) {

@@ -12,6 +12,8 @@
  * the museum's own check:model and committed to its git history on the box.
  * Offline, nothing is lost; online, the same commits go to GitHub.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { handleKey, swapDeep, table, type Table } from "./handles.ts";
 import { networkInterfaces, tmpdir } from "node:os";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
@@ -55,7 +57,7 @@ import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
-import { shareableArchive } from "./shareable.ts";
+import { nameByShown, shareableArchive } from "./shareable.ts";
 import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
@@ -107,6 +109,19 @@ export function createMuseumServer(opts: ServeOptions) {
   // A box that was killed mid-commit can leave git's lock behind; nothing of ours is running yet, so an old one goes.
   if (G.isRepo(dir)) G.clearStaleLock(dir);
   const desk = new Desk(stateDirFor(dir, opts.state), { idleMs: opts.idleMs });
+  // Opaque handles for every session away from the owner's laptop (Shuck, 2026-12-21, 17:36; see handles.ts). The key stays in the
+  // box's state folder: never in the museum, a payload, a log or a copy.
+  const hkey = handleKey(stateDirFor(dir, opts.state));
+  const maskStore = new AsyncLocalStorage<Table>();
+  /** Text as a save would read an ID in it (MW-OVS-037): Unicode folded (NFKC), lower case. Trimming is covered by looking anywhere. */
+  const idText = (s: string) => s.normalize("NFKC").toLowerCase();
+  // ID shapes only, so ordinary words in a note ("c-section") are left alone: a sequence number, or eight characters of the random
+  // alphabet (newid.ts), or a handle's ten.
+  const SHAPE = String.raw`(?:\d{3,}|[0-9a-hjkmnp-tv-z]{8})`;
+  /** An evidence or link ID anywhere in the text: a session away from the laptop is only ever given handles for them (MW-OVS-036). */
+  const GUESSED_ID = new RegExp(String.raw`(?<![0-9a-z])(?:ev|ln)-${SHAPE}(?![0-9a-z])`);
+  /** Every run in the text shaped as a handle, a record ID (with its span) or a proposal ID, as the save would read it. */
+  const idRuns = (s: string) => [...idText(s).matchAll(new RegExp(String.raw`(?<![0-9a-z])(?:h-[0-9a-z]{10}|[rc]-${SHAPE})(?:#[0-9a-z:-]+)?(?![0-9a-z])`, "g"))].map((x) => x[0]);
   const pairing = new Pairing();
   const challenges = new Challenges();
   /** A claimed pairing window, until the phone's passkey is registered: two minutes, once. */
@@ -171,7 +186,8 @@ export function createMuseumServer(opts: ServeOptions) {
 
   const send = (res: ServerResponse, status: number, data: unknown) => {
     res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...SECURITY_HEADERS });
-    res.end(JSON.stringify(data));
+    const m = maskStore.getStore();
+    res.end(JSON.stringify(m ? swapDeep(data, m.out) : data));
   };
 
   function serveFile(res: ServerResponse, root: string, path: string, extra: Record<string, string> = {}) {
@@ -198,13 +214,24 @@ export function createMuseumServer(opts: ServeOptions) {
       chunks.push(c as Buffer);
     }
     const text = Buffer.concat(chunks).toString("utf8");
+    let parsed: unknown;
     try {
-      const parsed = text ? JSON.parse(text) : {};
+      parsed = text ? JSON.parse(text) : {};
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
-      return parsed as Record<string, unknown>;
     } catch {
       throw new DeskError(400, "That request isn't JSON the desk can read.");
     }
+    const m = maskStore.getStore();
+    if (!m) return parsed as Record<string, unknown>;
+    // MW-OVS-036 (S1, Andrew, 2026-12-21): a session away from the laptop is given handles for evidence and links, never their IDs, so a
+    // raw ev- or ln- ID it sends is one it guessed. Every such ID answers as unknown, before anything looks it up: otherwise a write
+    // naming an old ev-002 that rests on a private record would save where one naming no evidence is refused, and the difference would
+    // say which old IDs exist behind private records, and how many. Checked here, before handles are turned back into IDs.
+    const words = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(words) : v && typeof v === "object" ? [...Object.keys(v), ...Object.values(v).flatMap(words)] : []);
+    // MW-OVS-037 (S1 draft, 2026-12-21): looked for anywhere in each value, after NFKC and lower case, not as the whole value: the save
+    // trims what it is sent, so " ev-002" or "ev-002\n" would otherwise pass here and be read as ev-002 there.
+    if (words(parsed).some((w) => GUESSED_ID.test(idText(w)))) throw new DeskError(404, "No such record.");
+    return swapDeep(parsed, m.in) as Record<string, unknown>;
   }
 
   const str = (v: unknown, what: string) => {
@@ -282,18 +309,52 @@ export function createMuseumServer(opts: ServeOptions) {
     }
   }
 
-  function state(who: string, keyed = true, limited = false, seesPrivate = true, phone = false) {
+  /**
+   * MW-OVS-035 (draft S1, designers' QoS sample run, 2026-12-21): the entities a session that can't open private records is sent, judged
+   * as the public slice and the shareable copy judge them (MW-OVS-017). An anchor or alias source on a private record goes; an alias left
+   * with no source goes; an entity left with no anchor goes; and one that lost an anchor is named only as its shown records spell it
+   * (its label, or else an alias they spell), or goes if they spell none. Otherwise a person only a private record names reaches a phone,
+   * the family or the operator, label and aliases both.
+   */
+  function entitiesShownTo(full: ReturnType<typeof readMuseum>, hiddenIds: Set<string>) {
+    if (!hiddenIds.size) return full.entities;
+    const recOf = (s: unknown) => String(s ?? "").split("#")[0].replace(/^plate:/, "");
+    const shown = new Map(full.records.filter((r) => !hiddenIds.has(r.id)).map((r) => {
+      const x = r as unknown as Record<string, unknown>;
+      const passages = Array.isArray(x.passages) ? (x.passages as { text?: unknown }[]).map((p) => String(p?.text ?? "")) : [];
+      return [r.id, [x.title, x.caption, x.credit, x.alt].map((t) => (typeof t === "string" ? t : "")).concat(passages).join("\n")] as [string, string];
+    }));
+    return full.entities.flatMap((e) => {
+      const anchors = (e.anchors ?? []) as string[];
+      const kept = anchors.filter((a) => !hiddenIds.has(recOf(a)));
+      if (anchors.length && !kept.length) return [];
+      const raw = (e as { aliases?: { name?: unknown; sources?: unknown }[] }).aliases;
+      const aliases = Array.isArray(raw) ? raw.flatMap((a) => {
+        const src = Array.isArray(a?.sources) ? (a.sources as unknown[]) : [];
+        const ks = src.filter((x) => !hiddenIds.has(recOf(x)));
+        return src.length && !ks.length ? [] : [{ ...a, ...(Array.isArray(a?.sources) ? { sources: ks } : {}) }];
+      }) : undefined;
+      const base = { ...e, anchors: kept, ...(aliases ? { aliases } : {}) } as typeof e;
+      if (kept.length === anchors.length && (!raw || aliases!.length === raw.length)) return [base];
+      const named = kept.length ? nameByShown(base as unknown as Record<string, unknown>, kept, shown) : base;
+      return named ? [named as unknown as typeof e] : [];
+    });
+  }
+
+  function state(who: string, keyed = true, limited = false, seesPrivate = true, phone = false, own: Set<string> = new Set()) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
     const full = readMuseum(dir);
     // Records the owner marked private are the owner's: another way in sees them only when the owner has allowed that tier.
     const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id));
-    // A phone, or the owner's passcode from another device, is told a private record exists (its id and kind, so what it just photographed can have its back added) and nothing of what is in it. Stubs are not records: they are listed apart and counted nowhere.
-    const privateStub = phone && hiddenIds.size ? { count: hiddenIds.size, note: "Private records are kept on the laptop and open only there.", records: full.records.filter((r) => hiddenIds.has(r.id)).map((r) => ({ id: r.id, kind: r.kind })) } : undefined;
+    // A phone, or the owner's passcode from another device, is told nothing of the private records: not how many there are, not their ids
+    // or kinds (Shuck, 2026-12-19: no private count anywhere; the phone count finding, 2026-12-21). The one exception is what this very
+    // session photographed, so it can add a back: it knows those already. Stubs are not records: they are listed apart and counted nowhere.
+    const privateStub = phone ? { note: "Private records are kept on the laptop and open only there.", records: full.records.filter((r) => hiddenIds.has(r.id) && own.has(r.id)).map((r) => ({ id: r.id, kind: r.kind })) } : undefined;
     const hiddenLinks = new Set(readLinks(dir).filter((l) => [l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))).map((l) => l.id));
     const m = !hiddenIds.size ? full : {
       ...full,
       records: full.records.filter((r) => !hiddenIds.has(r.id)),
-      entities: full.entities.map((e) => ({ ...e, anchors: (e.anchors ?? []).filter((a) => !hiddenIds.has(a)) })),
+      entities: entitiesShownTo(full, hiddenIds),
       corrections: full.corrections.filter((x) => {
         const c = x as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } };
         return ![spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record].some((i) => !!i && hiddenIds.has(i));
@@ -357,10 +418,14 @@ export function createMuseumServer(opts: ServeOptions) {
       links: readLinks(dir).filter((l) => ![l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))),
       evidence: m.evidence,
       site: { ...site(), exposure: limited ? undefined : exposure(dir), uploads: limited ? undefined : uploadsNeedMoving(dir) },
-      ids: { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones },
+      // The next ID, less the records shown, would be the private count (the phone count finding): a session that can't open private
+      // records is told the prefix only, and neither the claimed inputs nor the retired IDs, which would close the sum.
+      ids: seesPrivate
+        ? { record: m.sequences?.record ?? null, correction: m.sequences?.correction ?? null, claims: Object.keys(m.sequences?.claims ?? {}).length, tombstones: m.tombstones }
+        : { record: m.sequences?.record ? { prefix: m.sequences.record.prefix } : null, correction: m.sequences?.correction ? { prefix: m.sequences.correction.prefix } : null, claims: null, tombstones: [] },
       // A problem that names something withheld from this session is withheld with it (it can quote the words).
       // A problem line can quote a private record, or a link to one (retest finding 3): it is withheld by the same rule as the record, for everyone who can't open it.
-      check: { ok: c.ok, problems: c.problems.filter((p) => !(limited && withheldPairs.some((t) => p.includes(t))) && ![...hiddenIds, ...hiddenLinks].some((id) => new RegExp(`(^|[^\\w-])${id}([^\\w-]|$)`).test(p))) },
+      check: ((problems) => ({ ok: !hiddenIds.size && !limited ? c.ok : problems.length === 0, problems }))(c.problems.filter((p) => !(limited && withheldPairs.some((t) => p.includes(t))) && ![...hiddenIds, ...hiddenLinks].some((id) => new RegExp(`(^|[^\\w-])${id}([^\\w-]|$)`).test(p)))),
       git: { log: limited ? G.log(dir).map(({ hash, author, date }) => ({ hash, author, date, subject: "A saved change" })) : G.log(dir), dirty: limited ? [] : G.dirty(dir), ...G.sync(dir), repo: s.remote?.repo ?? null, token: !!s.remote?.token, tokenKind: tokenKind(s.remote?.token) },
       modelUrl: opts.modelUrl ?? process.env.MW_MODEL_URL ?? DEFAULT_MODEL_URL,
     };
@@ -1261,12 +1326,12 @@ export function createMuseumServer(opts: ServeOptions) {
       const m = readMuseum(dir);
       return send(res, 200, { ok: true, ...agenda(readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }) });
     }
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), !atLaptop(req, token, tier), mayOpenPrivate(req, token, tier), tier === "owner" && !atLaptop(req, token, tier)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: fromThisComputer(req), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), !atLaptop(req, token, tier), mayOpenPrivate(req, token, tier), tier === "owner" && !atLaptop(req, token, tier), madeHere.get(token ?? "") ?? new Set()), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: fromThisComputer(req), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
       // A photograph of a private record answers as missing to a session that may not open private records (the id in a sealed file's name is the record's).
-      const ofRecord = /^private\/media\/(r-\d+)[-.]/.exec(p)?.[1];
+      const ofRecord = /^private\/media\/(r-[0-9a-z]+)[-.]/.exec(p)?.[1];
       if (!mayOpenPrivate(req, token, tier) && (privateMedia().has(p) || (ofRecord && privateIds().has(ofRecord)))) throw new DeskError(404, "No such photograph.");
       if (!/^(private\/media|public\/images\/uploads|media\/uploads)\/[\w.-]+$/.test(p) || p.includes("..") || !existsSync(join(dir, p))) throw new DeskError(404, "No such photograph.");
       const k = desk.key(token);
@@ -1288,7 +1353,7 @@ export function createMuseumServer(opts: ServeOptions) {
       // The owner's own copy is everything; any other session, or the owner asking for a shareable one, gets it without what is kept private.
       const shareable = !atLaptop(req, token, tier) || new URL(req.url ?? "", "http://x").searchParams.get("shareable") === "1";
       // MW-OVS-016: a shareable copy also drops every row and file that quotes or names a held-back record, not just its own file.
-      return res.end(shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into)) : G.archive(dir));
+      return res.end(shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into), table(dir, hkey, { keepPrefix: true })) : G.archive(dir));
     }
     if (path === "upload" && method === "POST") {
       // One file per request, streamed into the intake folder, outside the museum until it is ingested.
@@ -1320,17 +1385,24 @@ export function createMuseumServer(opts: ServeOptions) {
     // No write reaches a record the session may not open (overseer gate recheck M8): a stub is read-only, and an id is no way round the owner's choice.
     // A photograph a phone adds to its own new item (ingest, by the owner tier) is the one thing a session does to a record it can't read.
     // The exception has an edge: a back added to a private item is for one this session itself photographed, never one named by its id (retest finding 2).
-    if (path === "ingest" && tier === "owner" && typeof b.attach === "string" && !mayOpenPrivate(req, token, tier) && privateIds().has(b.attach) && !madeHere.get(token ?? "")?.has(b.attach)) throw new DeskError(404, `No item ${b.attach}.`);
+    // A private record and one that doesn't exist answer alike to a session that can't open private records: otherwise each ID asked
+    // about says whether it is private, and the private count follows (the phone count finding, 2026-12-21).
+    if (path === "ingest" && tier === "owner" && typeof b.attach === "string" && !mayOpenPrivate(req, token, tier) && !madeHere.get(token ?? "")?.has(b.attach) && (privateIds().has(b.attach) || !readMuseum(dir).records.some((r) => r.id === b.attach))) throw new DeskError(404, `No item ${b.attach}.`);
     if (method === "POST" && !(path === "ingest" && tier === "owner") && !mayOpenPrivate(req, token, tier)) {
       const hid = privateIds();
-      if (hid.size) {
+      {
         const m0 = readMuseum(dir);
+        const known = new Set(m0.records.map((r) => r.id));
         const word = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(word) : v && typeof v === "object" ? Object.values(v).flatMap(word) : []);
-        for (const w of word(b)) {
-          const rec = /^(r-\d+)(?:#|$)/.exec(w)?.[1];
-          const c = /^c-\d+$/.test(w) ? m0.corrections.find((x) => x.id === w) as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } } | undefined : undefined;
+        // MW-OVS-037: every ID-shaped run in each value, after NFKC and lower case, not only a value that is wholly an ID: the save
+        // trims what it is sent, so a padded " r-0003" would otherwise pass here and be read as r-0003 there.
+        for (const w0 of word(b)) for (const w of idRuns(w0)) {
+          // A handle the box never gave (handles.ts) answers as an unknown record does: a guessed one can't be told from a private one.
+          if (/^h-[0-9a-z]{10}(?:#|$)/.test(w)) throw new DeskError(404, "No such record.");
+          const rec = /^(r-[0-9a-z]+)(?:#|$)/.exec(w)?.[1];
+          const c = /^c-[0-9a-z]+$/.test(w) ? m0.corrections.find((x) => x.id === w) as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } } | undefined : undefined;
           const via = c ? [spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record] : [];
-          if ((rec && hid.has(rec)) || via.some((i) => !!i && hid.has(i))) throw new DeskError(404, `No such ${rec ? "record" : "proposal"}.`);
+          if ((rec && (hid.has(rec) || !known.has(rec))) || via.some((i) => !!i && hid.has(i)) || (/^c-[0-9a-z]+$/.test(w) && !c)) throw new DeskError(404, `No such ${rec ? "record" : "proposal"}.`);
         }
       }
     }
@@ -1586,9 +1658,15 @@ export function createMuseumServer(opts: ServeOptions) {
           case "retire":
             needMuseum();
             return planned(planRetire(dir, str(b.id, "the record"), str(b.reason, "a reason")), preview, who);
-          case "check":
+          case "check": {
             needMuseum();
-            return check(dir);
+            const c = check(dir);
+            if (mayOpenPrivate(req, token, tier)) return c;
+            // As in the desk's own read: a problem that names a private record goes with it, and "ok" is said of what is left.
+            const hid = privateIds();
+            const problems = c.problems.filter((p) => ![...hid].some((id) => new RegExp(`(^|[^\\w-])${id}([^\\w-]|$)`).test(p)));
+            return { ok: problems.length === 0, problems, out: problems.join("\n") }; // the raw output counts every record
+          }
           case "discard": {
             needMuseum();
             const d = G.discard(dir);
@@ -1687,7 +1765,9 @@ export function createMuseumServer(opts: ServeOptions) {
 
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://x");
-    const path = decodeURIComponent(url.pathname);
+    let path = decodeURIComponent(url.pathname);
+    // A photograph's address as a phone was given it names a handle (handles.ts): read as the file's own name, then judged as ever.
+    if (!path.startsWith("/desk/") && /(?<![0-9A-Za-z])h-[0-9a-z]{10}(?![0-9a-z])/.test(path)) path = table(dir, hkey).in(path);
     if (!hostServed(req)) return void res.writeHead(421, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }).end("This box does not answer to that name.");
     try {
       if (path === "/desk") return res.writeHead(301, { location: "/desk/" }).end();
@@ -1698,6 +1778,15 @@ export function createMuseumServer(opts: ServeOptions) {
         const pairKey = t && atLaptop(req, t, desk.tier(t) ?? "") && vaultExists(dir) ? desk.key(t) : undefined;
         // MW-OVS-025: a Desk write may change what is hidden; the next public request works it out again.
         if (req.method !== "GET" && req.method !== "HEAD") res.once("close", () => forgetHidden(dir));
+        // Away from the owner's laptop, IDs go out as handles and come back as IDs: in the answer, the request's JSON and its query.
+        const masked = !(t && atLaptop(req, t, desk.tier(t) ?? ""));
+        if (masked) {
+          const m = table(dir, hkey);
+          // MW-OVS-036: a raw evidence or link ID in the query is one this session guessed, as in a request's JSON (readJson).
+          if (GUESSED_ID.test(idText(decodeURIComponent((req.url ?? "").split("?")[1] ?? "")))) throw new DeskError(404, "No such record.");
+          req.url = m.in(req.url ?? "");
+          return await maskStore.run(m, () => withPairKey(pairKey, () => withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length)))));
+        }
         return await withPairKey(pairKey, () => withOcr(ocrAccessFor(req, path.slice("/desk/api/".length)), () => api(req, res, path.slice("/desk/api/".length))));
       }
       if (path.startsWith("/desk/"))

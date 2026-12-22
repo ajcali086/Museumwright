@@ -5,14 +5,14 @@
  * accepted, applied), and see it on the site.
  */
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { createMuseumServer } from "../src/serve/server.ts";
 import { executablePath, noBrowser } from "./admin/browser.ts";
-import { tmp } from "./helpers.ts";
+import { recordWith, tmp } from "./helpers.ts";
 
 describe("the local admin, in Chromium, no remote", { skip: noBrowser }, () => {
   let browser: Browser;
@@ -21,6 +21,9 @@ describe("the local admin, in Chromium, no remote", { skip: noBrowser }, () => {
   let url: string;
   const errors: string[] = [];
   const root = tmp("local-desk");
+  // IDs are random (Shuck, 2026-12-21): each record is found by what it is.
+  const L = () => recordWith(join(root, "museum"), '"title": "ledger.txt"');
+  const B = () => recordWith(join(root, "museum"), "The mill's bell");
 
   before(async () => {
     const box = createMuseumServer({ museum: join(root, "museum"), state: join(root, "state"), quiet: true });
@@ -75,14 +78,14 @@ describe("the local admin, in Chromium, no remote", { skip: noBrowser }, () => {
     await form.getByLabel(/^Caption/).fill("Cast iron, the date ground off.");
     await write(form, "Show the record…");
     await go("records", /^Records/);
-    await page.getByRole("link", { name: "r-0002" }).waitFor();
+    await page.getByRole("link", { name: B() }).waitFor();
   });
 
   it("archival work: makes an entity anchored to the record that spells it", async () => {
     await go("entities/new", "A new entity");
     const form = page.locator("form.editor");
     await form.getByLabel("Name as shown").fill("Ezra Pound");
-    await form.getByLabel(/Anchored by/).selectOption(["r-0001"]);
+    await form.getByLabel(/Anchored by/).selectOption([L()]);
     await write(form, "Show the entity…");
     await go("entities", /^Entities/);
     await page.getByRole("link", { name: "Ezra Pound" }).waitFor();
@@ -96,21 +99,28 @@ describe("the local admin, in Chromium, no remote", { skip: noBrowser }, () => {
     await q.getByLabel("What we don't").fill("The year.");
     await q.getByLabel("What might answer it").fill("The foundry's books.");
     await q.getByLabel("Evidence needed").fill("A record of the casting.");
-    await q.getByLabel("Rests on").selectOption(["r-0002"]);
+    await q.getByLabel("Rests on").selectOption([B()]);
     await write(q, "Show the question…");
 
     await go("evidence", /^Evidence/);
     const e = page.locator("form.editor");
-    await e.getByLabel(/The claim/).selectOption("r-0001#p2");
+    await e.getByLabel(/The claim/).selectOption(`${L()}#p2`);
     await e.getByLabel(/Its words/).fill("May 1911");
-    await e.getByLabel(/The record that bears/).selectOption("r-0001");
+    await e.getByLabel(/The record that bears/).selectOption(L());
     await write(e, "Show the link…");
-    await page.getByRole("cell", { name: "ev-001" }).waitFor();
+    // The ID is random now (Andrew, 2026-12-21: evidence and links too): read it from the file once the desk has written it.
+    let id = "";
+    for (let i = 0; i < 100 && !id; i++) {
+      try { id = (JSON.parse(readFileSync(join(root, "museum/src/model/evidence.json"), "utf8")) as { id: string }[])[0]?.id ?? ""; } catch { /* not yet */ }
+      if (!id) await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.match(id, /^ev-[0-9a-z]{8}$/);
+    await page.getByRole("cell", { name: id }).waitFor();
   });
 
   it("archival work: a passage corrected: proposed on the record, accepted and applied in the queue", async () => {
-    await go("records/r-0001", "ledger.txt");
-    const passage = page.locator(".passage", { hasText: "r-0001#p1" });
+    await go(`records/${L()}`, "ledger.txt");
+    const passage = page.locator(".passage", { hasText: `${L()}#p1` });
     await passage.getByRole("button", { name: "Propose a correction" }).click();
     await passage.getByLabel("As it should read, whole").fill("Received of Ezra Pound, ten dollars, for the mill race.");
     await passage.getByLabel("Why").fill("The ledger's page says race.");
@@ -137,9 +147,9 @@ describe("the local admin, in Chromium, no remote", { skip: noBrowser }, () => {
     assert.match(await page.locator("main").innerText(), /Visitors see\s+2\s+records\s+1\s+entities\s+1\s+questions\s+1\s+evidence links/);
     assert.match(await page.locator("#check-dot").getAttribute("class") ?? "", /\bok\b/);
     const visitor = await browser.newPage();
-    await visitor.goto(`${url}/#/records/r-0001`);
+    await visitor.goto(`${url}/#/records/${L()}`);
     await visitor.getByText("for the mill race.").waitFor();
-    assert.ok(!/\bproposed\b|c-000\d/.test(await visitor.locator("body").innerText()));
+    assert.ok(!/\bproposed\b|c-000\d|\bc-[0-9a-z]{8}\b/.test(await visitor.locator("body").innerText()));
     await visitor.close();
     assert.deepEqual(errors, []);
   });
