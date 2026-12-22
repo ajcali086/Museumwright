@@ -16,8 +16,60 @@
 export const NOTE_REFUSAL = "This note mentions something kept private, so this record can't be published yet. Edit the note, or keep this record private.";
 export const NOTE_OVERRIDE_LABEL = "Publish anyway — I understand this note may reveal private information";
 
-/** Lower case, letters and digits only, single spaces. */
-export const normal = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/**
+ * Characters a reader can't see (designers' finding on #118, 2026-12-22): zero-width spaces and joiners, soft hyphens, direction and
+ * variation marks, tags, blank fillers and stray control codes. Inside a word they used to count as spacing, so the word came apart and
+ * a private title passed. (Tabs and line ends are spacing, and stay so.)
+ */
+const HIDDEN_CHARS = /[\p{Default_Ignorable_Code_Point}\p{Cf}\u0000\u0002-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f]/gu;
+/** Marks drawn over a letter that has no accented form (a strike-through, say) come off too: on these scripts only, since elsewhere they are vowels. */
+const OVERLAID = /([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu;
+/** The same characters as a hand-written page spells them. */
+const NAMED: Record<string, string> = { shy: "\u00ad", zwnj: "\u200c", zwj: "\u200d", lrm: "\u200e", rlm: "\u200f", ZeroWidthSpace: "\u200b", NoBreak: "\u2060" };
+const spelledOut = (s: string) =>
+  !s.includes("&") ? s : s.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(shy|zwnj|zwj|lrm|rlm|ZeroWidthSpace|NoBreak));/gi, (all, hex, dec, name) => {
+    if (name) return NAMED[name] ?? NAMED[String(name).toLowerCase()] ?? all;
+    const n = hex ? parseInt(hex, 16) : Number(dec);
+    return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : all;
+  });
+
+/** Letters of other alphabets drawn as a Latin one is, by case (a Cyrillic capital Ve looks like B; the small one looks like nothing Latin). */
+const LOOKALIKE = new Map(Object.entries({
+  А: "A", В: "B", С: "C", Е: "E", Н: "H", І: "I", Ј: "J", К: "K", М: "M", О: "O", Р: "P", Ѕ: "S", Т: "T", Х: "X", У: "Y", Ԛ: "Q", Ԝ: "W", Ү: "Y", Ԍ: "G", Һ: "H",
+  а: "a", с: "c", ԁ: "d", е: "e", һ: "h", і: "i", ј: "j", ӏ: "l", о: "o", р: "p", ԛ: "q", ѕ: "s", ѵ: "v", ԝ: "w", х: "x", у: "y", ү: "y",
+  Α: "A", Β: "B", Ε: "E", Ζ: "Z", Η: "H", Ι: "I", Κ: "K", Μ: "M", Ν: "N", Ο: "O", Ρ: "P", Τ: "T", Υ: "Y", Χ: "X",
+  α: "a", ι: "i", κ: "k", ν: "v", ο: "o", ρ: "p", υ: "u", ϲ: "c", ϳ: "j", ɑ: "a", ɡ: "g",
+}));
+const ANY_LOOKALIKE = new RegExp(`[${[...LOOKALIKE.keys()].join("")}]`, "u");
+/**
+ * Look-alike letters read as the Latin ones they pass for. Real writing in another alphabet is left alone: a word is folded only when it
+ * mixes alphabets (no real word does and still reads as Latin), or when every letter of it is a look-alike and nothing else in the text
+ * is plainly written in that alphabet.
+ */
+function folded(s: string): string {
+  if (!ANY_LOOKALIKE.test(s)) return s;
+  const words = s.match(/[\p{L}\p{M}\u0001]+/gu) ?? [];
+  const latin = (w: string) => /\p{Script=Latin}/u.test(w);
+  const other = (w: string) => [...w].some((c) => /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(c) && !LOOKALIKE.has(c));
+  const foreign = words.some((w) => !latin(w) && other(w));
+  return s.replace(/[\p{L}\p{M}\u0001]+/gu, (w) => (!ANY_LOOKALIKE.test(w) || other(w) || (!latin(w) && foreign) ? w : Array.from(w, (c) => LOOKALIKE.get(c) ?? c).join("")));
+}
+
+const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\u0001]+/gu, " ").trim();
+/** Characters no reader sees are gone. */
+const bare = (s: string) => s.replace(HIDDEN_CHARS, "").normalize("NFKC").replace(HIDDEN_CHARS, "").replace(OVERLAID, "$1").replaceAll("\u0001", "");
+/** Characters no reader sees are spacing: how words come apart when one stands where a space would. */
+const spaced = (s: string) => s.replace(HIDDEN_CHARS, " ").normalize("NFKC").replaceAll("\u0001", " ");
+/** Characters no reader sees are kept as one mark, which may stand for nothing or for a space. */
+const marked = (s: string) => s.replaceAll("\u0001", " ").replace(HIDDEN_CHARS, "\u0001").normalize("NFKC").replace(HIDDEN_CHARS, "\u0001").replace(OVERLAID, "$1");
+
+/** Lower case, letters and digits only, single spaces; characters no reader sees are gone. */
+export const normal = (s: string) => plain(bare(s));
+/** Every way the text may be read: unseen characters as nothing or as spacing, look-alike letters as they are or as the Latin ones. Ordinary text has one. */
+export const readings = (raw: string): string[] => {
+  const s = spelledOut(raw);
+  return [...new Set([bare(s), spaced(s)].flatMap((x) => [plain(x), plain(folded(x))]))].filter(Boolean);
+};
 
 /** Common English words: one of these alone, as a whole title, doesn't block a note (Shuck: "common single words don't block"). */
 const COMMON = new Set(("a about above after again against all also am an and any are as at back be because been before being below between both " +
@@ -53,8 +105,8 @@ function windows(s: string, at: (h: number, i: number) => boolean | void): boole
 
 /** Built once from the hidden and sealed records' titles and texts; then `overlaps` checks a note (or a whole file) against it quickly. */
 export function noteIndex(hidden: HiddenText): NoteIndex {
-  const titles = [...new Set(hidden.titles.flatMap((raw) => { const t = normal(raw); return t && (t.includes(" ") || distinctive(t, raw)) ? [t] : []; }))];
-  const all = [...hidden.titles, ...hidden.texts].map(normal).filter(Boolean);
+  const titles = [...new Set(hidden.titles.flatMap((raw) => readings(raw).filter((t) => t.includes(" ") || distinctive(t, raw))))];
+  const all = [...hidden.titles, ...hidden.texts].flatMap(readings);
   const runs = new Set<string>();
   const hashes = new Set<number>();
   for (const t of all) {
@@ -67,13 +119,23 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
 }
 
 export function overlaps(note: string, idx: NoteIndex): boolean {
-  const n = normal(note);
-  if (!n) return false;
+  return readings(note).some((n) => overlapsAs(n, idx)) || titleAcross(note, idx);
+}
+function overlapsAs(n: string, idx: NoteIndex): boolean {
   const padded = ` ${n} `;
   if (idx.titles.some((t) => padded.includes(` ${t} `))) return true;
   const w = n.split(" ");
   for (let i = 0; i + 8 <= w.length; i++) if (idx.runs.has(w.slice(i, i + 8).join(" "))) return true;
   return windows(n, (h, i) => idx.hashes.has(h) && idx.chars.includes(n.slice(i, i + W)));
+}
+/** A title in a text whose unseen characters stand for nothing in one place and for a space in another. */
+function titleAcross(note: string, idx: NoteIndex): boolean {
+  const m = marked(spelledOut(note));
+  if (!m.includes("\u0001")) return false;
+  return [...new Set([plain(m), plain(folded(m))])].some((n) => {
+    const tight = n.replace(/[ \u0001]/g, "");
+    return idx.titles.some((t) => tight.includes(t.replaceAll(" ", "")) && new RegExp(`(?:^|[ \u0001])${t.split(" ").map((w) => Array.from(w).join("\u0001*")).join("[ \u0001]+")}(?:$|[ \u0001])`, "u").test(n));
+  });
 }
 
 /** The texts of a record that count as its words for the gate: every string it holds except its id and the bookkeeping fields. */
