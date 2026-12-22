@@ -87,6 +87,18 @@ const busy = (button, label = "Working…") => {
   };
 };
 
+/**
+ * MW-DEFECT-003: while a backup is sealed, the button shows how far it has got (the box keeps answering while it works).
+ * Returns the function that stops showing it.
+ */
+const backupProgress = (button) => {
+  const t = setInterval(async () => {
+    const p = await fetch("/desk/api/backup-progress", { credentials: "same-origin" }).then((r) => r.json()).catch(() => null);
+    if (p?.working && p.total > 0) button.textContent = `Sealing… ${Math.min(99, Math.floor((p.done * 100) / p.total))}%`;
+  }, 700);
+  return () => clearInterval(t);
+};
+
 /** The name, marked where the span spells it. */
 function highlighted(text, name) {
   if (text === null || text === undefined) return h("span", { class: "quiet" }, "(the span isn't in the museum)");
@@ -1518,13 +1530,23 @@ function registerDesk() {
   }
   out.push(backupBanner(),
     S.vault?.ocrHistory ? h("div", { class: "card" }, h("h2", {}, "Words read from photographs"), h("p", { class: "meta" }, "An older version kept the words read off photographs inside each item's record. They are sealed now, but the museum's git history still holds that older text: it is not rewritten. Anything already pushed to GitHub keeps it too.")) : null,
-    h("div", { class: "card" }, h("h2", {}, "Encrypted backup"), h("p", { class: "meta" }, "One file holding every photograph, the words read off them, and every private detail, sealed. It opens with your passcode or recovery code and shows nothing without them."),
+    h("div", { class: "card" }, h("h2", {}, "Encrypted backup"), h("p", { class: "meta" }, "One file holding every photograph, the words read off them, and every private detail, sealed. It opens with your passcode or recovery code and shows nothing without them. Backups made by this version open in this version of Museumwright or newer, not in an older one. Backups made by older versions still open here."),
       h("button", { type: "button", class: "primary", onclick: async (e) => {
-        const done = busy(e.currentTarget, "Sealing…");
-        const res = await fetch("/desk/api/backup", { credentials: "same-origin" });
+        const btn = e.currentTarget;
+        const done = busy(btn, "Sealing…");
+        const stop = backupProgress(btn);
+        let res, blob;
+        try {
+          res = await fetch("/desk/api/backup", { credentials: "same-origin" });
+          stop();
+          if (res.ok) { btn.textContent = "Downloading…"; blob = await res.blob(); }
+        } catch {
+          stop(); done();
+          return say({ ok: false, refusal: "The backup didn't finish: Museumwright stopped answering part-way. Nothing was saved, and any earlier backup is untouched. Check the program is still running, then try again." });
+        }
         done();
-        if (!res.ok) return say({ ok: false, refusal: (await res.json().catch(() => ({}))).refusal ?? "The backup didn't make." });
-        const url = URL.createObjectURL(await res.blob());
+        if (!res.ok) return say({ ok: false, refusal: (await res.json().catch(() => ({}))).refusal ?? "The backup didn't finish. Nothing was saved, and any earlier backup is untouched. Try again." });
+        const url = URL.createObjectURL(blob);
         const a = h("a", { href: url, download: "collection-private.mwbackup" });
         document.body.append(a);
         a.click();
@@ -2717,12 +2739,13 @@ function statusScreen() {
     h("a", { href: S.collector ? "#/collection" : "#/queue" }, h("button", { type: "button" }, "Open the desk")),
     h("a", { href: "/", target: "_blank", rel: "noopener" }, h("button", { type: "button" }, "Open the collection site ↗")))));
 
-  out.push(h("div", { class: "card" }, h("h2", {}, "Sealed backup"), h("p", { class: "meta" }, "A sealed file of every photograph, the words read off them, and every private detail. It opens only with your passcode or recovery code. This button saves it on this computer, in the folder shown below; the Register page offers the same file as a download."),
+  out.push(h("div", { class: "card" }, h("h2", {}, "Sealed backup"), h("p", { class: "meta" }, "A sealed file of every photograph, the words read off them, and every private detail. It opens only with your passcode or recovery code. This button saves it on this computer, in the folder shown below; the Register page offers the same file as a download. Backups made by this version open in this version of Museumwright or newer, not in an older one. Backups made by older versions still open here."),
     h("div", { class: "actions" }, h("button", { class: "primary", id: "backup-now", onclick: async (e) => {
       const btn = e.currentTarget;
       const done = busy(btn, "Sealing…");
-      const r = await call("app-backup", {});
-      done(); say(r);
+      const stop = backupProgress(btn);
+      const r = await call("app-backup", {}, { timeoutMs: 60 * 60 * 1000 }); // a large museum takes minutes; the button shows how far it has got
+      stop(); done(); say(r);
       document.getElementById("backup-file")?.remove();
       if (r.file) btn.parentElement.after(h("p", { class: "mono", id: "backup-file" }, r.file));
     } }, "Sealed backup now"))));

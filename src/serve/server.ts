@@ -12,8 +12,8 @@
  * the museum's own check:model and committed to its git history on the box.
  * Offline, nothing is lost; online, the same commits go to GitHub.
  */
-import { networkInterfaces } from "node:os";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { networkInterfaces, tmpdir } from "node:os";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { createServer as createHttp, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, extname, join, normalize, relative, resolve, sep } from "node:path";
@@ -34,7 +34,7 @@ import { DEFAULT_MODEL_URL as DEFAULT_MODEL, reach } from "../propose.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
 import { createServer as createHttps } from "node:https";
-import { auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, ensureMediaKeys, makeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, ensureMediaKeys, backupFailure, writeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
 import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
 import { museumIntake, packFor } from "../pack.ts";
@@ -265,6 +265,23 @@ export function createMuseumServer(opts: ServeOptions) {
    * does (Shuck, 2026-12-19): it is told only how many there are, kept on the laptop.
    * (Independent privacy attack, 2026-12-18, finding 1.)
    */
+  /**
+   * MW-DEFECT-003: a backup is written a piece at a time without stopping the box, one at a time, and how far it has got is kept here for
+   * the Desk to show. A failure is told in plain words (never the engine's message); nothing is saved and an earlier backup is untouched.
+   */
+  let backupJob: { done: number; total: number } | undefined;
+  async function runBackup(key: Buffer, outFile: string) {
+    if (backupJob) throw new DeskError(409, "A backup is already being made. Wait for it to finish, then try again.");
+    backupJob = { done: 0, total: 0 };
+    try {
+      return await writeBackup(dir, key, outFile, (done, total) => (backupJob = { done, total }));
+    } catch (e) {
+      throw new DeskError(500, backupFailure(e).message);
+    } finally {
+      backupJob = undefined;
+    }
+  }
+
   function state(who: string, keyed = true, limited = false, seesPrivate = true, phone = false) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
     const full = readMuseum(dir);
@@ -493,11 +510,17 @@ export function createMuseumServer(opts: ServeOptions) {
     if (path === "app-backup") {
       const k = desk.key(token);
       if (!k) throw new DeskError(423, "Sign in with the owner passcode to make a backup.");
-      mkdirSync(a.backupsDir, { recursive: true });
-      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
-      const file = join(a.backupsDir, `${readMuseum(dir).museum?.slug ?? "collection"}-${stamp}.mwbackup`);
-      writeFileSync(file, makeBackup(dir, k), { mode: 0o600 });
-      note("backup");
+      try {
+        mkdirSync(a.backupsDir, { recursive: true });
+      } catch (e) {
+        throw new DeskError(500, backupFailure(e).message);
+      }
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
+      const base = join(a.backupsDir, `${readMuseum(dir).museum?.slug ?? "collection"}-${stamp}`);
+      let file = `${base}.mwbackup`;
+      for (let n = 2; existsSync(file); n++) file = `${base}-${n}.mwbackup`; // never over an earlier backup
+      await runBackup(k, file);
+      note("backup"); // only once the file is whole: the last-backup date moves on success alone
       const anchor = vaultExists(dir) ? recordAnchor(dir, k) : undefined;
       return send(res, 200, { ok: true, summary: `Backup saved: ${file}`, file, ...(anchor ? { anchor } : {}) });
     }
@@ -837,7 +860,7 @@ export function createMuseumServer(opts: ServeOptions) {
 
   /** The vault and the register: opened with the key this session holds, every act on the audit log. */
   function registerRoutes(req: IncomingMessage, res: ServerResponse, path: string, method: string, token: string, who: string, tier: string): Promise<void> | undefined {
-    const route = ["vault", "vault-init", "tier-set", "register-private-share", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "audit-check", "audit-anchor-now", "backup", "lock", "insurance.pdf", "passcode-change", "vault-rotate", "pair-open", "pair-close", "devices", "device-revoke", "session-key"];
+    const route = ["vault", "vault-init", "tier-set", "register-private-share", "register", "register-set", "register-add", "register-release", "locations", "location-save", "audit", "audit-check", "audit-anchor-now", "backup", "backup-progress", "lock", "insurance.pdf", "passcode-change", "vault-rotate", "pair-open", "pair-close", "devices", "device-revoke", "session-key"];
     if (!route.includes(path)) return undefined;
     return (async () => {
       needMuseum();
@@ -851,7 +874,7 @@ export function createMuseumServer(opts: ServeOptions) {
       if (desk.deviceOf(token) && ["pair-open", "tier-set", "register-private-share", "device-revoke", "vault-rotate", "passcode-change"].includes(path)) throw new DeskError(403, "That is done at the desk with your passcode, not from a phone.");
       // Private details open only at the desk on the laptop (Shuck, 2026-12-19). A paired phone, or the owner's passcode from any other device, is told they exist and nothing more.
       const offLaptop = tier === "owner" && !atLaptop(req, token, tier);
-      if (offLaptop && ["register-set", "register-add", "register-release", "locations", "location-save", "insurance.pdf", "backup", "audit", "audit-anchor-now", "audit-check"].includes(path)) throw new DeskError(403, "Private details open only at the desk on the laptop. From anywhere else you are told they exist, nothing more.");
+      if (offLaptop && ["register-set", "register-add", "register-release", "locations", "location-save", "insurance.pdf", "backup", "backup-progress", "audit", "audit-anchor-now", "audit-check"].includes(path)) throw new DeskError(403, "Private details open only at the desk on the laptop. From anywhere else you are told they exist, nothing more.");
       if (offLaptop && path === "register" && method === "GET") return send(res, 200, { ok: true, stub: true, register: { id: q.get("id") ?? "", fields: {} }, locations: [], note: "Private details open only at the desk on the laptop." });
       // A direct id is no way round the owner's choice: a private record's register is as missing to a session that may not open it as an id that was never made.
       if (path === "register" && method === "GET" && hiddenFrom(req, token, tier, q.get("id") ?? "")) throw new DeskError(404, `No item ${q.get("id") ?? ""}.`);
@@ -898,12 +921,35 @@ export function createMuseumServer(opts: ServeOptions) {
         return send(res, 200, { ok: true, devices: desk.read().devices ?? [], pairing: pairing.isOpen, secure: !!opts.tls });
       }
       if (path === "audit" && method === "GET") return send(res, 200, { ok: true, ...readAudit(dir), ...(vaultExists(dir) ? { anchor: auditAnchor(dir, desk.key(token)), anchors: recentAnchors(dir) } : {}) });
+      if (path === "backup-progress" && method === "GET") {
+        if (tier !== "owner") throw new DeskError(403, "Only the owner makes backups.");
+        return send(res, 200, { ok: true, working: !!backupJob, done: backupJob?.done ?? 0, total: backupJob?.total ?? 0 });
+      }
       if (path === "backup" && method === "GET") {
-        const bytes = makeBackup(dir, keyed());
+        const k = keyed();
+        // Sealed into a private temporary folder first, a piece at a time, so the box keeps answering and a failure sends no partial file.
+        let held: string;
+        try {
+          held = mkdtempSync(join(tmpdir(), "mw-backup-"));
+        } catch (e) {
+          throw new DeskError(500, backupFailure(e).message);
+        }
+        const file = join(held, "backup.mwbackup");
+        const clean = () => rmSync(held, { recursive: true, force: true });
+        try {
+          await runBackup(k, file);
+        } catch (e) {
+          clean();
+          throw e;
+        }
         logged("backup");
         const anchor = recordAnchor(dir, desk.key(token)); // taken after the backup's own line, so it covers it
-        res.writeHead(200, { "x-mw-audit-anchor": anchor, "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${readMuseum(dir).museum?.slug ?? "museum"}-private.mwbackup"`, "cache-control": "no-store" });
-        return void res.end(bytes);
+        res.writeHead(200, { "x-mw-audit-anchor": anchor, "content-type": "application/octet-stream", "content-length": String(statSync(file).size), "content-disposition": `attachment; filename="${readMuseum(dir).museum?.slug ?? "museum"}-private.mwbackup"`, "cache-control": "no-store" });
+        const rs = createReadStream(file);
+        rs.on("error", () => res.destroy());
+        rs.on("close", clean);
+        res.on("close", () => rs.destroy());
+        return void rs.pipe(res);
       }
       if (method !== "POST") throw new DeskError(405, "Not a thing the desk does.");
       const b = await readJson(req);
