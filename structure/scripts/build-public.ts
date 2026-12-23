@@ -2,29 +2,23 @@
  * Writes the public slice (scripts/lib/public.ts) to public/data/museum.json,
  * for whatever render reads it. Run by `npm run build`, after the model check.
  */
-import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ARCHIVE_CSS, archiveHtml } from "./lib/archive.ts";
 import { createCite, type Slice } from "./lib/cite.ts";
 import { noteGateIndex, publicSlice } from "./lib/public.ts";
-import { scanFile, tooBig } from "./lib/notescan.ts";
-import { publicFiles, refusedLinks } from "./lib/publicfiles.ts";
+import { checkPublic, oddFiles, publicFiles, sayRefused, sinceChecked } from "./lib/publicfiles.ts";
 
 const root = new URL("../", import.meta.url);
-/** A file's first n bytes, or all of it. */
-function firstBytes(at: string, n?: number): Uint8Array {
-  if (n === undefined) return readFileSync(at);
-  const fd = openSync(at, "r");
-  try { const b = Buffer.alloc(n); return b.subarray(0, readSync(fd, b, 0, n, 0)); } finally { closeSync(fd); }
-}
-// First of all, before anything in public/ is written or cleared: a link that leads out of it (S1, first after #118).
 const museum = fileURLToPath(root);
-const { pages, links } = publicFiles(museum);
-if (links.length) {
-  console.error(`${refusedLinks(links)}, so the site wasn't built. Take ${links.length === 1 ? "it" : "them"} out of public/, or put the file itself there.`);
-  process.exit(1);
-}
+const stop = (said: string[]) => { if (said.length) { console.error(said.join("\n")); process.exit(1); } };
+const NOT_BUILT = "so the site wasn't built";
+// First of all, before anything is read, written or cleared: a pipe or a device anywhere the build looks, and a link in public/ that leads
+// out of it, at any depth (S1, first after #118). Links in public/images/uploads are the build's to take out, and it does that next.
+stop(sayRefused({ odd: oddFiles(museum) }, NOT_BUILT));
+const listed = publicFiles(museum, "cleared");
+stop(sayRefused({ links: listed.links, odd: listed.odd }, NOT_BUILT));
 
 // The editor's config (public/admin/config.yml, written by `npm run dev`) is never deployed (Andrew, 2026-12-21): `npm run build`, what a
 // host runs, passes --deploy, and a config left over from a dev run is taken out of public/ before the host publishes it.
@@ -35,24 +29,27 @@ if (process.argv.includes("--deploy")) {
 
 // The notes gate (Andrew, 2026-12-21): a page put straight into public/ by hand is published as it is, so one that mentions something kept
 // private stops the build, named by the page, never by what it matched. The pages this build writes come from the slice, already gated.
+const checked = checkPublic(museum, noteGateIndex(root), "cleared", undefined, publicFiles(museum, "cleared"));
 {
-  const idx = noteGateIndex(root);
-  const held: string[] = [];
-  const big: string[] = [];
-  for (const r of pages) {
-    const at = join(museum, "public", r);
-    let size: number;
-    try { size = lstatSync(at).size; } catch { continue; } // the editor's config, just taken out
-    const is = scanFile(r, size, (n) => firstBytes(at, n), idx);
-    if (is !== "clean") (is === "mentions" ? held : big).push(`public/${r}`);
-  }
-  if (held.length) {
-    console.error(`${held.join(", ")} ${held.length === 1 ? "mentions" : "mention"} something kept private, so the site wasn't built. Edit ${held.length === 1 ? "it" : "them"}, or take ${held.length === 1 ? "it" : "them"} out of public/.`);
-  }
+  const held = checked.mentions;
   // Never passed over in silence: a file the gate can't read is named, and the site waits (Andrew, 2026-12-22).
-  if (big.length) console.error(`${tooBig(big)}, so the site wasn't built. Make ${big.length === 1 ? "it" : "them"} smaller, or take ${big.length === 1 ? "it" : "them"} out of public/.`);
-  if (held.length || big.length) process.exit(1);
+  stop([
+    held.length ? `${held.join(", ")} ${held.length === 1 ? "mentions" : "mention"} something kept private, so the site wasn't built. Edit ${held.length === 1 ? "it" : "them"}, or take ${held.length === 1 ? "it" : "them"} out of public/.` : "",
+    ...sayRefused({ ...checked, mentions: [] }, NOT_BUILT),
+  ].filter(Boolean));
 }
+
+// MW-OVS-032: the build never puts a link in public/images/uploads, so any link there (or in a folder in it) came from elsewhere and could
+// hand the host a hidden file or one outside the museum. Links go, before anything is copied there: a copy onto a link would be written
+// through it, over the file it leads to (Chief's V2 of #119). Real files are left alone.
+const dropLinks = (at: string) => {
+  if (!existsSync(at)) return;
+  for (const e of readdirSync(at, { withFileTypes: true })) {
+    if (e.isSymbolicLink()) rmSync(join(at, e.name), { force: true });
+    else if (e.isDirectory()) dropLinks(join(at, e.name));
+  }
+};
+dropLinks(join(museum, "public/images/uploads"));
 
 mkdirSync(new URL("public/data/", root), { recursive: true });
 const slice = publicSlice(root);
@@ -110,24 +107,25 @@ if (existsSync(held)) {
     if (f.startsWith(".")) continue;
     if (!plain(f)) continue;
     if (isHidden(f)) kept++;
-    else (copyFileSync(new URL(f, held), new URL(f, served)), copied++);
+    else {
+      const was = entry(f)!;
+      copyFileSync(new URL(f, held), new URL(f, served));
+      const now = entry(f);
+      if (!now?.isFile() || now.ino !== was.ino || now.dev !== was.dev) {
+        rmSync(new URL(f, served), { force: true });
+        stop(sayRefused({ changed: [`media/uploads/${f}`] }, NOT_BUILT));
+      }
+      copied++;
+    }
   }
   // public/images/uploads is the build's own copy here (git ignores it), so a hidden record's file is taken out of it, wherever it came from.
   // An earlier build may have copied a link's target under the link's name: that copy goes too.
   for (const f of readdirSync(served)) if (isHidden(f) || (entry(f) && !plain(f))) rmSync(new URL(f, served), { recursive: true, force: true });
-  // MW-OVS-032: the build never puts a link here, so any link in this folder (or a folder in it: a committed sub/index.html that is a link)
-  // came from elsewhere and could hand the host a hidden file or one outside the museum. Links go; real files are left alone.
-  const dropLinks = (at: URL) => {
-    for (const f of readdirSync(at)) {
-      const p = new URL(encodeURIComponent(f), at);
-      const st = lstatSync(p);
-      if (st.isSymbolicLink()) rmSync(p, { force: true });
-      else if (st.isDirectory()) dropLinks(new URL(`${encodeURIComponent(f)}/`, at));
-    }
-  };
-  dropLinks(served);
   console.log(`copied ${copied} held file${copied === 1 ? "" : "s"} into public/images/uploads${kept ? `; ${kept} kept back (records off the visitor view)` : ""}`);
 } else if (existsSync(served)) {
   const exposed = readdirSync(served).filter(isHidden).length;
   if (exposed) console.warn(`warning: ${exposed} file${exposed === 1 ? "" : "s"} of records kept off the visitor view sit in public/images/uploads, which the host publishes. Move the museum's uploads (Desk, Site: "Move uploads out of public/") to stop that.`);
 }
+
+// Last of all: what the host will publish is what was checked. Anything swapped, added or edited while the build ran stops it here.
+stop(sayRefused(sinceChecked(museum, checked.pins), NOT_BUILT));

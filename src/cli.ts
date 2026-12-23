@@ -509,22 +509,30 @@ const COMMANDS: Record<string, Command> = {
     options: [["--museum <folder>", "the museum (default: this folder)"], ["--private-ok", "send even though it can't be told whether the repository is private"], ["--exposure-ok", "send even though some records are unverified or may be sensitive and undecided"]],
     run: async (_pos, flags) => {
       const dir = museumHere(flags);
-      const guard = async () => {
+      /** Everything that must hold before a push; answers the commit that was checked, the only one that may go. */
+      const guard = async (): Promise<string> => {
+        const { commitToSend, pushBreaches } = await import("./pushcheck.ts");
+        const { oddFiles, sayRefused } = await import("./publicfiles.ts");
+        const commit = commitToSend(dir);
+        if (!commit) throw new Plain("Nothing is committed on main yet, so there is nothing to send.");
+        const odd = oddFiles(dir); // before anything is read: a pipe would hold this for ever
+        if (odd.length) throw new Plain(sayRefused({ odd }, "so nothing was sent").join(" "));
         // MW-OVS-007: what the owner keeps private never goes to a public repository.
         const ex = exposure(dir);
         if (ex.undecided.length && !flags["exposure-ok"]) throw new Plain(`${describeExposure(ex)} would reach the visitor view. Nothing was sent.\n  Decide them on the Site screen (keep off, or say you looked), or:  mw sync --exposure-ok`);
         const w = withheld(dir);
         if (anyWithheld(w)) await visibility(w);
         // The notes gate beyond the desk (Andrew, 2026-12-21): a hand edit is checked against what is committed and what is sealed before it goes.
-        const { breaches, describeBreaches, museumIndex } = await import("./notegate.ts");
+        const { describeBreaches } = await import("./notegate.ts");
         const { unlockOwner, vaultExists } = await import("./vault.ts");
         let sealedKey: Buffer | undefined;
         if (vaultExists(dir)) {
           const passcode = process.env.MW_PASSCODE ?? (await ask("Owner passcode (to check what would be published against what is sealed): "));
           try { sealedKey = unlockOwner(dir, passcode); } catch { throw new Plain("That passcode doesn't open this museum's private store, so what would be published can't be checked against it. Nothing was sent."); }
         }
-        const bad = breaches(dir, museumIndex(dir, sealedKey));
+        const bad = pushBreaches(dir, commit, sealedKey);
         if (bad.length) throw new Plain(describeBreaches(bad));
+        return commit;
       };
       const visibility = async (w: ReturnType<typeof withheld>) => {
         const origin = G.git(dir, ["remote", "get-url", "origin"]).out;
@@ -541,8 +549,9 @@ const COMMANDS: Record<string, Command> = {
       const fetched = G.fetchRemote(dir);
       if (!fetched.ok) {
         if (/couldn't find remote ref|not found|does not appear/i.test(fetched.out) && !/Could not resolve|unable to access/i.test(fetched.out)) {
-          await guard();
-          const pushed = G.git(dir, ["push", "-q", "-u", "origin", "main"]);
+          const commit = await guard();
+          const pushed = G.pushCommit(dir, commit);
+          if (pushed.ok && G.fetchRemote(dir).ok) G.git(dir, ["branch", "-q", "--set-upstream-to=origin/main", "main"]);
           if (!pushed.ok) throw new Plain(`GitHub didn't take the museum:\n  ${pushed.out.split("\n").join("\n  ")}`);
           console.log(`✓ Sent the museum to ${remote.out} (it was empty there).`);
           return 0;
@@ -566,8 +575,8 @@ const COMMANDS: Record<string, Command> = {
         return c.ok ? 0 : 1;
       }
       if (ahead) {
-        await guard();
-        const r = G.git(dir, ["push", "-q", "origin", "main"]);
+        const commit = await guard();
+        const r = G.pushCommit(dir, commit);
         if (!r.ok) throw new Plain(`GitHub didn't take the commits:\n  ${r.out.split("\n").join("\n  ")}`);
         G.fetchRemote(dir);
         console.log(`✓ Sent ${ahead} commit${ahead === 1 ? "" : "s"} to GitHub.`);

@@ -6,11 +6,14 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { breaches, describeBreaches, museumIndex } from "../src/notegate.ts";
-import { publicFiles } from "../src/publicfiles.ts";
+import { noteIndex } from "../src/notescan.ts";
+import { checkPublic, publicFiles, sinceChecked } from "../src/publicfiles.ts";
+import { commitToSend, pushBreaches } from "../src/pushcheck.ts";
+import { pushCommit } from "../src/serve/git.ts";
 import { box, client, type Box } from "./admin/box.ts";
 import { freshMuseum, MW, run, tmp } from "./helpers.ts";
 
@@ -94,12 +97,13 @@ describe("links in public/: refused by the build and the push check alike", () =
     assert.ok(!existsSync(join(dir, "media/data")));
   });
 
-  it("attack: a link in public/images/uploads with no media/uploads folder, where the build clears nothing", () => {
+  it("attack: a link in public/images/uploads with no media/uploads folder: the push refuses it, and the build takes it out", () => {
     const dir = museum("links-old");
     rmSync(join(dir, "media/uploads"), { recursive: true });
     link(dir, "../../../src/model/records/r-0009.json", "images/uploads/scan.txt");
-    assert.notEqual(run(dir, "scripts/build-public.ts").code, 0);
     assert.deepEqual(pushNames(dir), ["public/images/uploads/scan.txt"]);
+    assert.equal(run(dir, "scripts/build-public.ts").code, 0);
+    assert.throws(() => lstatSync(join(dir, "public/images/uploads/scan.txt")));
   });
 
   it("attack: a page whose name holds #, ? or % is read by the build too", () => {
@@ -127,6 +131,166 @@ describe("links in public/: refused by the build and the push check alike", () =
     assert.ok(lstatSync(join(dir, "public/mill.html")).isSymbolicLink(), "it is left as it was");
     writeFileSync(join(dir, "public/docs/mill.html"), `<p>${TITLE}</p>`);
     assert.notEqual(run(dir, "scripts/build-public.ts").code, 0, "what a link inside public/ opens is judged under its own name");
+  });
+});
+
+const node = (cwd: string, ...a: string[]) => {
+  const r = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", ...a], { cwd, encoding: "utf8", timeout: 20_000 });
+  assert.equal(r.error, undefined, `it hung: ${a.join(" ")}`);
+  return { code: r.status, out: r.stdout + r.stderr };
+};
+const pipe = (dir: string, rel: string) => { rmSync(join(dir, rel), { recursive: true, force: true }); mkdirSync(dirname(join(dir, rel)), { recursive: true }); execFileSync("mkfifo", [join(dir, rel)]); };
+const gitIn = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, encoding: "utf8", stdio: "pipe" });
+const save = (dir: string) => { if (!existsSync(join(dir, ".git"))) gitIn(dir, "init", "-q", "-b", "main"); gitIn(dir, "add", "-A"); gitIn(dir, "commit", "-qm", "x", "--allow-empty"); };
+const sent = (dir: string) => pushBreaches(dir, commitToSend(dir)!);
+
+describe("Chief's V2 of #119, 1: links at any depth", () => {
+  it("attack: a link inside a clean folder in public/images/uploads is refused by the push, with a media/uploads folder or without", () => {
+    for (const keep of [true, false]) {
+      const dir = museum("v2-nested");
+      link(dir, "../../../../src/model/records/r-0009.json", "images/uploads/sub/x.json");
+      if (!keep) rmSync(join(dir, "media/uploads"), { recursive: true });
+      assert.deepEqual(pushNames(dir), ["public/images/uploads/sub/x.json"]);
+      gitIn(dir, "init", "-q", "-b", "main"); gitIn(dir, "add", "-A"); gitIn(dir, "add", "-f", "public/images/uploads"); gitIn(dir, "commit", "-qm", "x");
+      assert.deepEqual(sent(dir).map((b) => b.id), ["public/images/uploads/sub/x.json"]);
+    }
+  });
+  it("attack: a link many clean folders down, beside clean pages", () => {
+    const dir = museum("v2-deep");
+    mkdirSync(join(dir, "public/a/b/c/d"), { recursive: true });
+    for (const f of ["a/one.html", "a/b/two.html", "a/b/c/d/three.html"]) writeFileSync(join(dir, "public", f), "<p>About the mill.</p>");
+    link(dir, "../../../../../media/uploads/r-0009.jpg", "a/b/c/d/pic.jpg"); save(dir);
+    const built = run(dir, "scripts/build-public.ts");
+    assert.notEqual(built.code, 0); assert.ok(built.out.includes("public/a/b/c/d/pic.jpg"));
+    assert.deepEqual(pushNames(dir), ["public/a/b/c/d/pic.jpg"]);
+    assert.deepEqual(sent(dir).map((b) => b.id), ["public/a/b/c/d/pic.jpg"]);
+  });
+  it("attack: a link where the build copies a photograph: the file it leads to is not written over, and the photograph is copied", () => {
+    const dir = museum("v2-through"), own = tmp("v2-own");
+    writeFileSync(join(own, "keep.txt"), "mine\n");
+    writeFileSync(join(dir, "media/uploads/r-0001.jpg"), PHOTO);
+    link(dir, join(own, "keep.txt"), "images/uploads/r-0001.jpg");
+    const built = run(dir, "scripts/build-public.ts");
+    assert.equal(built.code, 0, built.out);
+    assert.equal(readFileSync(join(own, "keep.txt"), "utf8"), "mine\n");
+    assert.ok(lstatSync(join(dir, "public/images/uploads/r-0001.jpg")).isFile());
+  });
+  it("attack: media/uploads is itself a link, so the build would copy another folder onto the site", () => {
+    const dir = museum("v2-media");
+    rmSync(join(dir, "media/uploads"), { recursive: true }); symlinkSync("../src/model", join(dir, "media/uploads")); save(dir);
+    const built = run(dir, "scripts/build-public.ts");
+    assert.notEqual(built.code, 0); assert.ok(built.out.includes("media/uploads"));
+    assert.ok(!existsSync(join(dir, "public/images/uploads/evidence.json")));
+    assert.ok(sent(dir).some((b) => b.id === "media/uploads"));
+  });
+});
+
+describe("Chief's V2 of #119, 2: swapped after it was looked at", () => {
+  const PAGE = "<p>About the mill.</p>";
+  const swapped = (name: string) => {
+    const dir = museum(name), own = tmp("v2-swap");
+    mkdirSync(join(dir, "public/docs/in"), { recursive: true }); writeFileSync(join(dir, "public/docs/in/a.html"), PAGE);
+    mkdirSync(join(own, "in")); writeFileSync(join(own, "in/a.html"), PAGE);
+    return { dir, swap: () => { renameSync(join(dir, "public/docs"), join(dir, "was")); symlinkSync(own, join(dir, "public/docs")); } };
+  };
+  it("attack: a folder above a listed page is swapped for a link to a clean one: the page is not read through it", () => {
+    const { dir, swap } = swapped("v2-anc");
+    const listed = publicFiles(dir);
+    assert.ok(listed.pages.includes("docs/in/a.html"));
+    swap();
+    const c = checkPublic(dir, noteIndex({ titles: [], texts: [] }), "refused", undefined, listed);
+    assert.deepEqual(c.changed, ["public/docs/in/a.html"]);
+    assert.ok(!c.pins.has("public/docs/in/a.html"));
+  });
+  it("attack: a listed page is swapped for a link, for a pipe, or for a link to a pipe: refused, and nothing hangs", () => {
+    for (const how of ["link", "pipe", "link to a pipe"]) {
+      const { dir } = swapped("v2-page");
+      const listed = publicFiles(dir), at = join(dir, "public/docs/in/a.html");
+      rmSync(at);
+      if (how === "link") symlinkSync(join(dir, "package.json"), at); else if (how === "pipe") pipe(dir, "public/docs/in/a.html"); else { pipe(dir, "p"); symlinkSync(join(dir, "p"), at); }
+      assert.deepEqual(checkPublic(dir, noteIndex({ titles: [], texts: [] }), "refused", undefined, listed).changed, ["public/docs/in/a.html"], how);
+    }
+  });
+  it("attack: swapped, added or edited after the build's check: the last look finds it", () => {
+    const { dir, swap } = swapped("v2-late");
+    const { pins } = checkPublic(dir, noteIndex({ titles: [], texts: [] }), "refused");
+    assert.deepEqual(sinceChecked(dir, pins), { links: [], odd: [], changed: [] });
+    writeFileSync(join(dir, "public/new.html"), TITLE);
+    assert.deepEqual(sinceChecked(dir, pins).changed, ["public/new.html"]);
+    swap();
+    assert.deepEqual(sinceChecked(dir, pins).links, ["public/docs"]);
+  });
+  it("attack: the commit holds what the disk no longer shows: a link, a page and a folder link, taken out or made clean on disk only", () => {
+    const dir = museum("v2-commit");
+    link(dir, "../media/uploads/r-0009.jpg", "pic.jpg"); link(dir, "../src", "code"); link(dir, "docs/../../src/model/records/r-0009.json", "round.json");
+    mkdirSync(join(dir, "public/docs"), { recursive: true });
+    writeFileSync(join(dir, "public/page.html"), `<p>${TITLE}</p>`);
+    writeFileSync(join(dir, "public/hidden.html"), `<p>${TITLE}</p>`); writeFileSync(join(dir, ".gitattributes"), "public/hidden.html export-ignore\n");
+    save(dir);
+    for (const f of ["pic.jpg", "code", "round.json", "hidden.html"]) rmSync(join(dir, "public", f));
+    writeFileSync(join(dir, "public/page.html"), PAGE);
+    assert.deepEqual(pushNames(dir), [], "the disk is clean");
+    const b = sent(dir);
+    assert.deepEqual(b.map((x) => x.id).sort(), ["public/code", "public/hidden.html", "public/page.html", "public/pic.jpg", "public/round.json"]);
+    assert.match(describeBreaches(b), /commit your changes first/);
+    assert.ok(!describeBreaches(b).includes("Quillfeather"));
+    save(dir);
+    assert.deepEqual(sent(dir), []);
+  });
+  it("attack: main moves after the check: only the commit that was checked is sent", () => {
+    const dir = museum("v2-hash"); save(dir);
+    const bare = join(tmp("v2-remote"), "r.git"); gitIn(dir, "init", "-q", "--bare", bare); gitIn(dir, "remote", "add", "origin", bare);
+    const checked = commitToSend(dir)!;
+    writeFileSync(join(dir, "public/late.html"), TITLE); save(dir);
+    assert.ok(pushCommit(dir, checked).ok);
+    assert.equal(gitIn(bare, "rev-parse", "main").trim(), checked);
+  });
+  it("attack: another repository set inside public/", () => {
+    const dir = museum("v2-sub"); save(dir);
+    gitIn(dir, "update-index", "--add", "--cacheinfo", `160000,${commitToSend(dir)},public/other`); gitIn(dir, "commit", "-qm", "sub");
+    assert.deepEqual(sent(dir).map((b) => [b.id, b.odd]), [["public/other", true]]);
+  });
+  it("control: links that stay inside public/, and a clean museum, pass in the commit as on disk", () => {
+    const dir = museum("v2-ok");
+    mkdirSync(join(dir, "public/docs"), { recursive: true }); writeFileSync(join(dir, "public/docs/mill.html"), PAGE);
+    link(dir, "docs/mill.html", "mill.html"); link(dir, "docs", "papers"); link(dir, "../papers/mill.html", "docs/again.html"); link(dir, "../public/docs", "over");
+    save(dir);
+    assert.deepEqual(sent(dir), []);
+    const built = run(dir, "scripts/build-public.ts"); assert.equal(built.code, 0, built.out);
+  });
+});
+
+describe("Chief's V2 of #119, 3: pipes and other special files", () => {
+  // Every place at once, so few programs are started; each one must be named, and each alone used to be passed over or to hang.
+  for (const [where, rels] of [
+    ["in public/", ["public/pipe", "public/a/b/pipe.html", "public/data/museum.json", "public/archive.html", "public/admin/config.yml", "public/images/uploads/r-0001.jpg", "public/images/uploads/sub/pipe"]],
+    ["where the build and the push read", ["src/model/records/r-0005.json", "src/model/evidence.json", "src/model/questions/q.json", "media/uploads/r-0005.jpg", "meta/sequences.json", "packs/p.json", "private/register/r-0001.enc"]],
+  ] as const) it(`attack: pipes ${where}: the build, the model check and the push refuse them by name, and none hangs`, () => {
+    const dir = museum("v2-pipe"); save(dir);
+    for (const rel of rels) pipe(dir, rel);
+    const runs: [string, { code: number | null; out: string }][] = [["build", node(dir, "scripts/build-public.ts", "--deploy")]];
+    if (where !== "in public/") runs.push(["check", node(dir, "scripts/check-model.ts")]);
+    runs.push(["push", node(dir, "--input-type=module", "-e", `import { pushBreaches, commitToSend } from ${JSON.stringify(new URL("../src/pushcheck.ts", import.meta.url).href)}; const b = pushBreaches(process.cwd(), commitToSend(process.cwd())); console.log(b.map((x) => x.id).join()); process.exit(b.length ? 1 : 0);`)]);
+    for (const [what, r] of runs) { assert.notEqual(r.code, 0, `${what}: ${r.out}`); for (const rel of rels) assert.ok(r.out.includes(rel), `${what}, ${rel}: ${r.out}`); }
+  });
+  it("attack: links to a device and to a pipe, where records are kept and in public/", () => {
+    const dir = museum("v2-dev"); save(dir);
+    symlinkSync("/dev/zero", join(dir, "src/model/records/r-0006.json"));
+    assert.ok(node(dir, "scripts/build-public.ts").out.includes("src/model/records/r-0006.json"));
+    assert.deepEqual(sent(dir).map((b) => b.id), ["src/model/records/r-0006.json"]);
+    rmSync(join(dir, "src/model/records/r-0006.json"));
+    link(dir, "/dev/zero", "zero.html"); pipe(dir, "public/p"); link(dir, "p", "q.html");
+    const built = node(dir, "scripts/build-public.ts");
+    assert.notEqual(built.code, 0);
+    for (const n of ["public/zero.html", "public/q.html", "public/p"]) { assert.ok(built.out.includes(n), built.out); assert.ok(pushNames(dir).includes(n)); }
+  });
+  it("attack: `mw sync` with a pipe among the records says so and sends nothing", () => {
+    const dir = museum("v2-sync"); save(dir);
+    const bare = join(tmp("v2-sync-remote"), "r.git"); gitIn(dir, "init", "-q", "--bare", bare); gitIn(dir, "remote", "add", "origin", bare);
+    pipe(dir, "src/model/records/r-0005.json");
+    const r = node(dir, MW, "sync", "--museum", dir);
+    assert.notEqual(r.code, 0); assert.ok(r.out.includes("r-0005.json"), r.out);
+    assert.throws(() => gitIn(bare, "rev-parse", "--verify", "main"));
   });
 });
 

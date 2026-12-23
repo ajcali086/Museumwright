@@ -59,8 +59,9 @@ import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
 import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
-import { breaches, describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature } from "../notegate.ts";
-import { isHandWritten } from "../publicfiles.ts";
+import { describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature } from "../notegate.ts";
+import { isHandWritten, oddFiles, sayRefused } from "../publicfiles.ts";
+import { commitToSend, pushBreaches } from "../pushcheck.ts";
 import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
@@ -1848,6 +1849,10 @@ export function createMuseumServer(opts: ServeOptions) {
             }
             if (b.action === "push") {
               // A public repository must never be sent what the owner keeps private; one we can't read the visibility of needs the owner's word.
+              const commit = commitToSend(dir);
+              if (!commit) throw new DeskError(409, "Nothing is committed on main yet, so there is nothing to send.");
+              const odd = oddFiles(dir); // before anything is read: a pipe would hold the desk for ever
+              if (odd.length) throw new DeskError(409, sayRefused({ odd }, "so nothing was sent").join(" "));
               const held = withheld(dir);
               if (anyWithheld(held)) {
                 const seen = await (opts.repoVisibility ?? repoVisibility)(remote.repo);
@@ -1862,9 +1867,9 @@ export function createMuseumServer(opts: ServeOptions) {
               // hand-written pages in public/) is checked against what is committed and what is sealed, so a hand edit is caught here.
               const sealedKey = desk.key(token);
               if (vaultExists(dir) && !sealedKey) throw new DeskError(423, "Sign in with your passcode first, so what would be published can be checked against what is sealed. Nothing was sent.");
-              const bad = breaches(dir, museumIndex(dir, sealedKey));
+              const bad = pushBreaches(dir, commit, sealedKey);
               if (bad.length) throw new DeskError(409, describeBreaches(bad), { noteGate: true, breaches: bad });
-              const r = G.pushRemote(dir, remote.token);
+              const r = G.pushRemote(dir, commit, remote.token);
               if (!r.ok) throw new DeskError(502, /rejected|non-fast-forward|fetch first/i.test(r.out) ? "GitHub has commits the box doesn't. Take them first (Pull), then push." : `Couldn't reach GitHub: ${r.out}`);
               return { ok: true, summary: "Sent the box's commits to GitHub" };
             }
