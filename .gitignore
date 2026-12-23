@@ -4,4 +4,5 @@ dist/
 *.log
 site/
 dist-exe/
+test-reports/
 .cache/
