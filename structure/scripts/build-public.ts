@@ -3,18 +3,29 @@
  * for whatever render reads it. Run by `npm run build`, after the model check.
  */
 import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ARCHIVE_CSS, archiveHtml } from "./lib/archive.ts";
 import { createCite, type Slice } from "./lib/cite.ts";
 import { noteGateIndex, publicSlice } from "./lib/public.ts";
 import { scanFile, tooBig } from "./lib/notescan.ts";
+import { publicFiles, refusedLinks } from "./lib/publicfiles.ts";
 
 const root = new URL("../", import.meta.url);
 /** A file's first n bytes, or all of it. */
-function firstBytes(at: URL, n?: number): Uint8Array {
+function firstBytes(at: string, n?: number): Uint8Array {
   if (n === undefined) return readFileSync(at);
   const fd = openSync(at, "r");
   try { const b = Buffer.alloc(n); return b.subarray(0, readSync(fd, b, 0, n, 0)); } finally { closeSync(fd); }
 }
+// First of all, before anything in public/ is written or cleared: a link that leads out of it (S1, first after #118).
+const museum = fileURLToPath(root);
+const { pages, links } = publicFiles(museum);
+if (links.length) {
+  console.error(`${refusedLinks(links)}, so the site wasn't built. Take ${links.length === 1 ? "it" : "them"} out of public/, or put the file itself there.`);
+  process.exit(1);
+}
+
 // The editor's config (public/admin/config.yml, written by `npm run dev`) is never deployed (Andrew, 2026-12-21): `npm run build`, what a
 // host runs, passes --deploy, and a config left over from a dev run is taken out of public/ before the host publishes it.
 if (process.argv.includes("--deploy")) {
@@ -26,26 +37,15 @@ if (process.argv.includes("--deploy")) {
 // private stops the build, named by the page, never by what it matched. The pages this build writes come from the slice, already gated.
 {
   const idx = noteGateIndex(root);
-  const pub = new URL("public/", root);
-  const generated = new Set(["data/museum.json", "data/cite.json", "archive.html", "archive.css"]);
   const held: string[] = [];
   const big: string[] = [];
-  const walk = (rel: string) => {
-    let names: string[] = [];
-    try { names = readdirSync(new URL(rel, pub)); } catch { return; }
-    for (const n of names) {
-      const r = rel + n;
-      if (generated.has(r) || r === "images/uploads" || r.startsWith("images/uploads/")) continue;
-      let st;
-      try { st = lstatSync(new URL(r, pub)); } catch { continue; }
-      if (st.isDirectory()) walk(r + "/");
-      else if (st.isFile()) {
-        const is = scanFile(r, st.size, (n) => firstBytes(new URL(r, pub), n), idx);
-        if (is !== "clean") (is === "mentions" ? held : big).push(`public/${r}`);
-      }
-    }
-  };
-  walk("");
+  for (const r of pages) {
+    const at = join(museum, "public", r);
+    let size: number;
+    try { size = lstatSync(at).size; } catch { continue; } // the editor's config, just taken out
+    const is = scanFile(r, size, (n) => firstBytes(at, n), idx);
+    if (is !== "clean") (is === "mentions" ? held : big).push(`public/${r}`);
+  }
   if (held.length) {
     console.error(`${held.join(", ")} ${held.length === 1 ? "mentions" : "mention"} something kept private, so the site wasn't built. Edit ${held.length === 1 ? "it" : "them"}, or take ${held.length === 1 ? "it" : "them"} out of public/.`);
   }
