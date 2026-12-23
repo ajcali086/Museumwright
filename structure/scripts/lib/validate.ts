@@ -4,6 +4,8 @@
  * build's first green comes before any content exists.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   ENTITY_KINDS,
   LINK_BASES,
@@ -17,6 +19,7 @@ import {
 } from "./model.ts";
 import { metadataIn } from "./media-check.ts";
 import { loadPack, packProblems } from "./pack.ts";
+import { listedFiles, listedNames } from "./publicfiles.ts";
 import { readWhen } from "./when.ts";
 import { heldOffByDefault, PUBLIC_FILES, PUBLIC_FOLDERS, publicSlice } from "./public.ts";
 
@@ -130,7 +133,7 @@ export const checks: Check[] = [
           ...(r.held
             ? fail(media.length > 0 || passages.length > 0, `${r.id}: held, but no file and no text`)
             : fail(media.length === 0, `${r.id}: not held, names files`)),
-          ...media.flatMap((path) => fail(existsSync(new URL(path, base)), `${r.id}: ${path} missing`)),
+          ...media.flatMap((path) => fail(listedFiles(fileURLToPath(base), path).length > 0, `${r.id}: ${path} missing`)),
           ...dupes(passages.map((p) => p.id)).map((id) => `${r.id}: passage ${id} twice`),
           ...passages.flatMap((p) => fail(/^[a-z0-9-]+$/.test(p.id ?? "") && typeof p.text === "string", `${r.id}: passage ${p.id} malformed`)),
           ...(r.found_in
@@ -452,9 +455,10 @@ export const checks: Check[] = [
             .filter((r) => (r as { visibility?: string }).visibility !== "private")
             .flatMap((r) =>
               (r.media ?? []).flatMap((path) => {
-                const file = new URL(path, base);
-                const ext = path.split(".").pop() ?? "";
-                return existsSync(file) ? fail(metadataIn(readFileSync(file), ext).length === 0, `${r.id}: ${path} carries ${metadataIn(readFileSync(file), ext).join(", ")}`) : [];
+                return listedFiles(fileURLToPath(base), path).flatMap((file) => {
+                  const found = metadataIn(readFileSync(file), file.split(".").pop() ?? "");
+                  return fail(found.length === 0, `${r.id}: ${path} carries ${found.join(", ")}`);
+                });
               }),
             ),
   },
@@ -492,7 +496,7 @@ export const checks: Check[] = [
             // In a museum whose held files live in media/uploads, public/images/uploads is the build's copy (git ignores it, and every
             // build takes a hidden record's file out of it), so the committed folder is the one that counts.
             ...(existsSync(new URL("media/uploads/", base)) ? ["media/uploads"] : ["public/images/uploads"]).flatMap((u) =>
-              fail(!existsSync(new URL(`${u}/${p.split("/").pop()}`, base)) || /^(\.\/)?(public|media\/uploads)\//.test(p), `${r.id}: private, but a copy of ${p.split("/").pop()} is in ${u}`),
+              fail(!listedNames(p).some((n) => existsSync(join(fileURLToPath(base), u, n))) || /^(\.\/)?(public|media\/uploads)\//.test(p), `${r.id}: private, but a copy of ${p.split("/").pop()} is in ${u}`),
             ),
           ]),
         ),

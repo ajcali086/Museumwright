@@ -169,7 +169,7 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
     // file that mentions a hidden record, or a private value, is left out of the copy whole. A .json file the program doesn't keep itself
     // is such a text file too (Andrew, 2026-12-22), and so is one that can't be read as JSON. One too big to read stops the copy, by name (Andrew, 2026-12-22).
     // A hidden record's own file goes first (MW-OVS-018): only its JSON was left out before.
-    for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..")) rmSync(join(at, f), { force: true });
+    for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..") && statSync(join(at, f), { throwIfNoEntry: false })?.isFile()) rmSync(join(at, f), { force: true });
     const big: string[] = [];
     for (const f of walk(at)) {
       if (programJson(at, f)) continue;

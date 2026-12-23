@@ -24,6 +24,20 @@ export const COPIED_FROM = ["media", "media/uploads"];
 /** What the build and the push read beside public/. */
 const READ_TOO = ["src", "meta", "packs", "media", "private"];
 
+/**
+ * What a record's media path can name: the file so spelled, and the one it opens when read as an address (`scan%20one.jpg` is "scan one.jpg",
+ * and # or ? ends the name). Records have been written both ways, so a hidden record holds back both, and a check looks at both.
+ */
+export function listedAs(path: unknown): string[] {
+  const p = String(path ?? "").replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
+  const address = p.split(/[#?]/)[0].replace(/(?:%[0-9a-f]{2})+/gi, (x) => { try { return decodeURIComponent(x); } catch { return x; } }).replace(/\\/g, "/");
+  return [...new Set([p, address])].filter((x) => x && !x.endsWith("/"));
+}
+/** The file names of those, without their folders. */
+export const listedNames = (path: unknown): string[] => [...new Set(listedAs(path).map((p) => p.split("/").pop()!))];
+/** Those that are files in the museum. */
+export const listedFiles = (museum: string, path: unknown): string[] => listedAs(path).map((p) => join(museum, p)).filter((at) => { try { return statSync(at).isFile(); } catch { return false; } });
+
 /** Paths from the museum's root. `links`: refused links. `odd`: neither a file nor a folder, or a folder that can't be read. */
 export type Refused = { links: string[]; odd: string[] };
 const stat = (at: string): Stats | undefined => { try { return lstatSync(at); } catch { return undefined; } };

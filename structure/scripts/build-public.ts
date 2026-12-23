@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { ARCHIVE_CSS, archiveHtml } from "./lib/archive.ts";
 import { createCite, type Slice } from "./lib/cite.ts";
 import { noteGateIndex, publicSlice } from "./lib/public.ts";
-import { checkPublic, oddFiles, publicFiles, sayRefused, sinceChecked } from "./lib/publicfiles.ts";
+import { checkPublic, listedNames, oddFiles, publicFiles, sayRefused, sinceChecked } from "./lib/publicfiles.ts";
 
 const root = new URL("../", import.meta.url);
 const museum = fileURLToPath(root);
@@ -76,11 +76,11 @@ if (archive) {
 // so each build copies into public/images/uploads the files a visitor may see, and no file of a record kept off the visitor view:
 // none in its media list, none named for it (its id, in any case, then anything but a letter or digit).
 const shownIds = new Set(slice.records.map((r) => String((r as { id?: unknown }).id)));
-const recordsDir = new URL("src/model/records/", root);
+const recordsDir = join(museum, "src/model/records");
 const hidden = (existsSync(recordsDir) ? readdirSync(recordsDir).filter((f) => f.endsWith(".json")) : []).flatMap((f) => {
   try {
-    const r = JSON.parse(readFileSync(new URL(f, recordsDir), "utf8")) as { id?: unknown; media?: unknown };
-    return shownIds.has(String(r.id)) ? [] : [{ id: String(r.id ?? ""), files: (Array.isArray(r.media) ? r.media : []).map((m) => String(m).split(/[\\/]/).pop()!.toLowerCase()) }];
+    const r = JSON.parse(readFileSync(join(recordsDir, f), "utf8")) as { id?: unknown; media?: unknown };
+    return shownIds.has(String(r.id)) ? [] : [{ id: String(r.id ?? ""), files: (Array.isArray(r.media) ? r.media : []).flatMap((m) => listedNames(m).map((n) => n.toLowerCase())) }];
   } catch {
     return [];
   }

@@ -13,7 +13,9 @@ import { breaches, describeBreaches, museumIndex } from "../src/notegate.ts";
 import { noteIndex } from "../src/notescan.ts";
 import { checkPublic, publicFiles, sinceChecked } from "../src/publicfiles.ts";
 import { commitToSend, pushBreaches } from "../src/pushcheck.ts";
-import { pushCommit } from "../src/serve/git.ts";
+import { extractHead, pushCommit } from "../src/serve/git.ts";
+import { shareableArchive } from "../src/serve/shareable.ts";
+import { hiddenFiles, withheld } from "../src/serve/withheld.ts";
 import { box, client, type Box } from "./admin/box.ts";
 import { freshMuseum, MW, run, tmp } from "./helpers.ts";
 
@@ -342,6 +344,74 @@ describe("Chief's re-V2 of #119: upload names holding #, ? or %", () => {
     const dir = withNames("re-plain", ["r-0009-a.jpg", "r-00091.jpg", "mill photo.jpg", "caf\u00e9.jpg"], ["r-0009-a.jpg"]);
     assert.equal(run(dir, "scripts/build-public.ts").code, 0);
     assert.deepEqual(here(dir), ["r-00091.jpg", "mill photo.jpg", "caf\u00e9.jpg"].sort());
+  });
+});
+
+describe("beside Chief's re-V2 of #119: a private record filed, or listing its photograph, under a name with #, ? or %", () => {
+  const rec = (dir: string, file: string, r: object) => writeFileSync(join(dir, "src/model/records", file), JSON.stringify(r, null, 2) + "\n");
+  const hiddenRec = { ...v, id: "r-0009", title: TITLE, visibility: "private" };
+  const bare = (name: string) => { const dir = museum(name); for (const f of ["src/model/records/r-0009.json", "media/uploads/r-0009.jpg"]) rmSync(join(dir, f)); return dir; };
+  const put = (dir: string, f: string, bytes: string | Buffer = "photo") => { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), bytes); };
+  const published = (dir: string) => readdirSync(join(dir, "public/images/uploads")).sort();
+
+  for (const file of ["r-0001.json?x.json", "r-0001.json#x.json", "r%2D0001.json", "r-0009#x.json"])
+    it(`attack: the private record is in ${file}: the build reads that file, not another, and publishes nothing of it`, () => {
+      const dir = bare("nm-rec");
+      rec(dir, file, { ...hiddenRec, media: ["private/scan.jpg"] });
+      for (const f of ["r-0009.jpg", "scan.jpg", "mill.jpg"]) for (const u of ["media/uploads", "public/images/uploads"]) put(dir, `${u}/${f}`);
+      const built = run(dir, "scripts/build-public.ts");
+      assert.equal(built.code, 0, built.out);
+      assert.deepEqual(published(dir), ["mill.jpg"]);
+      const slice = readFileSync(join(dir, "public/data/museum.json"), "utf8");
+      assert.ok(!slice.includes("Quillfeather"));
+      assert.equal(slice.split('"id": "r-0001"').length, 2, "the record beside it is there once, not twice");
+      assert.notEqual(run(dir, "scripts/check-model.ts").code, 0, "the model check still refuses the file's name");
+    });
+
+  for (const [listed, real] of [["scan%20one.jpg", "scan one.jpg"], ["Scan%20One.JPG", "scan one.jpg"], ["caf%C3%A9.jpg", "caf\u00e9.jpg"], ["scan.jpg?v=2", "scan.jpg"], ["scan.jpg#front/x", "scan.jpg"], ["100%/scan%20b.jpg", "scan b.jpg"], ["a%2Fscan.jpg", "scan.jpg"], ["scan%20one.jpg", "scan%20one.jpg"], ["scan#one.jpg", "scan#one.jpg"]])
+    it(`attack: a private record lists ${listed} and the photograph is ${real}: kept back by the build and by the rule the box and the shareable copy use, and the check says so`, () => {
+      const dir = bare("nm-list");
+      rec(dir, "r-0009.json", { ...hiddenRec, media: [`private/${listed}`] });
+      for (const u of ["media/uploads", "public/images/uploads"]) { put(dir, `${u}/${real}`); put(dir, `${u}/mill.jpg`); }
+      const built = run(dir, "scripts/build-public.ts");
+      assert.equal(built.code, 0, built.out);
+      assert.deepEqual(published(dir), ["mill.jpg"]);
+      const kept = [...hiddenFiles(dir, withheld(dir))].map((f) => f.toLowerCase());
+      for (const u of ["media/uploads", "public/images/uploads"]) { assert.ok(kept.includes(`${u}/${real.toLowerCase()}`), kept.join()); assert.ok(!kept.includes(`${u}/mill.jpg`)); }
+      if (listed.toLowerCase() === listed) assert.match(run(dir, "scripts/check-model.ts").out, /private, but a copy of .* is in media\/uploads/);
+    });
+
+  it("attack: the shareable copy: neither spelling's photograph is in it, and a listing that opens a folder doesn't stop it", () => {
+    const dir = bare("nm-copy");
+    rec(dir, "r-0009.json", { ...hiddenRec, media: ["private/scan%20one.jpg", "media/uploads#x.jpg", "media/.#y"] });
+    for (const f of ["scan one.jpg", "scan%20one.jpg", "mill.jpg"]) put(dir, `media/uploads/${f}`);
+    save(dir);
+    const tgz = shareableArchive(dir, (into) => extractHead(dir, into));
+    const files = execFileSync("tar", ["-tzf", "-"], { input: tgz, encoding: "utf8" });
+    assert.ok(files.includes("uploads/mill.jpg") && !files.includes("uploads/scan"), files);
+  });
+
+  it("attack: a shown photograph with # in its name is looked at for a camera's data too", () => {
+    const dir = bare("nm-exif");
+    const at = join(dir, "src/model/museum.json"), m = JSON.parse(readFileSync(at, "utf8"));
+    writeFileSync(at, JSON.stringify({ ...m, media_policy: "strip" }));
+    const exif = Buffer.from("http://ns.adobe.com/xap/1.0/\0", "latin1"), len = Buffer.alloc(2); len.writeUInt16BE(exif.length + 2);
+    const photo = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1]), len, exif, Buffer.from([0xff, 0xd9])]);
+    for (const f of ["a.jpg", "b#1.jpg"]) put(dir, `media/uploads/${f}`, photo);
+    rec(dir, "r-0001.json", { ...v, id: "r-0001", title: "Mill ledger", media: ["media/uploads/a.jpg", "media/uploads/b#1.jpg"] });
+    const said = run(dir, "scripts/check-model.ts").out;
+    assert.match(said, /a\.jpg carries/); assert.match(said, /b#1\.jpg carries/);
+  });
+
+  it("control: a shown record may list its photograph either way, and a file it doesn't name is still missing", () => {
+    const dir = bare("nm-ok");
+    for (const f of ["one two.jpg", "b#1.jpg", "c.jpg"]) put(dir, `media/uploads/${f}`);
+    rec(dir, "r-0001.json", { ...v, id: "r-0001", title: "Mill ledger", media: ["media/uploads/one%20two.jpg", "media/uploads/one two.jpg", "./media/uploads/b#1.jpg", "media/uploads/c.jpg"] });
+    assert.ok(!/ missing/.test(run(dir, "scripts/check-model.ts").out));
+    assert.equal(run(dir, "scripts/build-public.ts").code, 0);
+    assert.deepEqual(published(dir), ["b#1.jpg", "c.jpg", "one two.jpg"]);
+    rec(dir, "r-0001.json", { ...v, id: "r-0001", title: "Mill ledger", media: ["media/uploads/#gone.jpg", "media/uploads/gone%20.jpg"] });
+    assert.equal(run(dir, "scripts/check-model.ts").out.match(/ missing/g)?.length, 2);
   });
 });
 
