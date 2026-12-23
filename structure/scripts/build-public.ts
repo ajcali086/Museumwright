@@ -87,8 +87,10 @@ const hidden = (existsSync(recordsDir) ? readdirSync(recordsDir).filter((f) => f
 });
 const namedFor = (name: string, id: string) => !!id && name.toLowerCase().startsWith(id.toLowerCase()) && !/[\p{L}\p{N}]/u.test(name.charAt(id.length));
 const isHidden = (name: string) => hidden.some((h) => h.files.includes(name.toLowerCase()) || namedFor(name, h.id));
-const held = new URL("media/uploads/", root);
-const served = new URL("public/images/uploads/", root);
+// Joined as paths, never as addresses: in an address, #, ? and % in a file's name mean something else, so it was another file, or none
+// (Chief's re-V2 of #119).
+const held = join(museum, "media/uploads");
+const served = join(museum, "public/images/uploads");
 if (existsSync(held)) {
   mkdirSync(served, { recursive: true });
   let copied = 0;
@@ -97,7 +99,7 @@ if (existsSync(held)) {
   // hidden record's file, or anything on the computer that builds), and a folder is passed over rather than stopping the build.
   const entry = (f: string) => {
     try {
-      return lstatSync(new URL(f, held));
+      return lstatSync(join(held, f));
     } catch {
       return undefined;
     }
@@ -109,10 +111,10 @@ if (existsSync(held)) {
     if (isHidden(f)) kept++;
     else {
       const was = entry(f)!;
-      copyFileSync(new URL(f, held), new URL(f, served));
+      copyFileSync(join(held, f), join(served, f));
       const now = entry(f);
       if (!now?.isFile() || now.ino !== was.ino || now.dev !== was.dev) {
-        rmSync(new URL(f, served), { force: true });
+        rmSync(join(served, f), { force: true });
         stop(sayRefused({ changed: [`media/uploads/${f}`] }, NOT_BUILT));
       }
       copied++;
@@ -120,7 +122,7 @@ if (existsSync(held)) {
   }
   // public/images/uploads is the build's own copy here (git ignores it), so a hidden record's file is taken out of it, wherever it came from.
   // An earlier build may have copied a link's target under the link's name: that copy goes too.
-  for (const f of readdirSync(served)) if (isHidden(f) || (entry(f) && !plain(f))) rmSync(new URL(f, served), { recursive: true, force: true });
+  for (const f of readdirSync(served)) if (isHidden(f) || (entry(f) && !plain(f))) rmSync(join(served, f), { recursive: true, force: true });
   console.log(`copied ${copied} held file${copied === 1 ? "" : "s"} into public/images/uploads${kept ? `; ${kept} kept back (records off the visitor view)` : ""}`);
 } else if (existsSync(served)) {
   const exposed = readdirSync(served).filter(isHidden).length;

@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { breaches, describeBreaches, museumIndex } from "../src/notegate.ts";
@@ -291,6 +291,57 @@ describe("Chief's V2 of #119, 3: pipes and other special files", () => {
     const r = node(dir, MW, "sync", "--museum", dir);
     assert.notEqual(r.code, 0); assert.ok(r.out.includes("r-0005.json"), r.out);
     assert.throws(() => gitIn(bare, "rev-parse", "--verify", "main"));
+  });
+});
+
+describe("Chief's re-V2 of #119: upload names holding #, ? or %", () => {
+  const PRIVATE = ["r-0009#secret.jpg", "r-0009?priv.jpg", "r-0009%20priv.jpg", "R-0009%2Fup.jpg", "listed#1.jpg", "listed?1.jpg", "listed%201.jpg"];
+  const PUBLIC = ["pub#1.jpg", "pub?1.jpg", "pub%201.jpg", "#first.jpg", "?first.jpg", "100%.jpg", "pub%zz.jpg"];
+  const at = (dir: string, f: string) => join(dir, "public/images/uploads", f);
+  /** A private record whose photographs are named for it, or listed by it; `names` in media/uploads, `served` left by an earlier build. */
+  const withNames = (name: string, names: string[], served: string[]) => {
+    const dir = museum(name);
+    writeFileSync(join(dir, "src/model/records/r-0009.json"), JSON.stringify({ ...v, id: "r-0009", title: TITLE, visibility: "private", media: PRIVATE.filter((f) => f.startsWith("listed")).map((f) => `media/uploads/${f}`) }) + "\n");
+    mkdirSync(join(dir, "public/images/uploads"), { recursive: true });
+    for (const f of names) writeFileSync(join(dir, "media/uploads", f), `photo ${f}`);
+    for (const f of served) writeFileSync(at(dir, f), `old ${f}`);
+    return dir;
+  };
+  const here = (dir: string) => readdirSync(join(dir, "public/images/uploads")).sort();
+  it("attack: private photographs so named, in both folders: none is published, and an old copy is taken out", () => {
+    const dir = withNames("re-both", [...PRIVATE, ...PUBLIC], [...PRIVATE, ...PUBLIC]);
+    const built = run(dir, "scripts/build-public.ts");
+    assert.equal(built.code, 0, built.out);
+    assert.deepEqual(here(dir), [...PUBLIC].sort());
+    for (const f of PUBLIC) assert.equal(readFileSync(at(dir, f), "utf8"), `photo ${f}`, "the photograph itself, fresh");
+    for (const f of PRIVATE) assert.equal(readFileSync(join(dir, "media/uploads", f), "utf8"), `photo ${f}`, "the owner's original stays");
+  });
+  it("attack: private photographs so named, in public/images/uploads only: taken out", () => {
+    const dir = withNames("re-served", [], PRIVATE);
+    assert.equal(run(dir, "scripts/build-public.ts").code, 0);
+    assert.deepEqual(here(dir), []);
+  });
+  it("attack: private photographs so named, in media/uploads only: kept back, and counted", () => {
+    const dir = withNames("re-held", PRIVATE, []);
+    const built = run(dir, "scripts/build-public.ts");
+    assert.deepEqual(here(dir), []);
+    assert.match(built.out, new RegExp(`copied 0 held files into public/images/uploads; ${PRIVATE.length + 1} kept back`));
+  });
+  it("attack: a name is never read as another file's: a private name beside a public one it would decode to, and the other way round", () => {
+    const dir = withNames("re-decode", ["r-0009%20a.jpg", "pub 1.jpg", "pub%201.jpg", "pub", "pub#1.jpg"], ["r-0009 a.jpg", "r-0009%20a.jpg"]);
+    assert.equal(run(dir, "scripts/build-public.ts").code, 0);
+    assert.deepEqual(here(dir), ["pub", "pub 1.jpg", "pub%201.jpg", "pub#1.jpg"].sort());
+    for (const f of here(dir)) assert.equal(readFileSync(at(dir, f), "utf8"), `photo ${f}`);
+  });
+  it("attack: a file whose name starts with # doesn't make the build clear the whole folder", () => {
+    const dir = withNames("re-hash", ["keep.jpg"], ["#x.jpg", "older.jpg"]);
+    assert.equal(run(dir, "scripts/build-public.ts").code, 0);
+    assert.deepEqual(here(dir), ["#x.jpg", "keep.jpg", "older.jpg"]);
+  });
+  it("control: ordinary names, private and public, as before", () => {
+    const dir = withNames("re-plain", ["r-0009-a.jpg", "r-00091.jpg", "mill photo.jpg", "caf\u00e9.jpg"], ["r-0009-a.jpg"]);
+    assert.equal(run(dir, "scripts/build-public.ts").code, 0);
+    assert.deepEqual(here(dir), ["r-00091.jpg", "mill photo.jpg", "caf\u00e9.jpg"].sort());
   });
 });
 
