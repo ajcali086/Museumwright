@@ -13,6 +13,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
+import { clearedFor, joinHidden, noteIndex, overlaps } from "../notescan.ts";
+import { vaultExists } from "../vault.ts";
+import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
 type J = unknown;
 
@@ -92,8 +95,31 @@ export function nameByShown(e: Record<string, J>, anchors: unknown[], shown: Map
   return next ? { ...named, label: next.name, aliases: aliases.filter((a) => a !== next) } : undefined;
 }
 
+/** The vault's own folders: what is in them is sealed, so there is nothing to read. A file there with no zero byte near its start isn't sealed, and is read. */
+const SEALED_STORE = /^private\/(?:media|originals|ocr|faces|both-stand|register)\//;
+/**
+ * The .json files the program itself keeps: each is cleared by its own rules (rows above, private IDs below). In a folder of rows, only a
+ * file named for the ID it holds is one. Any other .json file is the owner's own writing, and is checked like any text file.
+ */
+const PROGRAM_FILE = /^(?:src\/model\/(?:evidence|links|museum|sealed-kept)|src\/data\/(?:triage|lexicon)|meta\/(?:sequences|tombstones)|private\/(?:vault|breaker)|public\/data\/(?:museum|cite))\.json$/;
+const PROGRAM_ROW = /^src\/(?:model\/(?:records|entities|questions|both-stand)|data\/corrections)\/([^/]+)\.json$/;
+function programJson(root: string, f: string): boolean {
+  if (!f.endsWith(".json")) return false;
+  try {
+    const x = JSON.parse(readFileSync(join(root, f), "utf8")) as { id?: unknown } | null;
+    return PROGRAM_FILE.test(f) || (!!x && typeof x === "object" && typeof x.id === "string" && x.id === PROGRAM_ROW.exec(f)?.[1]);
+  } catch {
+    return false; // not JSON we can read: a text file like any other
+  }
+}
+/** Files the notes gate can't read (text over 8 MB): no copy is made until the owner has seen to them. */
+export class Unchecked extends Error {
+  files: string[];
+  constructor(files: string[]) { super("too big to check"); this.files = files; }
+}
+
 /** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production). */
-export function shareableArchive(dir: string, committed: (into: string) => void, rename?: Table): Buffer {
+export function shareableArchive(dir: string, committed: (into: string) => void, key?: Buffer, rename?: Table): Buffer {
   const at = mkdtempSync(join(tmpdir(), "mw-share-"));
   try {
     committed(at);
@@ -105,8 +131,54 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
         return "";
       }
     }).filter(Boolean));
-    // A hidden record's own file goes with it (MW-OVS-018): only its JSON was left out before.
+    // The notes gate (Shuck, 2026-12-21; scope, Andrew, 17:23 PT): phones and family get cleared free text only, as visitors do: a record's
+    // notes, an entity's notes, a question, an evidence note, a Both Stand entry's history. Judged against what the copy was made from
+    // (read here, before the hidden files go) and, when the one asking holds the key, what is sealed.
+    const notes = noteIndex(joinHidden(committedHiddenIn(at), sealedHidden(dir, key)));
+    // With a vault and no key, the sealed words are out of reach, so no free text goes at all (Andrew, 2026-12-21: fail closed).
+    const keyless = vaultExists(dir) && !key;
+    const rowCleared = (kind: Parameters<typeof clearedFor>[0], r: Record<string, unknown>, idx: typeof notes) => clearedFor(kind, r, () => idx, keyless);
+    const rows = (rel: string) => { try { return readdirSync(join(at, rel)).filter((f) => f.endsWith(".json")).map((f) => ({ f: `${rel}/${f}`, r: JSON.parse(readFileSync(join(at, rel, f), "utf8")) as Record<string, unknown> })); } catch { return []; } };
+    const put = (f: string, r: unknown) => writeFileSync(join(at, f), JSON.stringify(r, null, 2) + "\n");
+    const without = (r: Record<string, unknown>, ...keys: string[]) => Object.fromEntries(Object.entries(r).filter(([k]) => !keys.includes(k)));
+    for (const { f, r } of rows("src/model/records")) {
+      if (hidden.has(String(r.id))) continue;
+      if (!rowCleared("record", r, notes)) put(f, without(r, "notes", "note_override"));
+      else if (r.note_override) put(f, without(r, "note_override"));
+    }
+    for (const { f, r } of rows("src/model/questions")) {
+      if (!rowCleared("question", r, notes)) rmSync(join(at, f), { force: true });
+      else if (r.note_override) put(f, without(r, "note_override"));
+    }
+    for (const { f, r } of rows("src/model/both-stand")) {
+      if (!rowCleared("bothstand", r, notes)) put(f, without(r, "history", "settled_note", "note_override"));
+      else if (r.note_override) put(f, without(r, "note_override"));
+    }
+    try {
+      const ev = JSON.parse(readFileSync(join(at, "src/model/evidence.json"), "utf8")) as Record<string, unknown>[];
+      if (Array.isArray(ev)) put("src/model/evidence.json", ev.filter((e) => rowCleared("evidence", e, notes)).map((e) => without(e, "note_override")));
+    } catch {
+      // no evidence file
+    }
+    for (const { f, r } of rows("src/model/entities")) {
+      if (!Array.isArray(r.notes)) continue;
+      const kept = (r.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && (keyless || overlaps(n.note, notes))));
+      if (kept.length !== r.notes.length) put(f, { ...r, notes: kept });
+    }
+    // The finding itself: Markdown and other plain text the owner keeps in the museum isn't JSON, so the scrub below can't read it. A text
+    // file that mentions a hidden record, or a private value, is left out of the copy whole. A .json file the program doesn't keep itself
+    // is such a text file too (Andrew, 2026-12-22), and so is one that can't be read as JSON. One too big to read stops the copy, by name (Andrew, 2026-12-22).
+    // A hidden record's own file goes first (MW-OVS-018): only its JSON was left out before.
     for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..")) rmSync(join(at, f), { force: true });
+    const big: string[] = [];
+    for (const f of walk(at)) {
+      if (programJson(at, f)) continue;
+      if (SEALED_STORE.test(f) && firstBytes(join(at, f), 8192).includes(0)) continue;
+      const is = scanMuseumFile(at, f, notes); // the program's own file, unchanged, is clean: nothing in it is the owner's (Andrew, 2026-12-21)
+      if (is === "mentions") rmSync(join(at, f), { force: true });
+      else if (is === "unchecked") big.push(f);
+    }
+    if (big.length) throw new Unchecked(big);
     if (hidden.size) {
       const shown = shownWords(at);
       for (const f of walk(at).filter((p) => p.endsWith(".json"))) {

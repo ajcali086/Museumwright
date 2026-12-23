@@ -55,6 +55,8 @@ export type MuseumRecord = {
   source?: Source;
   capture_provenance?: Record<string, string>;
   notes?: RecordNote[];
+  /** The owner published anyway, for exactly these notes (notesPrint), at this time: the notes S1 gate's logged override. */
+  note_override?: { notes: string; at: string };
 };
 
 export const ENTITY_KINDS = ["person", "family", "place", "organization", "event"] as const;

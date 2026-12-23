@@ -40,8 +40,11 @@ async function world(n: number, gap = false): Promise<World> {
   const dir = freshMuseum(`phone-count-${n}`);
   write(dir, "src/model/records/r-0001.json", { ...v, id: "r-0001", kind: "document", title: "A public letter", passages: [{ id: "p1", text: "Open words." }] });
   write(dir, "src/model/records/r-0002.json", { ...v, id: "r-0002", kind: "object", title: "A public plate", passages: [{ id: "p1", text: "Plate words." }] });
-  // The private ones, numbered after the public ones, and the counter after them, as the museum itself would have it.
-  for (let i = 0; i < n; i++) write(dir, `src/model/records/r-000${3 + i}.json`, { ...v, id: `r-000${3 + i}`, kind: i % 2 ? "document" : "object", title: `Kept ${i}`, visibility: "private", passages: [{ id: "p1", text: "Kept words." }] });
+  // The private ones, numbered after the public ones, and the counter after them, as the museum itself would have it. Their titles and
+  // words are made up: a title word that is also in a template file (say "Kept") made the notes gate leave that file out of the copy,
+  // which this comparison would catch as a difference, though it is about words, not counts (fixed in the notes PR: a file byte-identical
+  // to the template is not scanned; test/notes-template-file.test.ts).
+  for (let i = 0; i < n; i++) write(dir, `src/model/records/r-000${3 + i}.json`, { ...v, id: `r-000${3 + i}`, kind: i % 2 ? "document" : "object", title: `Quorrelwick ${i}`, visibility: "private", passages: [{ id: "p1", text: "Vexnorrel." }] });
   // The gap case: a record shown after the private ones, so its sequential ID would say how many came between.
   if (gap) write(dir, `src/model/records/r-000${3 + n}.json`, { ...v, id: `r-000${3 + n}`, kind: "document", title: "A later public letter", passages: [{ id: "p1", text: "Later words." }] });
   // Evidence and links numbered as the desk once numbered them: a shown one, then one resting on each private record, and in the gap
@@ -53,7 +56,7 @@ async function world(n: number, gap = false): Promise<World> {
   const pad = (k: number) => String(k).padStart(3, "0");
   const privates = Array.from({ length: n }, (_, i) => `r-000${3 + i}`);
   write(dir, "src/model/evidence.json", [ev("ev-001", "r-0002"), ...privates.map((r, i) => ev(`ev-${pad(2 + i)}`, r)), ...(gap ? [ev(`ev-${pad(2 + n)}`, "r-0002")] : [])]);
-  write(dir, "src/model/links.json", [ln("ln-001", "r-0002", "Plate"), ...privates.map((r, i) => ln(`ln-${pad(2 + i)}`, r, "Kept")), ...(gap ? [ln(`ln-${pad(2 + n)}`, "r-0002", "Plate")] : [])]);
+  write(dir, "src/model/links.json", [ln("ln-001", "r-0002", "Plate"), ...privates.map((r, i) => ln(`ln-${pad(2 + i)}`, r, "Vexnorrel")), ...(gap ? [ln(`ln-${pad(2 + n)}`, "r-0002", "Plate")] : [])]);
   const seq = JSON.parse(readFileSync(join(dir, "meta/sequences.json"), "utf8"));
   seq.record.next = 3 + n + (gap ? 1 : 0);
   write(dir, "meta/sequences.json", seq);
