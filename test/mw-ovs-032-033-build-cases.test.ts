@@ -3,7 +3,7 @@
  * fixes must not break.
  */
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,6 +81,11 @@ describe("MW-OVS-032 folders the box answers with their index.html", () => {
   it("attack: the build takes links out of public/images/uploads, at any depth, and leaves real files", () => {
     writeFileSync(join(dir, "public/images/uploads/sub/real.txt"), "a real file\n");
     symlinkSync("../../../media/uploads/r-0002.txt", join(dir, "public/images/uploads/top-link.txt"));
+    // The /gallery link out of the museum now stops the build (links in public/, S1, 2026-12-22); it goes, and the build clears the rest.
+    const stopped = run(dir, "scripts/build-public.ts");
+    assert.notEqual(stopped.code, 0);
+    assert.match(stopped.out, /public\/gallery/);
+    rmSync(join(dir, "public/gallery"));
     const r = run(dir, "scripts/build-public.ts");
     assert.equal(r.code, 0, r.out);
     assert.ok(!existsSync(join(dir, "public/images/uploads/sub/index.html")) && !lstatExists(join(dir, "public/images/uploads/sub/index.html")), "the link in sub/ is still there");

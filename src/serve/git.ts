@@ -127,8 +127,11 @@ export function pullRemote(dir: string, token?: string): GitResult {
   return git(dir, ["merge", "--ff-only", "-q", "origin/main"]);
 }
 
-export function pushRemote(dir: string, token?: string): GitResult {
-  const r = git(dir, [...auth(token), "push", "-q", "origin", "main"]);
+/** Sends the commit that was checked, by its hash, and no other, whatever main has come to mean since (Chief's V2 of #119). */
+export const pushCommit = (dir: string, commit: string, token?: string): GitResult => git(dir, [...auth(token), "push", "-q", "origin", `${commit}:refs/heads/main`]);
+
+export function pushRemote(dir: string, commit: string, token?: string): GitResult {
+  const r = pushCommit(dir, commit, token);
   if (r.ok) fetchRemote(dir, token);
   return r;
 }

@@ -7,6 +7,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { listedAs } from "../publicfiles.ts";
 
 export type Withheld = { pairs: string[]; records: string[]; heldBack: string[] };
 
@@ -123,11 +124,12 @@ function findHidden(dir: string, w: Withheld): Set<string> {
     const id = String(r?.id ?? "");
     for (const m of Array.isArray(r?.media) ? (r!.media as unknown[]) : []) {
       if (typeof m !== "string" || !m) continue;
-      const path = m.replace(/\\/g, "/").replace(/^\.\//, "");
-      out.add(path);
-      // The same file under either uploads folder: the one it lives in and the build's copy (or a museum's file from before the move).
-      const name = path.split("/").pop()!;
-      for (const { u } of folders) out.add(`${u}/${name}`);
+      for (const path of listedAs(m)) {
+        out.add(path);
+        // The same file under either uploads folder: the one it lives in and the build's copy (or a museum's file from before the move).
+        const name = path.split("/").pop()!;
+        for (const { u } of folders) out.add(`${u}/${name}`);
+      }
     }
     if (id) for (const { u, names } of folders) for (const n of names) if (namedFor(n, id)) out.add(`${u}/${n}`);
   }

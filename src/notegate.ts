@@ -10,9 +10,10 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { join } from "node:path";
 import { readState } from "./faces.ts";
 import { STRUCTURE } from "./init.ts";
-import { committedHidden, joinHidden, noteIndex, rowCleared, scanFile, SCAN_LIMIT, tooBig, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
+import { committedHidden, joinHidden, noteIndex, rowCleared, scanFile, SCAN_LIMIT, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
 import { readOcr } from "./ocrstore.ts";
 import { packFor } from "./pack.ts";
+import { checkPublic, sayRefused } from "./publicfiles.ts";
 import { readSealedEntries } from "./serve/sealedpairs.ts";
 import { readRegister, registerIds } from "./vault.ts";
 
@@ -79,28 +80,6 @@ export function fromTemplate(rel: string, bytes: Uint8Array): boolean {
   }
 }
 
-/** Files in public/ the build writes itself (from the slice the gate has already run over, and the editor's config); every other text file there is hand-written. */
-const GENERATED = new Set(["data/museum.json", "data/cite.json", "archive.html", "archive.css"]);
-/** A path under public/ (with "/"), hand-written unless the build writes it or a photograph's file was put there. */
-export const isHandWritten = (rel: string) => !GENERATED.has(rel) && rel !== "images/uploads" && !rel.startsWith("images/uploads/");
-export function handWrittenPages(dir: string): string[] {
-  const root = join(dir, "public");
-  const out: string[] = [];
-  const walk = (rel: string) => {
-    let names: string[];
-    try { names = readdirSync(join(root, rel)); } catch { return; }
-    for (const n of names) {
-      const r = rel ? `${rel}/${n}` : n;
-      if (!isHandWritten(r)) continue;
-      let st;
-      try { st = statSync(join(root, r)); } catch { continue; }
-      if (st.isDirectory()) walk(r);
-      else if (st.isFile()) out.push(r);
-    }
-  };
-  walk("");
-  return out;
-}
 /** A file's first n bytes, or all of it. */
 export function firstBytes(at: string, n?: number): Uint8Array {
   if (n === undefined) return readFileSync(at);
@@ -120,17 +99,16 @@ export function scanMuseumFile(root: string, rel: string, idx: NoteIndex): "clea
 }
 
 /** Something that would be published and isn't cleared: named by the owner's own record, question, evidence link or page, never by what it matched. */
-export type Breach = { kind: "record" | "question" | "evidence" | "page"; id: string; unchecked?: true };
+export type Breach = { kind: "record" | "question" | "evidence" | "page"; id: string; unchecked?: true; link?: true; odd?: true; changed?: true; saved?: true };
 export function breaches(dir: string, idx: NoteIndex): Breach[] {
   const records = folder(dir, "src/model/records");
   const out: Breach[] = [];
   for (const r of records) if (!visitorHidden(r) && !rowCleared("record", r, idx)) out.push({ kind: "record", id: String(r.id) });
   for (const q of folder(dir, "src/model/questions")) if (!rowCleared("question", q, idx)) out.push({ kind: "question", id: String(q.id) });
   for (const e of json<Record<string, unknown>[]>(dir, "src/model/evidence.json", [])) if (!rowCleared("evidence", e, idx)) out.push({ kind: "evidence", id: String(e.id) });
-  for (const p of handWrittenPages(dir)) {
-    const is = scanMuseumFile(dir, `public/${p}`, idx);
-    if (is !== "clean") out.push({ kind: "page", id: `public/${p}`, ...(is === "unchecked" ? { unchecked: true as const } : {}) });
-  }
+  const c = checkPublic(dir, idx, "refused", fromTemplate);
+  const page = (ids: string[], why: Partial<Breach> = {}) => out.push(...ids.map((id) => ({ kind: "page" as const, id, ...why })));
+  page(c.links, { link: true }); page(c.odd, { odd: true }); page(c.changed, { changed: true }); page(c.big, { unchecked: true }); page(c.mentions);
   return out;
 }
 
@@ -138,8 +116,14 @@ export function breaches(dir: string, idx: NoteIndex): Breach[] {
 const describeMentions = (b: Breach[]) =>
   `Something that would be published mentions something kept private, so nothing was sent: ${b.slice(0, 12).map((x) => (x.kind === "page" ? `the page ${x.id}` : `${x.kind === "record" ? "the notes of" : x.kind === "question" ? "the question" : "the evidence link"} ${x.id}`)).join(", ")}${b.length > 12 ? `, and ${b.length - 12} more` : ""}. Edit them, or keep those records private; a note can also be published anyway from its record on the desk, by the owner at the laptop.`;
 export function describeBreaches(b: Breach[]): string {
-  const big = b.filter((x) => x.unchecked).map((x) => x.id), rest = b.filter((x) => !x.unchecked);
-  return [rest.length ? describeMentions(rest) : "", big.length ? `${tooBig(big.slice(0, 12))}${big.length > 12 ? ` (and ${big.length - 12} more)` : ""}, so nothing was sent. Make ${big.length === 1 ? "it" : "them"} smaller, or take ${big.length === 1 ? "it" : "them"} out of public/.` : ""].filter(Boolean).join(" ");
+  const ids = (k: "link" | "odd" | "changed" | "unchecked") => b.filter((x) => x[k]).map((x) => x.id);
+  const rest = b.filter((x) => !x.unchecked && !x.link && !x.odd && !x.changed);
+  const saved = b.filter((x) => x.saved).map((x) => x.id);
+  return [
+    ...sayRefused({ links: ids("link"), odd: ids("odd"), changed: ids("changed"), big: ids("unchecked") }, "so nothing was sent"),
+    rest.length ? describeMentions(rest) : "",
+    saved.length ? "What is sent is the last commit, not the files as they stand now: commit your changes first." : "",
+  ].filter(Boolean).join(" ");
 }
 
 /** A signature of what the committed index is built from, cheap to take (stats only): the index is rebuilt only when it changes. */
