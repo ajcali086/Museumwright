@@ -1483,7 +1483,7 @@ export function createMuseumServer(opts: ServeOptions) {
       } catch (e) {
         if (!(e instanceof Unchecked)) throw e;
         // Only the owner is told which file: its name may say something too.
-        throw new DeskError(409, tier === "owner" ? `${tooBig(e.files.slice(0, 12))}, so no copy was made. Make ${e.files.length === 1 ? "it" : "them"} smaller, or take ${e.files.length === 1 ? "it" : "them"} out of the museum.` : "No copy can be made just now. The owner has a file to see to first.");
+        throw new DeskError(409, tier === "owner" && e.links ? `${e.files.slice(0, 12).join(", ")} ${e.files.length === 1 ? "is a link" : "are links"} where the museum keeps its own files, so no copy was made. Put the real ${e.files.length === 1 ? "file or folder" : "files or folders"} there instead.` : tier === "owner" ? `${tooBig(e.files.slice(0, 12))}, so no copy was made. Make ${e.files.length === 1 ? "it" : "them"} smaller, or take ${e.files.length === 1 ? "it" : "them"} out of the museum.` : "No copy can be made just now. The owner has a file to see to first.");
       }
       res.writeHead(200, { "content-type": "application/gzip", "content-disposition": `attachment; filename="${slug}-${G.log(dir, 1)[0].hash}.tar.gz"` });
       return res.end(copy);

@@ -8,7 +8,7 @@
  * Stand evidence that quoted a hidden record reads as the owner's decision. What it is judged against is the committed tree itself.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
@@ -49,11 +49,21 @@ export function scrub(v: J, hidden: Set<string>): J {
   return v;
 }
 
-const walk = (root: string, rel = ""): string[] =>
+/** Every file under a folder, and every link. No link is followed: this folder's files are deleted and rewritten, and a link leads to someone's own. */
+const walkAll = (root: string, rel = ""): { p: string; link: boolean }[] =>
   readdirSync(join(root, rel)).flatMap((f) => {
     const p = rel ? `${rel}/${f}` : f;
-    return statSync(join(root, p)).isDirectory() ? walk(root, p) : [p];
+    const st = lstatSync(join(root, p));
+    return st.isDirectory() ? walkAll(root, p) : [{ p, link: st.isSymbolicLink() }];
   });
+const walk = (root: string): string[] => walkAll(root).filter((x) => !x.link).map((x) => x.p);
+
+/**
+ * Where the museum keeps what decides who sees what: its records and their files. A link in, or above, one of these can't just be left out:
+ * the records it holds would no longer be known as private, and what it leads to could go into the copy under its own name.
+ */
+const KEPT_IN = ["src", "meta", "packs", "private", "media", "public/images"];
+const standsInFor = (link: string) => { const l = `${link.toLowerCase()}/`; return KEPT_IN.some((k) => l.startsWith(`${k}/`) || `${k}/`.startsWith(l)); };
 
 /** Each record's own words (title, caption, credit, alt text, passages), by id, as the check reads them. */
 function shownWords(root: string): Map<string, string> {
@@ -112,17 +122,24 @@ function programJson(root: string, f: string): boolean {
     return false; // not JSON we can read: a text file like any other
   }
 }
-/** Files the notes gate can't read (text over 8 MB): no copy is made until the owner has seen to them. */
+/** Files the notes gate can't read (text over 8 MB), or links where the museum keeps its records and their files: no copy is made until the owner has seen to them. */
 export class Unchecked extends Error {
   files: string[];
-  constructor(files: string[]) { super("too big to check"); this.files = files; }
+  links: boolean;
+  constructor(files: string[], links = false) { super(links ? "links where the museum keeps its own files" : "too big to check"); this.files = files; this.links = links; }
 }
 
-/** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production). */
-export function shareableArchive(dir: string, committed: (into: string) => void, key?: Buffer, rename?: Table): Buffer {
+/** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production), and may return the links it left out. */
+export function shareableArchive(dir: string, committed: (into: string) => unknown, key?: Buffer, rename?: Table): Buffer {
   const at = mkdtempSync(join(tmpdir(), "mw-share-"));
   try {
-    committed(at);
+    // Before anything is read, deleted or rewritten: no link is in the copy (S1, 2026-12-22).
+    const links = new Set<string>();
+    const leftOut = committed(at);
+    if (Array.isArray(leftOut)) for (const p of leftOut) links.add(String(p));
+    for (const { p, link } of walkAll(at)) if (link) { unlinkSync(join(at, p)); links.add(p); }
+    const inPlace = [...links].filter(standsInFor).sort();
+    if (inPlace.length) throw new Unchecked(inPlace, true);
     const w = withheld(at);
     const hidden = new Set([...w.records, ...w.heldBack].map((f) => {
       try {
@@ -169,7 +186,7 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
     // file that mentions a hidden record, or a private value, is left out of the copy whole. A .json file the program doesn't keep itself
     // is such a text file too (Andrew, 2026-12-22), and so is one that can't be read as JSON. One too big to read stops the copy, by name (Andrew, 2026-12-22).
     // A hidden record's own file goes first (MW-OVS-018): only its JSON was left out before.
-    for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..") && statSync(join(at, f), { throwIfNoEntry: false })?.isFile()) rmSync(join(at, f), { force: true });
+    for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..") && lstatSync(join(at, f), { throwIfNoEntry: false })?.isFile()) rmSync(join(at, f), { force: true });
     const big: string[] = [];
     for (const f of walk(at)) {
       if (programJson(at, f)) continue;
