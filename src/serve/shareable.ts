@@ -111,7 +111,7 @@ const SEALED_STORE = /^private\/(?:media|originals|ocr|faces|both-stand|register
  * The .json files the program itself keeps: each is cleared by its own rules (rows above, private IDs below). In a folder of rows, only a
  * file named for the ID it holds is one. Any other .json file is the owner's own writing, and is checked like any text file.
  */
-const PROGRAM_FILE = /^(?:src\/model\/(?:evidence|links|museum|sealed-kept)|src\/data\/(?:triage|lexicon)|meta\/(?:sequences|tombstones)|private\/(?:vault|breaker)|public\/data\/(?:museum|cite))\.json$/;
+const PROGRAM_FILE = /^(?:src\/model\/(?:evidence|links|museum|sealed-kept)|src\/data\/triage|meta\/(?:sequences|tombstones)|private\/(?:vault|breaker)|public\/data\/(?:museum|cite))\.json$/;
 const PROGRAM_ROW = /^src\/(?:model\/(?:records|entities|questions|both-stand)|data\/corrections)\/([^/]+)\.json$/;
 function programJson(root: string, f: string): boolean {
   if (!f.endsWith(".json")) return false;
@@ -129,9 +129,41 @@ export class Unchecked extends Error {
   constructor(files: string[], links = false) { super(links ? "links where the museum keeps its own files" : "too big to check"); this.files = files; this.links = links; }
 }
 
-/** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production), and may return the links it left out. */
-export function shareableArchive(dir: string, committed: (into: string) => unknown, key?: Buffer, rename?: Table): Buffer {
-  const at = mkdtempSync(join(tmpdir(), "mw-share-"));
+/**
+ * The keyword library: values typed on every item, private ones too, and counts of every decision. It never says which item a word came
+ * from, so it can't be scrubbed: it is left out whole, always (S1, 2026-12-23). A museum without one starts an empty one.
+ */
+const LIBRARY = /^src\/data\/lexicon\.json$/i;
+
+/**
+ * A copy is unpacked, private records and all, before what is private is taken out. If the box is killed in between, the folder stays
+ * (S1, 2026-12-23). So it is made in the box's own folder, not the computer's temporary one, and what a kill left is cleared when the box
+ * starts and before each copy. Older versions used the temporary folder: theirs go too, once an hour old.
+ * Each is renamed before it is deleted: a second box still working in one then fails, rather than judging a folder with records missing.
+ */
+export function clearUnfinished(work: string, temp = tmpdir()) {
+  const mine = (st: { uid: number }) => !process.getuid || st.uid === process.getuid();
+  for (const [folder, wanted] of [[work, () => true], [temp, (st: { mtimeMs: number }) => Date.now() - st.mtimeMs > 3600_000]] as const) {
+    let names: string[] = [];
+    try { names = readdirSync(folder).filter((f) => /^(?:gone-)?mw-share-/.test(f)); } catch { continue; } // no such folder yet
+    for (const f of names) {
+      try {
+        const st = lstatSync(join(folder, f));
+        if (!st.isDirectory() || !mine(st) || !wanted(st)) continue;
+        const gone = f.startsWith("gone-") ? f : `gone-${f}`;
+        if (gone !== f) renameSync(join(folder, f), join(folder, gone));
+        rmSync(join(folder, gone), { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        // in use, or already going: the next start or copy tries again
+      }
+    }
+  }
+}
+
+/** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production), and may return the links it left out. `work` is where it is unpacked. */
+export function shareableArchive(dir: string, committed: (into: string) => unknown, key?: Buffer, rename?: Table, work?: string): Buffer {
+  if (work) mkdirSync(work, { recursive: true, mode: 0o700 }), clearUnfinished(work);
+  const at = mkdtempSync(join(work ?? tmpdir(), "mw-share-"));
   try {
     // Before anything is read, deleted or rewritten: no link is in the copy (S1, 2026-12-22).
     const links = new Set<string>();
@@ -140,6 +172,7 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     for (const { p, link } of walkAll(at)) if (link) { unlinkSync(join(at, p)); links.add(p); }
     const inPlace = [...links].filter(standsInFor).sort();
     if (inPlace.length) throw new Unchecked(inPlace, true);
+    for (const f of walk(at)) if (LIBRARY.test(f)) unlinkSync(join(at, f));
     const w = withheld(at);
     const hidden = new Set([...w.records, ...w.heldBack].map((f) => {
       try {

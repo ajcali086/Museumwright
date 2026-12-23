@@ -57,7 +57,7 @@ import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
-import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
+import { clearUnfinished, nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
 import { describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature } from "../notegate.ts";
 import { isHandWritten, oddFiles, sayRefused } from "../publicfiles.ts";
@@ -179,6 +179,8 @@ export function createMuseumServer(opts: ServeOptions) {
     return mine.has(h);
   };
   const intakeRoot = join(desk.dir, "intake");
+  const copyRoot = join(desk.dir, "copying");
+  clearUnfinished(copyRoot);
 
   // One write at a time: two curators deciding at once take turns.
   let queue: Promise<unknown> = Promise.resolve();
@@ -1479,7 +1481,7 @@ export function createMuseumServer(opts: ServeOptions) {
       // MW-OVS-016: a shareable copy also drops every row and file that quotes or names a held-back record, not just its own file.
       let copy: ReturnType<typeof G.archive>;
       try {
-        copy = shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into), desk.key(token), table(dir, hkey, { keepPrefix: true })) : G.archive(dir);
+        copy = shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into), desk.key(token), table(dir, hkey, { keepPrefix: true }), copyRoot) : G.archive(dir);
       } catch (e) {
         if (!(e instanceof Unchecked)) throw e;
         // Only the owner is told which file: its name may say something too.
