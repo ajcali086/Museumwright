@@ -58,11 +58,12 @@ import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
-import { clearUnfinished, nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
+import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
+import { clearUnfinished } from "../unfinished.ts";
 import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
 import { describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature } from "../notegate.ts";
 import { isHandWritten, oddFiles, sayRefused } from "../publicfiles.ts";
-import { commitToSend, pushBreaches } from "../pushcheck.ts";
+import { checkRoot, clearChecks, commitToSend, pushBreaches } from "../pushcheck.ts";
 import { describeExposure, exposure } from "./exposure.ts";
 import * as FCAP from "../face-caption.ts";
 import * as FC from "../faces-count.ts";
@@ -182,6 +183,8 @@ export function createMuseumServer(opts: ServeOptions) {
   const uploads = new Uploads(join(desk.dir, "intake"));
   const copyRoot = join(desk.dir, "copying");
   clearUnfinished(copyRoot);
+  const checks = checkRoot(dir, desk.dir);
+  for (const d of new Set([checks, checkRoot(dir)])) clearChecks(d); // the second is where `mw sync` checks
 
   // One write at a time: two curators deciding at once take turns.
   let queue: Promise<unknown> = Promise.resolve();
@@ -1854,7 +1857,7 @@ export function createMuseumServer(opts: ServeOptions) {
               // hand-written pages in public/) is checked against what is committed and what is sealed, so a hand edit is caught here.
               const sealedKey = desk.key(token);
               if (vaultExists(dir) && !sealedKey) throw new DeskError(423, "Sign in with your passcode first, so what would be published can be checked against what is sealed. Nothing was sent.");
-              const bad = pushBreaches(dir, commit, sealedKey);
+              const bad = pushBreaches(dir, commit, sealedKey, checks);
               if (bad.length) throw new DeskError(409, describeBreaches(bad), { noteGate: true, breaches: bad });
               const r = G.pushRemote(dir, commit, remote.token);
               if (!r.ok) throw new DeskError(502, /rejected|non-fast-forward|fetch first/i.test(r.out) ? "GitHub has commits the box doesn't. Take them first (Pull), then push." : `Couldn't reach GitHub: ${r.out}`);

@@ -15,7 +15,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { emptyLibrary, learn, libraryBody } from "../src/lexicon.ts";
 import { extractHead } from "../src/serve/git.ts";
 import { createMuseumServer } from "../src/serve/server.ts";
-import { clearUnfinished, shareableArchive } from "../src/serve/shareable.ts";
+import { shareableArchive } from "../src/serve/shareable.ts";
+import { clearUnfinished } from "../src/unfinished.ts";
 import { freshMuseum, tmp } from "./helpers.ts";
 
 const VALUE = "Zebulon Quillfeather";

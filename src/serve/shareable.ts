@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
+import { clearUnfinished } from "../unfinished.ts";
 import { clearedFor, joinHidden, noteIndex, overlaps } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
 import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
@@ -134,31 +135,6 @@ export class Unchecked extends Error {
  * from, so it can't be scrubbed: it is left out whole, always (S1, 2026-12-23). A museum without one starts an empty one.
  */
 const LIBRARY = /^src\/data\/lexicon\.json$/i;
-
-/**
- * A copy is unpacked, private records and all, before what is private is taken out. If the box is killed in between, the folder stays
- * (S1, 2026-12-23). So it is made in the box's own folder, not the computer's temporary one, and what a kill left is cleared when the box
- * starts and before each copy. Older versions used the temporary folder: theirs go too, once an hour old.
- * Each is renamed before it is deleted: a second box still working in one then fails, rather than judging a folder with records missing.
- */
-export function clearUnfinished(work: string, temp = tmpdir()) {
-  const mine = (st: { uid: number }) => !process.getuid || st.uid === process.getuid();
-  for (const [folder, wanted] of [[work, () => true], [temp, (st: { mtimeMs: number }) => Date.now() - st.mtimeMs > 3600_000]] as const) {
-    let names: string[] = [];
-    try { names = readdirSync(folder).filter((f) => /^(?:gone-)?mw-share-/.test(f)); } catch { continue; } // no such folder yet
-    for (const f of names) {
-      try {
-        const st = lstatSync(join(folder, f));
-        if (!st.isDirectory() || !mine(st) || !wanted(st)) continue;
-        const gone = f.startsWith("gone-") ? f : `gone-${f}`;
-        if (gone !== f) renameSync(join(folder, f), join(folder, gone));
-        rmSync(join(folder, gone), { recursive: true, force: true, maxRetries: 3 });
-      } catch {
-        // in use, or already going: the next start or copy tries again
-      }
-    }
-  }
-}
 
 /** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production), and may return the links it left out. `work` is where it is unpacked. */
 export function shareableArchive(dir: string, committed: (into: string) => unknown, key?: Buffer, rename?: Table, work?: string): Buffer {

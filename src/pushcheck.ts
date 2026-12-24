@@ -4,12 +4,13 @@
  * looked at, and that commit, by its hash, is what goes (`pushCommit` in git.ts). Links are judged from git's own tree and never written out.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, posix } from "node:path";
 import { breaches, committedHiddenIn, sealedHidden, type Breach } from "./notegate.ts";
 import { joinHidden, noteIndex } from "./notescan.ts";
 import { buildsOwn, COPIED_FROM, inUploads, isHandWritten, oddFiles } from "./publicfiles.ts";
+import { stateDirFor } from "./serve/auth.ts";
+import { clearUnfinished } from "./unfinished.ts";
 
 type Entry = { mode: string; hash: string };
 const run = (dir: string, args: string[], input?: string, env?: Record<string, string>) =>
@@ -53,8 +54,13 @@ export function committedLinks(dir: string, tree: Map<string, Entry>): { links: 
   return { links, odd };
 }
 
+/** Where the check unpacks the commit, private records and all: Museumwright's own folder for this museum, outside it, so no backup or copy takes it in. */
+export const checkRoot = (dir: string, state = stateDirFor(dir)) => join(state, "checking");
+export const clearChecks = (work: string, temp?: string) => clearUnfinished(work, temp, "mw-push-");
+
 /** Everything a push of this commit would publish that isn't cleared: as committed, and as it stands on disk. */
-export function pushBreaches(dir: string, commit: string, key?: Buffer): Breach[] {
+export function pushBreaches(dir: string, commit: string, key?: Buffer, work = checkRoot(dir)): Breach[] {
+  clearChecks(work);
   // First, before anything is read: a pipe here would hold the check for ever.
   const stuck = oddFiles(dir);
   if (stuck.length) return stuck.map((id) => ({ kind: "page", id, odd: true }));
@@ -65,7 +71,8 @@ export function pushBreaches(dir: string, commit: string, key?: Buffer): Breach[
   }
   const { links, odd } = committedLinks(dir, tree);
   const wanted = [...tree].filter(([p, e]) => e.mode.startsWith("100") && (/^(?:src\/model|packs)\//.test(p) || (p.startsWith("public/") && isHandWritten(p.slice(7))))).map(([p]) => p);
-  const at = mkdtempSync(join(tmpdir(), "mw-push-"));
+  mkdirSync(work, { recursive: true, mode: 0o700 });
+  const at = mkdtempSync(join(work, "mw-push-"));
   try {
     // Written out by git as a host's checkout would write it (not `git archive`, which leaves out what .gitattributes tells it to).
     const env = { GIT_INDEX_FILE: join(at, "index") };
@@ -74,10 +81,12 @@ export function pushBreaches(dir: string, commit: string, key?: Buffer): Breach[
     if (wanted.length) run(dir, ["checkout-index", "-z", "--stdin", `--prefix=${out}/`], wanted.join("\0") + "\0", env);
     const idx = noteIndex(joinHidden(committedHiddenIn(out), committedHiddenIn(dir), sealedHidden(dir, key)));
     const saved: Breach[] = [...links.map((id) => ({ kind: "page" as const, id, link: true as const })), ...odd.map((id) => ({ kind: "page" as const, id, odd: true as const })), ...breaches(out, idx)];
+    // Cleared by another Museumwright meanwhile: what was read may lack records, so it proves nothing. Git wrote the index first, and a cleared folder is moved whole.
+    if (!existsSync(env.GIT_INDEX_FILE)) throw new Error("The check of what would be published was interrupted by another Museumwright on this museum. Nothing was sent. Try again.");
     const disk = breaches(dir, idx);
     const same = (a: Breach) => (b: Breach) => a.kind === b.kind && a.id === b.id;
     return [...disk, ...saved.filter((s) => !disk.some(same(s))).map((s) => ({ ...s, saved: true as const }))];
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    rmSync(at, { recursive: true, force: true, maxRetries: 3 });
   }
 }
