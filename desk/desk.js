@@ -717,23 +717,34 @@ const can = () => S.tier === "owner" || S.tier === "operator";
 const isItem = (r) => r.kind === "object" && Array.isArray(r.source?.bytes_hashes);
 const intakeId = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, "0")).join("");
 
+/** Sends one file. `nth` is its place in the list: two files may have one name. Answers what the box said, the name it was saved under among it. */
+async function sendFile(intake, f, nth) {
+  const res = await fetch(`/desk/api/upload?intake=${intake}&nth=${nth}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "x-mw-desk": "1" }, body: f, credentials: "same-origin" });
+  return res.ok ? await res.json() : { ok: false, refusal: `Upload failed (${res.status}).`, ...(await res.json().catch(() => ({}))) };
+}
+/** Said when files shared a name: both are kept, and the owner can find the second one. */
+const sameNames = (list) => list.length ? `. ${list.length} shared a name with another file, and ${list.length === 1 ? "was" : "were"} kept as ${list.slice(0, 5).join(", ")}${list.length > 5 ? " and so on" : ""}` : "";
+
 /** Photographs go up one at a time, and each becomes (or joins) an item the moment it is saved: no form comes first. */
-async function takeIn(list, { attach, button, then } = {}) {
-  if (!list.length) return;
+async function takeIn(list, { attach, button, then, left = 0 } = {}) {
+  const notSent = left ? `. ${left} other file${left === 1 ? " isn't a photograph" : "s aren't photographs"}, and ${left === 1 ? "wasn't" : "weren't"} sent` : "";
+  if (!list.length) return left ? say({ ok: false, refusal: `Nothing was added${notSent}.` }) : undefined;
+  const numbered = [];
   const intake = intakeId();
   const done = button ? busy(button, "Saving…") : () => {};
   for (const [i, f] of list.entries()) {
     if (button) button.textContent = `Saving ${i + 1} of ${list.length}…`;
-    const res = await fetch(`/desk/api/upload?intake=${intake}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "x-mw-desk": "1" }, body: f, credentials: "same-origin" });
-    if (!res.ok) {
+    const got = await sendFile(intake, f, i);
+    if (got.ok === false) {
       done();
-      return say(await res.json().catch(() => ({ ok: false, refusal: `Upload failed (${res.status}).` })));
+      return say(got);
     }
+    if (got.sameName) numbered.push(got.name);
   }
   if (button) button.textContent = "Reading the labels…";
   const r = await call("ingest", { intake, propose: true, attach });
   done();
-  say(r.ok === false ? r : { ok: true, summary: attach ? `Added to ${attach}` : `${list.length} photograph${list.length === 1 ? "" : "s"} saved as drafts; nothing is public` });
+  say(r.ok === false ? r : { ok: true, summary: `${attach ? `Added to ${attach}: ${r.summary}` : `${r.summary}. New photographs are drafts; nothing is public`}${sameNames(numbered)}${notSent}` });
   if (r.ok !== false && then) then(r);
   await refresh(false);
 }
@@ -901,7 +912,9 @@ function collection() {
   const backBtn = h("button", { type: "button", class: "primary big", id: "take-back", onclick: () => back.click() }, "Photograph the back");
   const justCard = just?.id ? h("div", { class: "card just" }, h("h2", {}, "Saved as a private draft"), h("p", { class: "meta" }, "Is there a back, or another side? Add it to this same item."),
     h("div", { class: "actions" }, backBtn, h("button", { type: "button", class: "big", onclick: () => { just = null; render(); } }, "No, next item"))) : null;
-  const go = (el) => el.addEventListener("change", () => takeIn([...el.files].filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp)$/i.test(f.name)), { button: bulk }));
+  const isPhoto = (f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp)$/i.test(f.name);
+  const photos = (files) => { const all = [...files], list = all.filter(isPhoto); return takeIn(list, { button: bulk, left: all.filter((f) => !isPhoto(f) && !/^(\.|Thumbs\.db$|desktop\.ini$)/i.test(f.name)).length }); };
+  const go = (el) => el.addEventListener("change", () => photos(el.files));
   const bulk = h("button", { type: "button", class: "primary", onclick: () => pick.click() }, "Choose photographs");
   [pick, folder].forEach(go);
   drop.addEventListener("click", (e) => { e.preventDefault(); pick.click(); });
@@ -910,7 +923,7 @@ function collection() {
   drop.addEventListener("drop", (e) => {
     e.preventDefault();
     drop.classList.remove("over");
-    takeIn([...e.dataTransfer.files].filter((f) => f.type.startsWith("image/")), { button: bulk });
+    photos(e.dataTransfer.files);
   });
   const keepAll = sure.length ? h("button", { type: "button", onclick: async (e) => {
     const done = busy(e.currentTarget);
@@ -1768,7 +1781,7 @@ function add() {
   const listPicked = () => { const go = document.getElementById("upload-go"); if (go) { go.disabled = !chosen().length; go.title = chosen().length ? "" : "Choose a file or take a photo first"; } return listPicked2(); };
   const listPicked2 = () => picked.replaceChildren(...chosen().map((f) =>
     h("li", {}, h("span", { class: "mono" }, `${f.name} (${Math.ceil(f.size / 1024)} KB)`),
-      h("input", { type: "text", placeholder: "Note (optional)", value: notes.get(f.name) ?? "", oninput: (e) => notes.set(f.name, e.target.value) }))));
+      h("input", { type: "text", placeholder: "Note (optional)", value: notes.get(f) ?? "", oninput: (e) => notes.set(f, e.target.value) }))));
   files.addEventListener("change", listPicked);
   camera.addEventListener("change", listPicked);
   // Same default as pulling a page: both suggest names (you still decide each one in the Queue).
@@ -1788,17 +1801,20 @@ function add() {
     const list = chosen();
     if (!list.length) return say({ ok: false, refusal: "Choose a file or take a photo first." });
     const intake = Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, "0")).join("");
-    const done = busy(e.submitter, "Uploading…");
+    const done = busy(e.submitter, "Uploading…"), numbered = [], said = {};
     for (const [i, f] of list.entries()) {
       e.submitter.textContent = `Uploading ${i + 1} of ${list.length}…`;
-      const res = await fetch(`/desk/api/upload?intake=${intake}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "x-mw-desk": "1" }, body: f, credentials: "same-origin" });
-      if (!res.ok) {
+      const got = await sendFile(intake, f, i);
+      if (got.ok === false) {
         done();
-        return say(await res.json().catch(() => ({ ok: false, refusal: `Upload failed (${res.status}).` })));
+        return say(got);
       }
+      if (got.sameName) numbered.push(got.name);
+      if (notes.get(f)?.trim()) said[got.name] = notes.get(f); // by the name it was saved under, which is the one its record keeps
     }
     e.submitter.textContent = "Taking them in…";
-    const r = await call("ingest", { intake, propose: proposeFiles.checked, notes: Object.fromEntries(notes) });
+    const r = await call("ingest", { intake, propose: proposeFiles.checked, notes: said });
+    if (r.ok !== false) r.summary += sameNames(numbered);
     done();
     showLog(r);
     if (r.ok !== false) {

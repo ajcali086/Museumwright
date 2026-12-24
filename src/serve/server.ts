@@ -20,7 +20,7 @@ import { hostname as osHostname } from "node:os";
 import { createServer as createHttp, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, extname, join, normalize, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { batch } from "../batch.ts";
+import { batch, tellTaken, type Told } from "../batch.ts";
 import { itemsIn, pair, setVisibility } from "../items.ts";
 import { enabled as enabledStage } from "../synphorus.ts";
 import { conflictMessage, scorePair, signalsOf, suggestPairs } from "../pairing.ts";
@@ -1498,10 +1498,9 @@ export function createMuseumServer(opts: ServeOptions) {
       // One file per request, streamed into the intake folder, outside the museum until it is ingested.
       const url = new URL(req.url ?? "", "http://x");
       const intake = url.searchParams.get("intake") ?? "";
-      const name = basename(url.searchParams.get("name") ?? "").replace(/[^\w.\- ]+/g, "_").slice(0, 120);
-      if (!/^[\w-]{6,40}$/.test(intake) || !name || name.startsWith(".")) throw new DeskError(400, "Name the file and its intake.");
-      const size = await uploads.receive(req, intake, name);
-      return send(res, 200, { ok: true, name, bytes: size });
+      if (!/^[\w-]{6,40}$/.test(intake)) throw new DeskError(400, "Name the file and its intake.");
+      const got = await uploads.receive(req, intake, url.searchParams.get("name") ?? "", url.searchParams.get("nth")?.slice(0, 12) || undefined);
+      return send(res, 200, { ok: true, name: got.name, bytes: got.size, sameName: got.sameName });
     }
 
     const b = method === "POST" ? await readJson(req) : {};
@@ -1585,9 +1584,11 @@ export function createMuseumServer(opts: ServeOptions) {
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has uncommitted changes. Commit or discard them on the Sync desk first.");
             const log = new RunLog(true);
             let made: string[] = [];
+            const told: Told = { added: 0, already: 0, deleted: 0, skipped: [] };
+            const sent = readdirSync(folder).length;
             ingesting = true;
             try {
-              const out = await batch(dir, folder, { propose: b.propose === true, attach: typeof b.attach === "string" ? b.attach : undefined, key: desk.key(token), modelUrl: opts.modelUrl || process.env.MW_MODEL_URL || DEFAULT_MODEL_URL }, log);
+              const out = await batch(dir, folder, { propose: b.propose === true, attach: typeof b.attach === "string" ? b.attach : undefined, key: desk.key(token), modelUrl: opts.modelUrl || process.env.MW_MODEL_URL || DEFAULT_MODEL_URL, told }, log);
               made = out.new;
               if (token) madeHere.set(token, new Set([...(madeHere.get(token) ?? []), ...made]));
               log.say(`claimed ${out.new.length} new IDs; ${out.unchanged.length} unchanged`);
@@ -1603,9 +1604,9 @@ export function createMuseumServer(opts: ServeOptions) {
             } finally {
               ingesting = false;
             }
-            const kept = settle(dir, `Take in ${readdirSync(folder).length} files`, who);
+            const kept = settle(dir, `Take in ${told.added} of ${sent} files`, who);
             if (kept.ok) rmSync(folder, { recursive: true, force: true });
-            return { ...kept, log: log.lines, made };
+            return { ...kept, ...(kept.ok ? { summary: tellTaken(sent, told) } : {}), sent, added: told.added, skipped: told.skipped, log: log.lines, made };
           }
           case "keep": {
             needMuseum();
