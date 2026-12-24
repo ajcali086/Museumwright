@@ -15,7 +15,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { handleKey, swapDeep, table, type Table } from "./handles.ts";
 import { networkInterfaces, tmpdir } from "node:os";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { createServer as createHttp, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, extname, join, normalize, relative, resolve, sep } from "node:path";
@@ -47,6 +47,7 @@ import { RunLog, bytesHash } from "../util.ts";
 import { migrateOcr } from "../ocrstore.ts";
 import { apply, body, check, diffOf, museumScript, undoDecisions, today, planDecide, planKeep, planKeepGroup, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
 import { Desk, DeskError, stateDirFor } from "./auth.ts";
+import { Uploads } from "./intake.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
 import * as G from "./git.ts";
@@ -178,7 +179,7 @@ export function createMuseumServer(opts: ServeOptions) {
     if (opts.publicUrl) mine.add(new URL(opts.publicUrl).hostname.toLowerCase());
     return mine.has(h);
   };
-  const intakeRoot = join(desk.dir, "intake");
+  const uploads = new Uploads(join(desk.dir, "intake"));
   const copyRoot = join(desk.dir, "copying");
   clearUnfinished(copyRoot);
 
@@ -1496,22 +1497,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const intake = url.searchParams.get("intake") ?? "";
       const name = basename(url.searchParams.get("name") ?? "").replace(/[^\w.\- ]+/g, "_").slice(0, 120);
       if (!/^[\w-]{6,40}$/.test(intake) || !name || name.startsWith(".")) throw new DeskError(400, "Name the file and its intake.");
-      const folder = join(intakeRoot, intake);
-      mkdirSync(folder, { recursive: true });
-      let size = 0;
-      await new Promise<void>((ok, fail) => {
-        const out = createWriteStream(join(folder, name));
-        req.on("data", (c: Buffer) => {
-          size += c.length;
-          if (size > 512 * 1024 * 1024) {
-            req.destroy();
-            fail(new DeskError(413, "A file over 512 MB is too large for the desk."));
-          }
-        });
-        req.pipe(out);
-        out.on("finish", ok);
-        out.on("error", fail);
-      });
+      const size = await uploads.receive(req, intake, name);
       return send(res, 200, { ok: true, name, bytes: size });
     }
 
@@ -1592,8 +1578,7 @@ export function createMuseumServer(opts: ServeOptions) {
           case "ingest": {
             needMuseum();
             const intake = str(b.intake, "the intake");
-            const folder = join(intakeRoot, intake);
-            if (!/^[\w-]{6,40}$/.test(intake) || !existsSync(folder)) throw new DeskError(404, "No such intake.");
+            const folder = uploads.ready(intake);
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has uncommitted changes. Commit or discard them on the Sync desk first.");
             const log = new RunLog(true);
             let made: string[] = [];
