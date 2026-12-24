@@ -140,10 +140,16 @@ export function cloneInto(url: string, dir: string, token?: string): GitResult {
   return git(process.cwd(), [...auth(token), "clone", "-q", "-b", "main", url, dir]);
 }
 
-/** The committed museum's files written into a folder (for the shareable copy, which is scrubbed before it is packed). */
-export function extractHead(dir: string, into: string): void {
-  const tar = execFileSync("git", ["archive", "--format=tar", "HEAD"], { cwd: dir, maxBuffer: 1 << 30 });
+/**
+ * The committed museum's files written into a folder (for the shareable copy, which is scrubbed before it is packed). Links are never
+ * written there: what works on that folder would follow one out of it and delete or rewrite the owner's own files (S1, 2026-12-22). Their
+ * paths are returned. Asked of git, not of the disk: some computers' tar writes a link as a small file holding its target.
+ */
+export function extractHead(dir: string, into: string): string[] {
+  const links = execFileSync("git", ["ls-tree", "-r", "-z", "--full-tree", "HEAD"], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter((l) => l.startsWith("120000 ")).map((l) => l.slice(l.indexOf("\t") + 1));
+  const tar = execFileSync("git", ["archive", "--format=tar", "HEAD", "--", ".", ...links.map((p) => `:(exclude,literal)${p}`)], { cwd: dir, maxBuffer: 1 << 30 });
   execFileSync("tar", ["-xf", "-", "-C", into], { input: tar, maxBuffer: 1 << 30 });
+  return links;
 }
 
 /** The committed museum, as a gzipped tarball: the export. */

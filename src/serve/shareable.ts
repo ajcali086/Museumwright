@@ -8,7 +8,7 @@
  * Stand evidence that quoted a hidden record reads as the owner's decision. What it is judged against is the committed tree itself.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
@@ -49,11 +49,21 @@ export function scrub(v: J, hidden: Set<string>): J {
   return v;
 }
 
-const walk = (root: string, rel = ""): string[] =>
+/** Every file under a folder, and every link. No link is followed: this folder's files are deleted and rewritten, and a link leads to someone's own. */
+const walkAll = (root: string, rel = ""): { p: string; link: boolean }[] =>
   readdirSync(join(root, rel)).flatMap((f) => {
     const p = rel ? `${rel}/${f}` : f;
-    return statSync(join(root, p)).isDirectory() ? walk(root, p) : [p];
+    const st = lstatSync(join(root, p));
+    return st.isDirectory() ? walkAll(root, p) : [{ p, link: st.isSymbolicLink() }];
   });
+const walk = (root: string): string[] => walkAll(root).filter((x) => !x.link).map((x) => x.p);
+
+/**
+ * Where the museum keeps what decides who sees what: its records and their files. A link in, or above, one of these can't just be left out:
+ * the records it holds would no longer be known as private, and what it leads to could go into the copy under its own name.
+ */
+const KEPT_IN = ["src", "meta", "packs", "private", "media", "public/images"];
+const standsInFor = (link: string) => { const l = `${link.toLowerCase()}/`; return KEPT_IN.some((k) => l.startsWith(`${k}/`) || `${k}/`.startsWith(l)); };
 
 /** Each record's own words (title, caption, credit, alt text, passages), by id, as the check reads them. */
 function shownWords(root: string): Map<string, string> {
@@ -101,7 +111,7 @@ const SEALED_STORE = /^private\/(?:media|originals|ocr|faces|both-stand|register
  * The .json files the program itself keeps: each is cleared by its own rules (rows above, private IDs below). In a folder of rows, only a
  * file named for the ID it holds is one. Any other .json file is the owner's own writing, and is checked like any text file.
  */
-const PROGRAM_FILE = /^(?:src\/model\/(?:evidence|links|museum|sealed-kept)|src\/data\/(?:triage|lexicon)|meta\/(?:sequences|tombstones)|private\/(?:vault|breaker)|public\/data\/(?:museum|cite))\.json$/;
+const PROGRAM_FILE = /^(?:src\/model\/(?:evidence|links|museum|sealed-kept)|src\/data\/triage|meta\/(?:sequences|tombstones)|private\/(?:vault|breaker)|public\/data\/(?:museum|cite))\.json$/;
 const PROGRAM_ROW = /^src\/(?:model\/(?:records|entities|questions|both-stand)|data\/corrections)\/([^/]+)\.json$/;
 function programJson(root: string, f: string): boolean {
   if (!f.endsWith(".json")) return false;
@@ -112,17 +122,57 @@ function programJson(root: string, f: string): boolean {
     return false; // not JSON we can read: a text file like any other
   }
 }
-/** Files the notes gate can't read (text over 8 MB): no copy is made until the owner has seen to them. */
+/** Files the notes gate can't read (text over 8 MB), or links where the museum keeps its records and their files: no copy is made until the owner has seen to them. */
 export class Unchecked extends Error {
   files: string[];
-  constructor(files: string[]) { super("too big to check"); this.files = files; }
+  links: boolean;
+  constructor(files: string[], links = false) { super(links ? "links where the museum keeps its own files" : "too big to check"); this.files = files; this.links = links; }
 }
 
-/** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production). */
-export function shareableArchive(dir: string, committed: (into: string) => void, key?: Buffer, rename?: Table): Buffer {
-  const at = mkdtempSync(join(tmpdir(), "mw-share-"));
+/**
+ * The keyword library: values typed on every item, private ones too, and counts of every decision. It never says which item a word came
+ * from, so it can't be scrubbed: it is left out whole, always (S1, 2026-12-23). A museum without one starts an empty one.
+ */
+const LIBRARY = /^src\/data\/lexicon\.json$/i;
+
+/**
+ * A copy is unpacked, private records and all, before what is private is taken out. If the box is killed in between, the folder stays
+ * (S1, 2026-12-23). So it is made in the box's own folder, not the computer's temporary one, and what a kill left is cleared when the box
+ * starts and before each copy. Older versions used the temporary folder: theirs go too, once an hour old.
+ * Each is renamed before it is deleted: a second box still working in one then fails, rather than judging a folder with records missing.
+ */
+export function clearUnfinished(work: string, temp = tmpdir()) {
+  const mine = (st: { uid: number }) => !process.getuid || st.uid === process.getuid();
+  for (const [folder, wanted] of [[work, () => true], [temp, (st: { mtimeMs: number }) => Date.now() - st.mtimeMs > 3600_000]] as const) {
+    let names: string[] = [];
+    try { names = readdirSync(folder).filter((f) => /^(?:gone-)?mw-share-/.test(f)); } catch { continue; } // no such folder yet
+    for (const f of names) {
+      try {
+        const st = lstatSync(join(folder, f));
+        if (!st.isDirectory() || !mine(st) || !wanted(st)) continue;
+        const gone = f.startsWith("gone-") ? f : `gone-${f}`;
+        if (gone !== f) renameSync(join(folder, f), join(folder, gone));
+        rmSync(join(folder, gone), { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        // in use, or already going: the next start or copy tries again
+      }
+    }
+  }
+}
+
+/** The shareable copy as a gzipped tarball. `committed` writes HEAD's tree into a folder (the git archive, in production), and may return the links it left out. `work` is where it is unpacked. */
+export function shareableArchive(dir: string, committed: (into: string) => unknown, key?: Buffer, rename?: Table, work?: string): Buffer {
+  if (work) mkdirSync(work, { recursive: true, mode: 0o700 }), clearUnfinished(work);
+  const at = mkdtempSync(join(work ?? tmpdir(), "mw-share-"));
   try {
-    committed(at);
+    // Before anything is read, deleted or rewritten: no link is in the copy (S1, 2026-12-22).
+    const links = new Set<string>();
+    const leftOut = committed(at);
+    if (Array.isArray(leftOut)) for (const p of leftOut) links.add(String(p));
+    for (const { p, link } of walkAll(at)) if (link) { unlinkSync(join(at, p)); links.add(p); }
+    const inPlace = [...links].filter(standsInFor).sort();
+    if (inPlace.length) throw new Unchecked(inPlace, true);
+    for (const f of walk(at)) if (LIBRARY.test(f)) unlinkSync(join(at, f));
     const w = withheld(at);
     const hidden = new Set([...w.records, ...w.heldBack].map((f) => {
       try {
@@ -169,7 +219,7 @@ export function shareableArchive(dir: string, committed: (into: string) => void,
     // file that mentions a hidden record, or a private value, is left out of the copy whole. A .json file the program doesn't keep itself
     // is such a text file too (Andrew, 2026-12-22), and so is one that can't be read as JSON. One too big to read stops the copy, by name (Andrew, 2026-12-22).
     // A hidden record's own file goes first (MW-OVS-018): only its JSON was left out before.
-    for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..") && statSync(join(at, f), { throwIfNoEntry: false })?.isFile()) rmSync(join(at, f), { force: true });
+    for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..") && lstatSync(join(at, f), { throwIfNoEntry: false })?.isFile()) rmSync(join(at, f), { force: true });
     const big: string[] = [];
     for (const f of walk(at)) {
       if (programJson(at, f)) continue;

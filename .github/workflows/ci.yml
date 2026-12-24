@@ -18,10 +18,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Typecheck and test
+  # The full suite in three parts side by side: in one job it had reached its time limit. Every test file runs in exactly one part.
+  test-part:
+    name: Tests, part ${{ matrix.part }} of 3
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,8 +38,38 @@ jobs:
       - run: npm ci
       # The /admin test opens the generated museum's Sveltia in Chromium.
       - run: npx playwright-core install --with-deps chromium
+      - run: node scripts/test-part.mjs run ${{ matrix.part }} 3 test-reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-report-${{ matrix.part }}
+          path: test-reports/part-*.json
+          if-no-files-found: error
+          overwrite: true
+
+  # Green only if every part passed and, together, they ran every test file once. It always runs: a skipped check can pass for a green one.
+  test:
+    name: Typecheck and test
+    needs: test-part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - if: needs.test-part.result != 'success'
+        run: echo "The test parts ended with ${{ needs.test-part.result }}"; exit 1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-report-*
+          merge-multiple: true
+          path: test-reports
+      - run: node scripts/test-part.mjs check 3 test-reports
 
   # The double-click program. Built on Linux for every target (same pipeline, no forked
   # code), then the packaged file itself is started on a real machine of each kind.
