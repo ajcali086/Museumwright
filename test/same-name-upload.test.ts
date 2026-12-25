@@ -90,6 +90,50 @@ describe("what the owner is told", () => {
     assert.equal(await send(0, photo("cut 0")), 200);
     assert.equal((await o.req("ingest", { intake: "cut-same", propose: false })).body.added, 2);
   });
+  /** One file cut off after `n` bytes, then others sent whole; answers what taking them in says. MW-OVS-042: the guard went by what the page said of a file. */
+  type Sent = { name: string; nth?: number; bytes: Buffer };
+  const url = (intake: string, f: Sent) => `${b.url}/desk/api/upload?intake=${intake}${f.nth === undefined ? "" : `&nth=${f.nth}`}&name=${f.name}`;
+  const cutAfter = async (intake: string, f: Sent, n: number) => {
+    await new Promise<void>((ok) => { const r = request(url(intake, f), { method: "POST", headers: { "x-mw-desk": "1", cookie: o.cookie(), "content-length": String(f.bytes.length) } }); r.on("error", () => {}); r.on("close", () => ok()); r.flushHeaders(); if (n) r.write(f.bytes.subarray(0, n)); setTimeout(() => r.destroy(), 100); });
+    await new Promise((ok) => setTimeout(ok, 100));
+  };
+  const whole = async (intake: string, f: Sent) => assert.equal((await fetch(url(intake, f), { method: "POST", headers: { "x-mw-desk": "1", cookie: o.cookie() }, body: new Uint8Array(f.bytes) })).status, 200);
+  const takeIn = async (intake: string) => { const g = await o.req("ingest", { intake, propose: false }); return g.status === 200 ? g.body.added : g.status; };
+  /** Unlike from the first bytes on, as two photographs are; both start as a JPEG does. */
+  const big = (s: string) => Buffer.concat([JPG.subarray(0, 2), Buffer.from(`\xff\xfe\x00\x40SYNTHETIC ${s}`.padEnd(66), "latin1"), JPG.subarray(2), Buffer.alloc(200_000, s)]);
+  for (const [i, [how, first, second]] of ([
+    ["no place said, one name", { name: "same.jpg" }, { name: "same.jpg" }],
+    ["one place said for two names", { name: "a.jpg", nth: 0 }, { name: "b.jpg", nth: 0 }],
+    ["one place said for two files of one name", { name: "same.jpg", nth: 0 }, { name: "same.jpg", nth: 0 }],
+    ["a place said for one only", { name: "same.jpg" }, { name: "same.jpg", nth: 0 }],
+  ] as [string, Omit<Sent, "bytes">, Omit<Sent, "bytes">][]).entries()) it(`attack (MW-OVS-042): ${how}: another file doesn't stand in for the cut-off one, and sending that one again does`, async () => {
+    const intake = `ovs42-${i}`, one = { ...first, bytes: big(`one ${i}`) }, two = { ...second, bytes: big(`two ${i}`) };
+    await cutAfter(intake, one, 100_000);
+    await whole(intake, two);
+    assert.equal(await takeIn(intake), 409);
+    await whole(intake, one);
+    assert.equal(await takeIn(intake), 2);
+  });
+  it("attack (MW-OVS-042): two cut off under one name: one sent again stands for itself only", async () => {
+    const [one, two] = ["first", "second"].map((s) => ({ name: "same.jpg", bytes: big(`both ${s}`) }));
+    await cutAfter("ovs42-both", one, 100_000); await cutAfter("ovs42-both", two, 100_000);
+    await whole("ovs42-both", one);
+    assert.equal(await takeIn("ovs42-both"), 409);
+    await whole("ovs42-both", two);
+    assert.equal(await takeIn("ovs42-both"), 2);
+  });
+  it("attack (MW-OVS-042): too little came to tell two files apart: it still counts as cut off, unless the page said its place", async () => {
+    for (const [n, at] of [[0, "none"], [2, "two"]] as const) {
+      await cutAfter(`ovs42-${at}`, { name: "same.jpg", bytes: big(`${at} one`) }, n);
+      await whole(`ovs42-${at}`, { name: "same.jpg", bytes: big(`${at} two`) });
+      assert.equal(await takeIn(`ovs42-${at}`), 409);
+      const placed = { name: "same.jpg", nth: 3, bytes: big(`${at} placed`) };
+      await cutAfter(`ovs42-${at}-nth`, placed, n);
+      assert.equal(await takeIn(`ovs42-${at}-nth`), 409);
+      await whole(`ovs42-${at}-nth`, placed);
+      assert.equal(await takeIn(`ovs42-${at}-nth`), 1);
+    }
+  });
   it("many at once under one name: every one is kept", async () => {
     const all = await Promise.all(Array.from({ length: 12 }, (_, i) => o.upload("at-once", "p.jpg", photo(`at once ${i}`))));
     assert.equal(new Set(all.map((a) => a.body.name)).size, 12);
