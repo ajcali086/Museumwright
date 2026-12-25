@@ -11,11 +11,11 @@ import { pipeline } from "node:stream/promises";
 import { DeskError } from "./auth.ts";
 
 const MOST = 512 * 1024 * 1024;
-/** With no `nth`, how much of a cut-off file must have come for its first bytes to tell it from another of its name (photographs of one camera or program can start alike). */
+/** How much of a cut-off file must have come for its first bytes to tell it from another (photographs of one camera or program can start alike). */
 const TELLING = 64 * 1024;
 
 /** A file that is coming in, or (`got` says how much came, and its hash) stopped part-way. */
-type Waiting = { sent: string; nth?: string; got?: { size: number; hash: string } };
+type Waiting = { sent: string; nth?: string; /** How long the page said it is. */ length?: number; got?: { size: number; hash: string } };
 /** The hash of a file's first bytes. */
 async function startOf(file: string, size: number): Promise<string> {
   const h = createHash("sha256");
@@ -56,14 +56,15 @@ export class Uploads {
    * folders; é.jpg and ü.jpg, which both tidy to _.jpg): the later one gets a number, and neither replaces the other (S1, Chief,
    * 2026-12-23). `nth` is the file's place in what the page sends.
    *
-   * A file that was cut off counts as sent again only when one of its name, and its `nth`, starts with the very bytes that had come: what
-   * the page says is not enough, since another file can say the same (MW-OVS-042). In doubt it still counts as cut off.
+   * A file that was cut off counts as sent again only when one of its name, its `nth` and its length starts with the very bytes that had
+   * come, 64 KB of them or more: what the page says is never enough, since another file can say the same (MW-OVS-042). In doubt it still
+   * counts as cut off, and the upload is started over; the Desk starts a new one after any failure.
    */
   async receive(req: IncomingMessage, intake: string, sent: string, nth?: string): Promise<{ name: string; size: number; sameName: boolean }> {
     const wanted = tidy(sent);
     if (!wanted || wanted.startsWith(".")) throw new DeskError(400, "Name the file and its intake.");
     let name = wanted;
-    const waiting = this.unfinished.get(intake) ?? new Set<Waiting>(), me: Waiting = { sent, nth }, came = createHash("sha256");
+    const waiting = this.unfinished.get(intake) ?? new Set<Waiting>(), length = req.headers["content-length"], me: Waiting = { sent, nth, length: length === undefined ? undefined : Number(length) }, came = createHash("sha256");
     this.unfinished.set(intake, waiting.add(me));
     mkdirSync(this.coming, { recursive: true, mode: 0o700 });
     const part = join(this.coming, randomBytes(12).toString("hex"));
@@ -81,8 +82,7 @@ export class Uploads {
         }
       }, out);
       await closed;
-      const said = req.headers["content-length"];
-      if (!req.complete || (said !== undefined && Number(said) !== size)) throw new Error("cut off");
+      if (!req.complete || (me.length !== undefined && me.length !== size)) throw new Error("cut off");
       again = await this.sentAgain(waiting, me, part, size);
       mkdirSync(this.folder(intake), { recursive: true });
       // Looked for and taken in one step, with nothing awaited between. The disk is asked, not a list: on Windows and a Mac, A.jpg and a.jpg are one name.
@@ -109,7 +109,7 @@ export class Uploads {
   private async sentAgain(waiting: Set<Waiting>, me: Waiting, file: string, size: number): Promise<Waiting[]> {
     const found: Waiting[] = [];
     for (const w of [...waiting]) {
-      if (!w.got || w.sent !== me.sent || w.nth !== me.nth || w.got.size > size || (w.nth === undefined && w.got.size < TELLING)) continue;
+      if (!w.got || w.sent !== me.sent || w.nth !== me.nth || w.got.size < TELLING || w.got.size > size || (w.length !== undefined && w.length !== size)) continue;
       if ((await startOf(file, w.got.size)) === w.got.hash) found.push(w);
     }
     return found;
@@ -119,7 +119,7 @@ export class Uploads {
   ready(intake: string): string {
     if (!/^[\w-]{6,40}$/.test(intake)) throw new DeskError(404, "No such intake.");
     const cut = [...(this.unfinished.get(intake)?.values() ?? [])].map((w) => said(w.sent));
-    if (cut.length) throw new DeskError(409, `${cut.slice(0, 5).join(", ")} didn't finish uploading, so nothing was taken in. Send ${cut.length === 1 ? "it" : "them"} again, then add these.`);
+    if (cut.length) throw new DeskError(409, `${cut.slice(0, 5).join(", ")} didn't finish uploading, so nothing was taken in. Start this upload again, with all of its files.`);
     if (!existsSync(this.folder(intake))) throw new DeskError(404, "No such intake.");
     return this.folder(intake);
   }

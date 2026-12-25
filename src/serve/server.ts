@@ -1499,7 +1499,9 @@ export function createMuseumServer(opts: ServeOptions) {
       const url = new URL(req.url ?? "", "http://x");
       const intake = url.searchParams.get("intake") ?? "";
       if (!/^[\w-]{6,40}$/.test(intake)) throw new DeskError(400, "Name the file and its intake.");
-      const got = await uploads.receive(req, intake, url.searchParams.get("name") ?? "", url.searchParams.get("nth")?.slice(0, 12) || undefined);
+      const nth = url.searchParams.get("nth") || undefined;
+      if (nth && !/^\d{1,9}$/.test(nth)) throw new DeskError(400, "A file's place in its upload is a number of up to 9 digits."); // refused, never shortened: two places could become one (MW-OVS-042)
+      const got = await uploads.receive(req, intake, url.searchParams.get("name") ?? "", nth);
       return send(res, 200, { ok: true, name: got.name, bytes: got.size, sameName: got.sameName });
     }
 

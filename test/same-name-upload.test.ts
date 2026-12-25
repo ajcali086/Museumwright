@@ -20,6 +20,8 @@ process.env.MW_VAULT_FAST = "1";
 const PASS = "owner passcode ok";
 const JPG = readFileSync(new URL("./fixtures/angie/plate-01.jpg", import.meta.url));
 const photo = (s: string) => Buffer.concat([JPG, Buffer.from(`SYNTHETIC ${s}`)]);
+/** Unlike from the first bytes on, as two photographs are; both start as a JPEG does. */
+const big = (s: string) => Buffer.concat([JPG.subarray(0, 2), Buffer.from(`\xff\xfe\x00\x40SYNTHETIC ${s}`.padEnd(66), "latin1"), JPG.subarray(2), Buffer.alloc(200_000, s)]);
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 async function open(name: string, items: boolean) {
   const dir = freshMuseum(name);
@@ -81,13 +83,13 @@ describe("what the owner is told", () => {
     assert.equal(tellTaken(1, { added: 1, already: 0, deleted: 0, skipped: [] }), "1 file taken in");
   });
   it("attack: one of two files of one name is cut off: the finished one doesn't stand in for it", async () => {
-    const half = (nth: number, bytes: Buffer) => new Promise<void>((ok) => { const r = request(`${b.url}/desk/api/upload?intake=cut-same&nth=${nth}&name=same.jpg`, { method: "POST", headers: { "x-mw-desk": "1", cookie: o.cookie(), "content-length": String(bytes.length) } }); r.on("error", () => ok()); r.write(bytes.subarray(0, 5000), () => setTimeout(() => r.destroy(), 100)); r.on("close", () => ok()); });
+    const half = (nth: number, bytes: Buffer) => new Promise<void>((ok) => { const r = request(`${b.url}/desk/api/upload?intake=cut-same&nth=${nth}&name=same.jpg`, { method: "POST", headers: { "x-mw-desk": "1", cookie: o.cookie(), "content-length": String(bytes.length) } }); r.on("error", () => ok()); r.write(bytes.subarray(0, 100_000), () => setTimeout(() => r.destroy(), 100)); r.on("close", () => ok()); });
     const send = (nth: number, bytes: Buffer) => fetch(`${b.url}/desk/api/upload?intake=cut-same&nth=${nth}&name=same.jpg`, { method: "POST", headers: { "x-mw-desk": "1", cookie: o.cookie() }, body: new Uint8Array(bytes) }).then((r) => r.status);
-    await half(0, photo("cut 0"));
-    assert.equal(await send(1, photo("cut 1")), 200);
+    await half(0, big("cut 0"));
+    assert.equal(await send(1, big("cut 1")), 200);
     const g = await o.req("ingest", { intake: "cut-same", propose: false });
     assert.equal(g.status, 409, JSON.stringify(g.body));
-    assert.equal(await send(0, photo("cut 0")), 200);
+    assert.equal(await send(0, big("cut 0")), 200);
     assert.equal((await o.req("ingest", { intake: "cut-same", propose: false })).body.added, 2);
   });
   /** One file cut off after `n` bytes, then others sent whole; answers what taking them in says. MW-OVS-042: the guard went by what the page said of a file. */
@@ -99,8 +101,6 @@ describe("what the owner is told", () => {
   };
   const whole = async (intake: string, f: Sent) => assert.equal((await fetch(url(intake, f), { method: "POST", headers: { "x-mw-desk": "1", cookie: o.cookie() }, body: new Uint8Array(f.bytes) })).status, 200);
   const takeIn = async (intake: string) => { const g = await o.req("ingest", { intake, propose: false }); return g.status === 200 ? g.body.added : g.status; };
-  /** Unlike from the first bytes on, as two photographs are; both start as a JPEG does. */
-  const big = (s: string) => Buffer.concat([JPG.subarray(0, 2), Buffer.from(`\xff\xfe\x00\x40SYNTHETIC ${s}`.padEnd(66), "latin1"), JPG.subarray(2), Buffer.alloc(200_000, s)]);
   for (const [i, [how, first, second]] of ([
     ["no place said, one name", { name: "same.jpg" }, { name: "same.jpg" }],
     ["one place said for two names", { name: "a.jpg", nth: 0 }, { name: "b.jpg", nth: 0 }],
@@ -122,17 +122,26 @@ describe("what the owner is told", () => {
     await whole("ovs42-both", two);
     assert.equal(await takeIn("ovs42-both"), 2);
   });
-  it("attack (MW-OVS-042): too little came to tell two files apart: it still counts as cut off, unless the page said its place", async () => {
-    for (const [n, at] of [[0, "none"], [2, "two"]] as const) {
-      await cutAfter(`ovs42-${at}`, { name: "same.jpg", bytes: big(`${at} one`) }, n);
-      await whole(`ovs42-${at}`, { name: "same.jpg", bytes: big(`${at} two`) });
-      assert.equal(await takeIn(`ovs42-${at}`), 409);
-      const placed = { name: "same.jpg", nth: 3, bytes: big(`${at} placed`) };
-      await cutAfter(`ovs42-${at}-nth`, placed, n);
-      assert.equal(await takeIn(`ovs42-${at}-nth`), 409);
-      await whole(`ovs42-${at}-nth`, placed);
-      assert.equal(await takeIn(`ovs42-${at}-nth`), 1);
+  for (const n of [0, 2, 65_535]) for (const nth of [undefined, 3]) it(`attack (MW-OVS-042): ${n} bytes came, ${nth === undefined ? "no place said" : "one place said for both"}: too little to tell two files apart, so it stays cut off`, async () => {
+    const intake = `ovs42-few-${n}-${nth ?? "none"}`;
+    await cutAfter(intake, { name: "same.jpg", nth, bytes: big(`few one ${intake}`) }, n);
+    await whole(intake, { name: "same.jpg", nth, bytes: big(`few two ${intake}`) });
+    assert.equal(await takeIn(intake), 409);
+    await whole(`${intake}-new`, { name: "same.jpg", nth, bytes: big(`few one ${intake}`) });
+    assert.equal(await takeIn(`${intake}-new`), 1, "started over, it goes in");
+  });
+  it("attack (MW-OVS-042): files that start alike for 100 KB and differ in length aren't one file", async () => {
+    const one = big("alike"), two = Buffer.concat([one, Buffer.from("more")]);
+    await cutAfter("ovs42-alike", { name: "same.jpg", nth: 0, bytes: one }, 100_000);
+    await whole("ovs42-alike", { name: "same.jpg", nth: 0, bytes: two });
+    assert.equal(await takeIn("ovs42-alike"), 409);
+  });
+  it("attack (MW-OVS-042): two places alike for 12 characters don't become one: such a place is refused, and so is one that is no number", async () => {
+    for (const nth of ["1234567890121", "1234567890122", "0000000000001", "a", "-1", "1.5"]) {
+      const r = await fetch(`${b.url}/desk/api/upload?intake=ovs42-place&nth=${nth}&name=same.jpg`, { method: "POST", headers: { "x-mw-desk": "1", cookie: o.cookie() }, body: new Uint8Array(big(nth)) });
+      assert.equal(r.status, 400, nth);
     }
+    assert.equal(await takeIn("ovs42-place"), 404, "nothing of them was kept");
   });
   it("many at once under one name: every one is kept", async () => {
     const all = await Promise.all(Array.from({ length: 12 }, (_, i) => o.upload("at-once", "p.jpg", photo(`at once ${i}`))));

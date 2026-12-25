@@ -30,10 +30,10 @@ function museum(name: string) {
   return dir;
 }
 /** Sends half the photograph, then waits with the line open. */
-function half(url: string, cookie: string, intake: string, name: string, chunked = false) {
-  const r = request(`${url}/desk/api/upload?intake=${intake}&name=${name}`, { method: "POST", headers: { "x-mw-desk": "1", cookie, ...(chunked ? { "transfer-encoding": "chunked" } : { "content-length": String(BYTES.length) }) } });
+function half(url: string, cookie: string, intake: string, name: string, chunked = false, bytes: Buffer = BYTES) {
+  const r = request(`${url}/desk/api/upload?intake=${intake}&name=${name}`, { method: "POST", headers: { "x-mw-desk": "1", cookie, ...(chunked ? { "transfer-encoding": "chunked" } : { "content-length": String(bytes.length) }) } });
   r.on("error", () => {});
-  r.write(BYTES.subarray(0, BYTES.length >> 1));
+  r.write(bytes.subarray(0, bytes.length >> 1));
   return r;
 }
 
@@ -51,8 +51,8 @@ describe("an upload cut off part-way", () => {
 
   for (const [how, chunked] of [["its length was said", false], ["no length was said", true]] as const) {
     it(`attack: the client goes away half-way (${how}): nothing is kept, and it can't be taken in as finished; sent again, it is whole`, async () => {
-      const intake = chunked ? "cut-chunked" : "cut-length", had = records().length, name = `${intake}.jpg`;
-      const r = half(b.url, o.cookie(), intake, name, chunked);
+      const intake = chunked ? "cut-chunked" : "cut-length", had = records().length, name = `${intake}.jpg`, bytes = Buffer.concat([BYTES, Buffer.from(how)]);
+      const r = half(b.url, o.cookie(), intake, name, chunked, bytes);
       await arrived();
       r.destroy();
       await until("the cut-off half to be deleted", () => all(inbox).length === 0);
@@ -60,7 +60,6 @@ describe("an upload cut off part-way", () => {
       assert.equal(g.status, 409);
       assert.match(g.body.refusal, new RegExp(`${name} didn't finish uploading`));
       assert.equal(records().length, had);
-      const bytes = Buffer.concat([BYTES, Buffer.from(how)]);
       assert.equal((await o.upload(intake, name, bytes)).status, 200);
       const again = await o.req("ingest", { intake, propose: false });
       assert.equal(again.status, 200, JSON.stringify(again.body));
@@ -83,7 +82,7 @@ describe("an upload cut off part-way", () => {
   it("one of two cut off: the finished one doesn't go in without a word about the other", async () => {
     const had = records().length, one = Buffer.concat([BYTES, Buffer.from("one")]), two = Buffer.concat([BYTES, Buffer.from("two")]);
     assert.equal((await o.upload("two-files", "one.jpg", one)).status, 200);
-    const r = half(b.url, o.cookie(), "two-files", "two.jpg");
+    const r = half(b.url, o.cookie(), "two-files", "two.jpg", false, two);
     await until("the half to arrive", () => all(inbox).length > 1);
     r.destroy();
     await until("it to go", () => all(inbox).length === 1);
