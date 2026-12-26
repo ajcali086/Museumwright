@@ -421,26 +421,232 @@ const shownAs = (s: string) =>
     return LETTERS.get(name) ?? SIGNS[name] ?? (/^[A-Za-z](?:opf|scr|fr)$/.test(name) ? name[0] : " ");
   }).replace(SPELLED, spelledOut);
 
-/** Tags that start a line or a cell of their own. Every other tag, one of the page's own making too, leaves the letters round it together. */
-const APART = new Set("address article aside blockquote body br button caption center dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe img input legend li main menu nav object ol optgroup option p pre search section select summary table tbody td textarea tfoot th thead title tr ul video".split(" "));
-/** A page without its tags and comments. `mark` stands where a tag was that shows nothing; a tag that starts a line is a space. */
-function untagged(s: string, mark: string, depth = 0): string {
-  const out: string[] = [], inside: string[] = [];
+const words = (s: string) => new Set(s.split(" "));
+/** Tags that start a line of their own. Every other tag, one of the page's own making too, leaves the letters round it together, or may (a picture can have no width). */
+const APART = words("address article aside blockquote center details dialog dir div dl dt dd fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup li listing main menu nav ol p plaintext pre search section summary ul xmp");
+/** These start a line too, but the page is built round them as round any small tag. */
+const LINES = words("legend optgroup option");
+/** Tags a page can hold once: anywhere else a browser passes over them. */
+const ONCE = words("html head body frame frameset"), PARTS = words("caption col colgroup tbody td tfoot th thead tr"), HEADS = words("h1 h2 h3 h4 h5 h6");
+const EMPTY = words("area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr");
+/** Where the look for the tag an end tag belongs to stops. */
+const SCOPE = words("applet caption marquee object table td template th");
+/** Where the look for a small tag's own start stops. */
+const SPECIAL = new Set([...APART, ...SCOPE, "button", "select"].filter((x) => x !== "dialog"));
+/** Where a drawing holds a page's own words again. */
+const PAGE_IN_DRAWING = words("foreignobject desc title mi mo mn ms mtext annotation-xml");
+/** What stands in these isn't drawn there, or is drawn apart from the words round it. */
+const HIDES = words("audio canvas datalist math meter object progress rp rt select svg video");
+/** Tags that end a drawing when they stand in one. */
+const LEAVES = words("b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p pre ruby s small span strong strike sub sup table tt u ul var");
+/** What looks like a tag or a comment in one of these ends with it. */
+const RAW = /^(?:script|style|template|noscript|title|textarea|xmp|iframe|noembed|noframes)$/;
+const backwards = (s: string) => Array.from(s).reverse().join("");
+/** As a style reads its escapes. */
+const styled = (s: string) => (s.includes("\\") ? s.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|\s)?|([^\n]))/gi, (_, a, b) => (a ? letter(a) : b)) : s);
+const TURNS = /(?:bidi|isolate)-override/i;
+
+/** The elements a page's own styles turn round, by the last part of each selector. */
+type Turned = { tag: string; ids: string[]; classes: string[] }[];
+function turnedBy(css: string): Turned {
+  const out: Turned = [];
+  const re = new RegExp(TURNS.source, "gi");
+  for (let m = re.exec(css); m && out.length < 500; m = re.exec(css)) {
+    const before = css.slice(Math.max(0, m.index - 5000), m.index), open = before.lastIndexOf("{");
+    if (open < 0) continue;
+    const head = before.slice(0, open).replace(/\/\*[^]*?\*\//g, " ");
+    for (const one of head.slice(Math.max(head.lastIndexOf("{"), head.lastIndexOf("}"), head.lastIndexOf(";")) + 1).split(",")) {
+      const last = one.trim().split(/[\s>+~]+/).pop()!.replace(/\[[^\]]*\]|::?[\w-]+(?:\([^)]*\))?/g, "");
+      out.push({ tag: /^[a-z][\w-]*/i.exec(last)?.[0].toLowerCase() ?? "", ids: [...last.matchAll(/#([\w-]+)/g)].map((x) => x[1]), classes: [...last.matchAll(/\.([\w-]+)/g)].map((x) => x[1]) });
+    }
+  }
+  return out;
+}
+const attribute = (tag: string, name: string) => ((m) => (m ? (m[1] ?? m[2] ?? m[3]) : ""))(new RegExp(`[\\s"'/]${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]*))`, "i").exec(tag));
+
+/**
+ * A page's words without its tags and comments, put together as a browser puts them (HTML's own rules for building a page). An end tag with
+ * nothing to end, or a table's tag outside a table, is passed over, so the letters round it stay together; words loose in a table are drawn
+ * before it. `mark` stands where a tag was that shows nothing. `turn` says which elements are written backwards: by their own tag, or by a
+ * style as well; none if it is left out.
+ */
+type Open = { name: string; frame?: boolean; slot?: string[]; at: number; deep: number };
+function untagged(s: string, mark: string, turn?: Turned | "own", depth = 0): string {
+  const inside: string[] = [];
+  let out: string[] = [];
+  const frames: { rtl: boolean; hidden: boolean; up: string[] }[] = []; // words turned round, or kept apart
+  const stack: Open[] = [], places: Open[] = []; // `places`: the open tables, cells and the like, innermost last
+  const count = new Map<string, number>(); // how many of each are open
+  let formOpen = false, selects = 0, drawn = 0, close = 0; // `close`: open rubies and options, where nothing starts a line
+  const flat = /\u202e|&#(?:x0*202e|0*8238)/i.test(s);
+  const rtl = () => !!frames.at(-1)?.rtl;
+  /** Words, or a mark: loose in a table, they go before it. */
+  const place = () => places.findLast((e) => !/^(?:applet|marquee|object)$/.test(e.name));
+  const put = (x: string, text = false) => {
+    if (!x) return;
+    const t = place();
+    if (t?.name === "table" && t.deep === frames.length) { if (!text || /\S/.test(x)) t.slot![t.at] += x; }
+    else out.push(x);
+  };
+  const say = (raw: string) => { if (raw) { const x = shownAs(raw); put(frames.length || flat ? x.replace(/[\r\n]+/g, " ") : x, true); } };
+  const line = () => put(close ? mark : "\n"), cell = () => void out.push(close ? mark : "\n");
+  const pop = () => {
+    const e = stack.pop()!;
+    count.set(e.name, count.get(e.name)! - 1);
+    if (places.at(-1) === e) places.pop();
+    if (e.name === "select") selects--;
+    if (e.name === "svg" || e.name === "math") drawn--;
+    if (e.name === "ruby" || e.name === "option") close--;
+    if (e.frame) {
+      const f = frames.pop()!, x = out.join("");
+      out = f.up;
+      if (f.hidden) { inside.push(`\n${x}`); if (e.name === "details") line(); return; }
+      const each = (y: string) => y.split("\n").map(backwards).join("\n");
+      const shown = f.rtl ? each(x) : x;
+      put(rtl() ? each(shown) : shown);
+    }
+    if (APART.has(e.name) || LINES.has(e.name)) line();
+  };
+  const popTo = (n: number) => { while (stack.length > n) pop(); };
+  /** The place of the nearest open one of `names`, if nothing in `stop` stands before it. A look further than 300 back finds nothing. */
+  const find = (names: Set<string> | string, stop: Set<string>, also = "") => {
+    if (typeof names === "string" && !count.get(names)) return -1;
+    for (let k = stack.length - 1, n = 0; k >= 0 && n < 300; k--, n++) {
+      const x = stack[k].name;
+      if (typeof names === "string" ? x === names : names.has(x)) return k;
+      if (stop.has(x) || (also && also.includes(` ${x} `))) return -1;
+    }
+    return -1;
+  };
+  const inTable = () => { for (let k = places.length - 1; k >= 0; k--) { if (places[k].name === "table") return true; if (places[k].name === "template") return false; } return false; };
+  const shut = (tag: string) => !/[\s"'/]open(?=[\s=/>])/i.test(tag);
+  const push = (name: string, tag: string) => {
+    const e: Open = { name, at: 0, deep: 0 };
+    if (!mark && !frames.some((f) => f.hidden) && (HIDES.has(name) || ((name === "dialog" || name === "details") && shut(tag)))) {
+      frames.push({ rtl: false, hidden: true, up: out }); out = []; e.frame = true;
+    } else if (turn) {
+      const css = tag.includes("=") ? styled(shownAs(tag)) : tag, own = name === "bdo" || TURNS.test(css);
+      const byStyle = turn !== "own" && (own && name !== "bdo" || turn.some((r) => (!r.tag || r.tag === name) && r.ids.every((x) => attribute(css, "id") === x) && r.classes.every((x) => ` ${attribute(css, "class").replace(/\s+/g, " ")} `.includes(` ${x} `))));
+      if (own || byStyle) {
+        const to = byStyle || (name === "bdo" ? /[\s"'/]dir\s*=\s*["']?\s*rtl/i.test(css) : /\brtl\b/i.test(css));
+        if (to !== rtl() && frames.length < 20) { frames.push({ rtl: to, hidden: false, up: out }); out = []; e.frame = true; }
+      }
+    }
+    stack.push(e);
+    count.set(name, (count.get(name) ?? 0) + 1);
+    if (SCOPE.has(name)) places.push(e);
+    if (name === "select") selects++;
+    if (name === "svg" || name === "math") drawn++;
+    if (name === "ruby" || name === "option") close++;
+    return e;
+  };
+  /** The outermost drawing we stand in, or -1: a page's own words may stand in a drawing, and there its rules hold again. */
+  const drawing = () => {
+    let at = -1;
+    for (let k = stack.length - 1, n = 0; drawn && k >= 0 && n < 300; k--, n++) {
+      const x = stack[k].name;
+      if (x === "svg" || x === "math") at = k;
+      else if (!x.startsWith("~")) break;
+    }
+    return at;
+  };
+  const start = (name: string, tag: string) => {
+    const d = drawing();
+    if (d >= 0 && LEAVES.has(name)) popTo(d);
+    else if (d >= 0) {
+      put(mark);
+      if (!/\/>$/.test(tag)) push(name === "svg" || name === "math" || PAGE_IN_DRAWING.has(name) ? name : `~${name}`, tag);
+      return;
+    }
+    if (ONCE.has(name)) return put(mark);
+    if (name === "br" || name === "hr") return line();
+    if (PARTS.has(name)) {
+      if (!inTable()) return put(mark);
+      const to = name === "td" || name === "th" ? words("tr tbody thead tfoot table") : name === "tr" ? words("tbody thead tfoot table") : words("table");
+      while (stack.length && !to.has(stack.at(-1)!.name)) pop();
+      cell();
+      if (stack.at(-1)?.name === "table" && /^t[dhr]$/.test(name)) push("tbody", ""); // the rows a page leaves out
+      if (stack.at(-1)?.name !== "tr" && /^t[dh]$/.test(name)) push("tr", "");
+      if (!EMPTY.has(name)) push(name, tag);
+      return;
+    }
+    if (EMPTY.has(name)) return put(mark);
+    if (selects && name !== "option" && name !== "optgroup") { if (name === "select") popTo(Math.max(find("select", SCOPE), 0) || stack.length); return put(mark); }
+    if (name === "table") {
+      const outer = place();
+      if (outer?.name === "table") popTo(stack.lastIndexOf(outer));
+      const at = out.push("") - 1, slot = out, deep = frames.length;
+      cell();
+      const e = push(name, "");
+      e.slot = slot; e.at = at; e.deep = deep;
+      return;
+    }
+    if (LINES.has(name)) {
+      if (name !== "legend" && stack.at(-1)?.name === "option") pop();
+      line();
+      return void push(name, tag);
+    }
+    if (!APART.has(name)) {
+      if (/^(?:rb|rt|rtc|rp)$/.test(name) && close) while (/^(?:rb|rt|rtc|rp|p|li|dd|dt)$/.test(stack.at(-1)?.name ?? "") && !(stack.at(-1)!.name === "rtc" && (name === "rt" || name === "rp"))) pop();
+      if (name === "button") { const k = find("button", SCOPE); if (k >= 0) popTo(k); }
+      put(mark);
+      return void push(name, tag);
+    }
+    if (name === "form") { if (formOpen) return put(mark); formOpen = true; if (place()?.name === "table") return put(mark); }
+    const p = find("p", SCOPE, " button ");
+    if (p >= 0) popTo(p);
+    if (HEADS.has(name) && stack.length && HEADS.has(stack.at(-1)!.name)) pop();
+    if (name === "li" || name === "dd" || name === "dt") {
+      for (let k = stack.length - 1, n = 0; k >= 0 && n < 300; k--, n++) {
+        const x = stack[k].name;
+        if (name === "li" ? x === "li" : x === "dd" || x === "dt") { popTo(k); break; }
+        if ((APART.has(x) || SCOPE.has(x) || x === "button") && x !== "address" && x !== "div" && x !== "p") break;
+      }
+    }
+    if (name !== "dialog" || mark || !shut(tag)) line();
+    push(name, tag);
+  };
+  const finish = (name: string) => {
+    const d = drawing();
+    if (d >= 0 && (name === "br" || name === "p")) popTo(d);
+    else if (d >= 0) for (let k = stack.length - 1, n = 0; k >= d && n < 300; k--, n++) if (stack[k].name === name || stack[k].name === `~${name}`) { popTo(k); return put(mark); }
+    if (name === "br") return line();
+    if (name === "p") { const k = find("p", SCOPE, " button "); if (k < 0) line(); else popTo(k); return; }
+    if (name === "table" || PARTS.has(name)) {
+      const k = find(name, words("table template"));
+      if (k < 0) return put(mark);
+      popTo(k);
+      return cell();
+    }
+    if (name === "form") {
+      const k = find("form", SCOPE);
+      formOpen = false;
+      if (k < 0) return put(mark);
+      if (stack.slice(k + 1).every((e) => /^(?:dd|dt|li|optgroup|option|p|rb|rp|rt|rtc)$/.test(e.name))) return popTo(k);
+      count.set("form", count.get("form")! - 1); count.set("-", (count.get("-") ?? 0) + 1);
+      stack[k].name = "-"; // taken out from under what is still open in it, so nothing on the page ends here
+      return put(mark);
+    }
+    const k = HEADS.has(name) ? find(HEADS, SCOPE) : APART.has(name) || name === "button" || SCOPE.has(name) || name === "select" ? find(name, SCOPE, name === "li" ? " ul ol " : "") : find(name, SPECIAL);
+    if (k >= 0) popTo(k);
+    put(mark);
+  };
+
   let i = 0, bang = 0, unclosed = false; // each looks to the end of the file once at most, however many tags it has
   for (;;) {
     const at = s.indexOf("<", i);
-    if (at < 0) { out.push(s.slice(i)); break; }
-    out.push(s.slice(i, at));
+    if (at < 0) { say(s.slice(i)); break; }
+    say(s.slice(i, at));
     const next = s[at + 1] ?? "";
     if (s.startsWith("<!--", at)) {
       const m = /^<!--(?:-?>)/.exec(s.slice(at, at + 6));
       if (bang >= 0 && bang < at + 4) bang = s.indexOf("--!>", at + 4);
       const a = s.indexOf("-->", at + 4), b = bang;
       const end = m ? at + m[0].length : a < 0 && b < 0 ? s.length : b >= 0 && (a < 0 || b < a) ? b + 4 : a + 3;
-      i = end; out.push(mark); continue;
+      i = end; put(mark); continue;
     }
-    if (s.startsWith("<![CDATA[", at)) { i = at + 9; out.push(mark); continue; }
-    if (!/[A-Za-z/!?]/.test(next)) { out.push("<"); i = at + 1; continue; }
+    if (s.startsWith("<![CDATA[", at) && drawing() >= 0) { i = at + 9; put(mark); continue; }
+    if (!/[A-Za-z/!?]/.test(next)) { put("<", true); i = at + 1; continue; }
     // To the tag's own end, by HTML's rules: a ">" in a quoted value isn't it, and a quote opens a value only straight after a name and "=".
     let j = at + 1, quote = "", state = /^<\/?[A-Za-z]/.test(s.slice(at, at + 3)) ? 1 : 5; // 0 before a name, 1 in it, 2 after it, 3 before a value, 4 in one, 5 not a tag: ends at the first ">"
     let own = true; // still in the tag's own name, where "=" is a letter like any other
@@ -459,18 +665,23 @@ function untagged(s: string, mark: string, depth = 0): string {
     if (j >= s.length && quote) { unclosed = true; j = s.indexOf(">", at); if (j < 0) j = s.length; } // a quote never closed: the tag ends at the first ">", so nothing after it is lost
     const tag = s.slice(at, j + 1), name = /^<\/?([A-Za-z][^\s/>]*)/.exec(tag)?.[1].toLowerCase() ?? "";
     i = j + 1;
-    if (name === "bdo") out.push(tag[1] === "/" ? "\u202c" : /dir\s*=\s*["']?\s*rtl/i.test(shownAs(tag)) ? "\u202e" : "\u202d");
-    else out.push(APART.has(name) ? " " : mark);
-    if (tag[1] !== "/" && /^(?:script|style|template|noscript|title|textarea|xmp|iframe|noembed|noframes)$/.test(name)) { // what looks like a tag or a comment in one of these ends with it; read after the rest
+    const ends = tag[1] === "/";
+    if (!name) put(mark);
+    else if (!ends && RAW.test(name) && drawing() < 0) {
       const close = new RegExp(`</${name}(?=[\\s/>])`, "gi");
       close.lastIndex = i;
-      const end = close.exec(s)?.index ?? s.length;
-      inside.push(s.slice(i, end)); i = end;
-    }
+      const end = close.exec(s)?.index ?? s.length, own = s.slice(i, end);
+      name === "xmp" ? line() : put(mark);
+      if (name === "xmp" || (name === "textarea" && mark)) put(name === "xmp" ? own : shownAs(own), true); // drawn where it stands, tags and all
+      else if (/^(?:no|iframe)/.test(name) && find("option", SCOPE) >= 0) put(own, true);
+      if (name === "xmp") line();
+      inside.push(`\n${depth < 3 ? untagged(own, mark, turn, depth + 1) : own}`); i = end;
+    } else if (ends) finish(name);
+    else start(name, tag);
   }
-  return out.join("") + inside.map((x) => `\n${depth < 3 ? untagged(x, mark, depth + 1) : x}`).join("");
+  popTo(0);
+  return out.join("") + inside.join("");
 }
-const backwards = (s: string) => Array.from(s).reverse().join("");
 /** What a direction mark turns round, turned back. */
 const turned = (s: string) => (/[\u202e]/.test(s) ? s.replace(/\u202e([^\u202c\n]*)/g, (_, x: string) => backwards(x)) : s);
 const letter = (hex: string) => { const n = parseInt(hex, 16); return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : " "; };
@@ -483,11 +694,12 @@ export function shownTexts(text: string, depth = 0): string[] {
   const seen = shownAs(text);
   add(seen);
   if (text.includes("<")) {
-    const line = untagged(text, ""), marks = untagged(text, "\u200b");
-    add(turned(shownAs(line)));
-    add(shownAs(marks));
+    const css = styled(seen);
+    add(turned(untagged(text, "", "own")));
+    add(untagged(text, "\u200b"));
+    if (TURNS.test(css)) add(turned(untagged(text, "", turnedBy(css))));
+    if (TURNS.test(css) || /\u202e/.test(seen) || /<bdo\b/i.test(text)) add(backwards(untagged(text, "")));
   } else add(turned(seen));
-  if (/bidi-override|\u202e/i.test(seen) || /<bdo\b/i.test(text)) add(backwards(shownAs(untagged(text, ""))));
   if (/%[0-9a-f]{2}/i.test(seen)) add(percent(seen));
   if (seen.includes("\\")) {
     add(seen.replace(/\\(?:u\{([0-9a-f]{1,6})\}|u([0-9a-f]{4})|x([0-9a-f]{2}))/gi, (_, a, b, c) => letter(a ?? b ?? c))); // as a script reads it

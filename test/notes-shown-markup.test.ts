@@ -37,6 +37,15 @@ const SHOWN: [string, string][] = [
   ["written backwards (bdo)", `<bdo dir="rtl">${back(T)}</bdo>`], ["written backwards (bdo, no quotes, capitals)", `<BDO DIR=RTL>${back(T)}</BDO>`], ["written backwards with a tag inside", `<bdo dir="rtl">${back("feather Letters")}<x-y>${back("The Quill")}</x-y></bdo>`],
   ["one word backwards (bdo)", `The <bdo dir="rtl">${back("Quillfeather")}</bdo> Letters`], ["written backwards (a direction mark)", `\u202e${back(T)}\u202c`], ["written backwards (a direction mark by number)", `&#8238;${back(T)}&#x202c;`],
   ["written backwards (a style)", `<span style="direction:rtl;unicode-bidi:bidi-override">${back(T)}</span>`],
+  ...["</div>", "</li>", "</section>", "<tr>", "<td>", "</td>", "<tbody>", "<head>", "<body>", "<html>", "</body>", "</html>", "<frame>", `<img alt="">`, "<img width=0 height=0>", "<input type=hidden>", "</form>", "</h2>", "<![CDATA[x>", "<audio>x</audio>", "<datalist>x</datalist>", "<dialog>x</dialog>", "<title>x</title>"].map((t): [string, string] => [`a tag that shows nothing there: ${t}`, `The Quill${t}feather Letters`]),
+  ["a form in a form", "<form>The Quill<form>feather Letters</form>"], ["a form ended under another tag", "<form><div>The Quill</form>feather Letters</div>"], ["an end tag from outside the cell", "<div><table><tr><td>The Quill</div>feather Letters</table></div>"],
+  ["a list item's end from inside another list", "<ul><li><ul style='list-style:none'>The Quill</li>feather Letters</ul></ul>"], ["words loose in a table", "The <table>Quill<tr>feather Letters</table>"], ["words loose in a table, after a cell", "The <table><tr><td>x</td>Quill</tr>feather Letters</table>"],
+  ["words in a frame that a choice in a list shows as words", "<option>The Quill</iframe><iframe>feather Letters"],
+  ["words over a word (ruby)", "The <ruby>Quill<rt>x</rt></ruby>feather Letters"], ["words over a word (ruby, with brackets)", "The <ruby>Quill<rp>(</rp><rt>x</rt><rp>)</rp></ruby>feather Letters"],
+  ["one word backwards (a style)", `The <span style="direction:rtl;unicode-bidi:bidi-override">${back("Quillfeather")}</span> Letters`], ["one word backwards (a style, escaped)", `The <span style="direction:rtl;unicode-bidi:bid\\69-override">${back("Quillfeather")}</span> Letters`],
+  ["written backwards (a style, escaped)", `<span style="direction:rtl;unicode-bidi:bid\\69-override">${back(T)}</span>`], ["one word backwards (a class)", `<style>i, div .q{direction:rtl;unicode-bidi:bidi-override}</style><div>The <x-y class="a q">${back("Quillfeather")}</x-y> Letters`],
+  ["one word backwards (the other override)", `The <span style="direction:rtl;unicode-bidi:isolate-override">${back("Quillfeather")}</span> Letters`],
+  ["written backwards over two lines of the file", `<bdo dir=rtl>${back("Letters")}\n${back("The Quillfeather")}</bdo>`], ["a word forwards in words backwards", `<bdo dir=rtl>${back("feather Letters")}<bdo dir=ltr>The Quill</bdo></bdo>`],
   ["words in a drawing", "<svg width=400 height=40><text y=20>The Quill<tspan>feather</tspan> Letters</text></svg>"],
   ["a style's own words", `<style>#q::before{content:"The \\51uillfeather Letters"}</style><i id=q></i>`], ["a script's own words", `<script>document.write("The \\u0051uill\\x66eather Letters")</script>`], ["a script's own words, with a tag", `<script>document.write("The Quill<b></b>feather Letters")</script>`],
   ["a page inside the page (srcdoc)", `<iframe srcdoc="The Quill&lt;b&gt;&lt;/b&gt;feather Letters"></iframe>`], ["a page inside the page (base64)", `<iframe src="data:text/html;base64,${b64(T)}"></iframe>`], ["a page inside the page (base64, split)", `<iframe src="data:text/html;base64,${b64("The Quill<b></b>feather Letters")}"></iframe>`],
@@ -58,7 +67,7 @@ describe("notes gate: a private title or passage hidden by markup (MW-OVS-041)",
   it("control: ordinary pages, styles, scripts and drawings are clean", () => {
     for (const [name, text] of [
       ["a.html", `<!doctype html><title>The mill</title><style>a::before{content:"\\2192"}</style><p>The <b>Quill</b> and the <i>feather</i>: letters&nbsp;from L&eacute;on, caf&eacute; &amp; bar.</p><script>if (a<b && c>d) x("\\u00e9")</script>`],
-      ["b.html", `<ul><li>The Quill<li>feather Letters</ul>`], ["c.html", `<p>The Quill</p><p>feather Letters</p>`], ["d.html", `<bdo dir="rtl">llim ehT</bdo> <a href="/a%20b.html">100% wool, 5 < 6 > 4</a>`],
+      ["b.html", `<ul><li>The Quill<li>feather Letters</ul>`], ["c.html", `<p>The Quill</p><p>feather Letters</p>`], ["c2.html", `<div>The Quill</div>feather Letters`], ["c3.html", `The Quill<br>feather Letters`], ["c4.html", `<table><tr><td>The Quill<td>feather Letters</table>`], ["c5.html", `<table><tr><td>The Quill</td></tr><tr><td>feather Letters</td></tr></table>`], ["c6.html", `<dl><dt>The Quill<dd>feather Letters</dl>`], ["c7.html", `<section><h2>The Quill</h2>feather <div>Letters</div></section>`], ["c8.html", `<select><option>The Quill<option>feather Letters</select>`], ["d.html", `<bdo dir="rtl">llim ehT</bdo> <a href="/a%20b.html">100% wool, 5 < 6 > 4</a>`],
       ["e.html", `<p dir="rtl">${back(T)}</p>`], ["f.html", `<p>${back(T)}</p>`], ["g.svg", `<svg><path d="M0 0L10 10"/><text>Mill</text></svg>`], ["h.html", `<img src="data:image/png;base64,${b64(T)}">`],
       ["i.html", `<iframe srcdoc="<p>The mill</p>"></iframe>`], ["j.txt", "a < b, &unknown; & so on \\ 50%"], ["k.html", ""],
     ] as const) assert.equal(scan(text, name), "clean", name);
@@ -127,6 +136,30 @@ describe("in Chromium", { skip: noBrowser }, () => {
       assert.ok(apart(drawn, plainly) < ink / 10 || // a letter may sit a fraction of a pixel off
         overlaps(read, idx) || /style's own/.test(what), `${what}: ${read}`);
     }
+  });
+  it("chance pages of broken markup: what Chromium shows is what the check reads", async () => {
+    const names = "div p li ul ol dl dt dd section h1 h2 table tr td th tbody thead caption col form button select option b i a span nobr x-y ruby rt rp body html head frame img input br hr wbr svg text math mi title textarea script style noscript template iframe object marquee audio video datalist dialog details summary fieldset legend center pre address label meter noembed xmp menu hgroup embed sub".split(" ");
+    let seed = 41;
+    const below = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const tag = (pool: string[]) => { const n = pool[below(pool.length)], k = below(20); return k < 10 ? `<${n}>` : k < 18 ? `</${n}>` : k < 19 ? "<!-- x -->" : `<${n}/>`; };
+    const pages = Array.from({ length: 3000 }, () => {
+      const pool = Array.from({ length: 2 + below(5) }, () => names[below(names.length)]);
+      if (below(2)) pool.push("table", "tr", "td");
+      const noise = (m: number) => Array.from({ length: below(m) }, () => tag(pool) + (below(9) ? "" : "pond ")).join("");
+      return `<!doctype html>${noise(5)}${["The ", "Quill", "feather ", "Letters"].map((w) => w + noise(4)).join("")}`;
+    });
+    await page.setContent("<iframe></iframe>");
+    const shown = await page.evaluate((all) => all.map((html) => {
+      const f = document.createElement("iframe");
+      document.querySelector("iframe")!.replaceWith(f);
+      const d = f.contentDocument!;
+      d.open(); d.write(html); d.close();
+      return d.body?.innerText ?? "";
+    }), pages);
+    const real = pages.filter((_, i) => overlaps(shown[i], idx)), missed = real.filter((html) => scan(html) !== "mentions");
+    assert.ok(real.length > 500, `${real.length}`);
+    // Browsers differ in the oddest corners, and change: one in 200 is let by, and named.
+    assert.ok(missed.length <= real.length / 200, `${missed.length} of ${real.length}: ${missed.slice(0, 5).join("\n")}`);
   });
 });
 
