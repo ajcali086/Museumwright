@@ -15,7 +15,7 @@ import { freshMuseum, run } from "./helpers.ts";
 
 const { PNG } = createRequire(import.meta.url)("pngjs");
 const T = "The Quillfeather Letters", BODY = "Hesper Quillfeather buried the strongbox beneath the third willow by the old mill race";
-const idx = noteIndex({ titles: [T, "Grandma's Quill Diary", "Léa Moreau", "Brannagh"], texts: [BODY] });
+const idx = noteIndex({ titles: [T, "Grandma's Quill Diary", "Léa Moreau", "Brannagh", "Košedla"], texts: [BODY] });
 const back = (s: string) => [...s].reverse().join("");
 const scan = (html: string, name = "x.html") => { const b = Buffer.from(html); return scanFile(name, b.length, (n) => b.subarray(0, n), idx); };
 const math = (k: string) => [..."Quillfeather"].map((c) => `&${c}${k};`).join("");
@@ -59,6 +59,9 @@ const SHOWN: [string, string][] = [
   ...["\n", "\r\n", "&#10;", "&#13;", "&NewLine;", "&#12;"].flatMap((end) => [`<input value="#">`, `<input type=search value="#">`, `<input placeholder="#">`, `<input type=password placeholder="#">`, `<input type=number placeholder="#">`]
     .map((h): [string, string] => [`a line's end in a box of one line: ${JSON.stringify(end)} ${h}`, `The ${h.replace("#", `Quill${end}feather`)} Letters`])),
   ["a box whose value is only a line's end", `The <input value="\n" placeholder="Quillfeather"> Letters`], ["a form feed in a bigger box", "The <textarea>Quill&#12;feather</textarea> Letters"], ["a form feed in a bigger box's hint", "The <textarea placeholder='Quill&#12;feather'></textarea> Letters"], ["a form feed in words as typed", "<pre>The Quill&#xC;feather Letters</pre>"], ["form feeds beside a tag", "<pre>The Quill&#12;&#x0c;<b></b>&#12;feather Letters</pre>"], ["a return by number in words as typed", "<pre>The Quill&#13;feather Letters</pre>"], ["a form feed in a choice", "The <select><option label='Quill&#12;feather'></select> Letters"], ["a form feed in a button", `The <input type=submit value="Quill&#12;feather"> Letters`],
+  ...["&#12", "&#012", "&#13", "&#0013", "&#11", "&#11;", "&#xb;", "&#x0C;", "&#12&#11", "\v", "\u0085"].flatMap((code) => [`<pre>The Quill${code}feather Letters</pre>`, `The <input value="Quill${code}feather"> Letters`, `The <input placeholder="Quill${code}feather"> Letters`, `The Quill${code}<b></b>${code}feather Letters`].slice(0, /1[23]|C/.test(code) ? 3 : 4))
+    .map((h): [string, string] => [`a control character: ${JSON.stringify(h)}`, h]),
+  ...["Ko&#154;edla", "Ko&#154edla", "Ko&#x9a;edla", "The Quill&#129;feather Letters", "The Quill&#129feather Letters", "The Quill&#x81;feather Letters"].map((h): [string, string] => [`a letter by its old number: ${h}`, h]),
   ["words in a drawing", "<svg width=400 height=40><text y=20>The Quill<tspan>feather</tspan> Letters</text></svg>"],
   ["a style's own words", `<style>#q::before{content:"The \\51uillfeather Letters"}</style><i id=q></i>`], ["a script's own words", `<script>document.write("The \\u0051uill\\x66eather Letters")</script>`], ["a script's own words, with a tag", `<script>document.write("The Quill<b></b>feather Letters")</script>`],
   ["a page inside the page (srcdoc)", `<iframe srcdoc="The Quill&lt;b&gt;&lt;/b&gt;feather Letters"></iframe>`], ["a page inside the page (base64)", `<iframe src="data:text/html;base64,${b64(T)}"></iframe>`], ["a page inside the page (base64, split)", `<iframe src="data:text/html;base64,${b64("The Quill<b></b>feather Letters")}"></iframe>`],
@@ -145,9 +148,9 @@ describe("in Chromium", { skip: noBrowser }, () => {
       const said = el.localName === "img" ? e.getAttribute("alt") ?? e.title : el.localName === "select" ? (e.multiple || e.size > 1 ? rows.at(-1) ?? "" : e.selectedOptions[0]?.label ?? "")
         : el.localName === "textarea" ? e.value || e.placeholder : type === "image" ? e.getAttribute("alt") ?? (e.title || e.getAttribute("value") || "")
         : /^(hidden|checkbox|radio|color|range|file)$/.test(type) || (type === "password" && e.value) ? "" : e.value || (/^(submit|reset|button)$/.test(type) ? "" : hint);
-      el.replaceWith(said.replace(/\f/g, ""));
+      el.replaceWith(said.replace(/[\r\f\v\u0085]/g, ""));
     }
-    return (document.body?.innerText ?? "").replace(/[\r\f]/g, "");
+    return (document.body?.innerText ?? "").replace(/[\r\f\v\u0085]/g, "");
   };
   it("each attack is a real one: it is drawn just as the plain words are, or its words read so", async () => {
     const draw = async (html: string) => { await page.setContent(`<!doctype html><meta charset="utf-8"><body style="margin:8px;font:20px monospace">${html}`); await page.waitForTimeout(30); return PNG.sync.read(await page.screenshot({ clip: { x: 0, y: 0, width: 600, height: 60 } })).data; };
@@ -195,9 +198,9 @@ describe("in Chromium", { skip: noBrowser }, () => {
       `<textarea placeholder="#"></textarea>`, `<textarea>#</textarea>`, `<select><option>#</select>`, `<select><option>x<option selected>#<option>y</select>`, `<select><option label="#">x</select>`, `<select><option>#<option selected>x</select>`, `<select><option disabled>x<option>#</select>`, `<select><option disabled>#<option>x</select>`, `<select><optgroup disabled><option>x</optgroup><option>#</select>`, `<select><optgroup disabled><option>x<optgroup><option>#</select>`,
       `<select size=2><option>x<option>#</select>`, `<select multiple><option>#<option>x</select>`, `<img title="#">`, `<img alt="" title="#">`, `<input type=" hidden" value="#">`, `<input type=number value=x placeholder="#">`, `<input type=number value=1 placeholder="#">`, `<input type=password placeholder="#">`,
       `<input value="&#10;" placeholder="#">`, `<b>#</b>`, `<p>#</p>`, `<button>#</button>`, `<image alt="#">`];
-    const cuts = [..."xxxxxxxxxxxxxxx", ""]; // now and then a line's end inside the word
+    const cuts = [...Array.from({ length: 24 }, () => ""), "&#10;", "&#12", "&#11;", "&#13", "\v"]; // now and then a line's end or a control character inside the word
     const noise = ["", "", "", "", "<b>", "</p>", "<div>", "<table><tr><td>", "</table>", "<input>", "<img alt=''>", "<select>", "</select>", "<option>", "pond "];
-    const pages = Array.from({ length: 3000 }, () => `<!doctype html>${["The ", "Quill", "feather ", "Letters"].map((w) => pick(noise) + pick(wraps).replace("#", pick(cuts) ? w : `${w.slice(0, 2)}&#10;${w.slice(2)}`)).join("")}${pick(noise)}`);
+    const pages = Array.from({ length: 3000 }, () => `<!doctype html>${["The ", "Quill", "feather ", "Letters"].map((w) => pick(noise) + pick(wraps).replace("#", `${w.slice(0, 2)}${pick(cuts)}${w.slice(2)}`)).join("")}${pick(noise)}`);
     const page = await browser.newPage(); // its own: thousands of pages leave a browser's page slow
     await page.setContent("<iframe></iframe>");
     const shown = await page.evaluate(([all, read]) => all.map((html: string) => {
