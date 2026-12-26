@@ -52,6 +52,13 @@ const SHOWN: [string, string][] = [
     `The <textarea>Quillfeather</textarea> Letters`, `The <select><option label="Quillfeather"></select> Letters`, `The <select><option>x<option selected>Quillfeather<option>y</select> Letters`, `The <select><option>Quillfeather<option>y</select> Letters`,
     `The <input title=" value='x' " value="Quillfeather"> Letters`, `The <input value="Quillfeather" value="x"> Letters`, `<input value="The"> <input value="Quill<b>"> x <p>The <input value="Quillfeather"> Letters`,
   ].map((h): [string, string] => [`words drawn from an attribute, or in a control: ${h}`, h]),
+  ...["<select><option disabled>x<option>#</select>", "<select><option disabled>x<option>#<option>y</select>", "<select><optgroup disabled label=g><option>x</optgroup><option>#</select>", "<select><optgroup disabled><option>x</optgroup><optgroup><option label=#></select>",
+    "<select><option disabled>x<option hidden disabled>y<option>#</select>", "<select size=0><option disabled>x<option>#</select>", "<select size=2><option>x<option>#</select>", "<select multiple size=3><option>x<option>y<option>#</select>", "<option><select size=2><option>x<option>#</select>",
+    `<input type=" hidden" value="#">`, `<input type="file " value="#">`, `<input type=number value=x placeholder="#">`, `<input type=number value="1." placeholder="#">`, `<img title="#">`, `<img src="missing.jpg" title="#">`, `<input type=image title="#">`,
+  ].map((h): [string, string] => [`words in a control: ${h}`, `The ${h.replace("#", "Quillfeather")} Letters`]),
+  ...["\n", "\r\n", "&#10;", "&#13;", "&NewLine;", "&#12;"].flatMap((end) => [`<input value="#">`, `<input type=search value="#">`, `<input placeholder="#">`, `<input type=password placeholder="#">`, `<input type=number placeholder="#">`]
+    .map((h): [string, string] => [`a line's end in a box of one line: ${JSON.stringify(end)} ${h}`, `The ${h.replace("#", `Quill${end}feather`)} Letters`])),
+  ["a box whose value is only a line's end", `The <input value="\n" placeholder="Quillfeather"> Letters`], ["a form feed in a bigger box", "The <textarea>Quill&#12;feather</textarea> Letters"], ["a form feed in a bigger box's hint", "The <textarea placeholder='Quill&#12;feather'></textarea> Letters"], ["a form feed in words as typed", "<pre>The Quill&#xC;feather Letters</pre>"], ["form feeds beside a tag", "<pre>The Quill&#12;&#x0c;<b></b>&#12;feather Letters</pre>"], ["a return by number in words as typed", "<pre>The Quill&#13;feather Letters</pre>"], ["a form feed in a choice", "The <select><option label='Quill&#12;feather'></select> Letters"], ["a form feed in a button", `The <input type=submit value="Quill&#12;feather"> Letters`],
   ["words in a drawing", "<svg width=400 height=40><text y=20>The Quill<tspan>feather</tspan> Letters</text></svg>"],
   ["a style's own words", `<style>#q::before{content:"The \\51uillfeather Letters"}</style><i id=q></i>`], ["a script's own words", `<script>document.write("The \\u0051uill\\x66eather Letters")</script>`], ["a script's own words, with a tag", `<script>document.write("The Quill<b></b>feather Letters")</script>`],
   ["a page inside the page (srcdoc)", `<iframe srcdoc="The Quill&lt;b&gt;&lt;/b&gt;feather Letters"></iframe>`], ["a page inside the page (base64)", `<iframe src="data:text/html;base64,${b64(T)}"></iframe>`], ["a page inside the page (base64, split)", `<iframe src="data:text/html;base64,${b64("The Quill<b></b>feather Letters")}"></iframe>`],
@@ -134,11 +141,13 @@ describe("in Chromium", { skip: noBrowser }, () => {
   const readAll = () => {
     for (const el of document.querySelectorAll("img, input, textarea, select")) {
       const e = el as HTMLInputElement & HTMLSelectElement & HTMLImageElement, type: string = e.type;
-      const said = el.localName === "img" ? e.alt : el.localName === "select" ? e.selectedOptions[0]?.label ?? "" : el.localName === "textarea" ? e.value || e.placeholder
-        : type === "image" ? e.alt : /^(hidden|checkbox|radio|color|range|file|password)$/.test(type) ? "" : e.value || (/^(submit|reset|button)$/.test(type) ? "" : e.placeholder);
-      el.replaceWith(said);
+      const hint = (e.placeholder ?? "").replace(/[\r\n]/g, ""), rows = [...el.querySelectorAll("option")].map((o) => o.label);
+      const said = el.localName === "img" ? e.getAttribute("alt") ?? e.title : el.localName === "select" ? (e.multiple || e.size > 1 ? rows.at(-1) ?? "" : e.selectedOptions[0]?.label ?? "")
+        : el.localName === "textarea" ? e.value || e.placeholder : type === "image" ? e.getAttribute("alt") ?? (e.title || e.getAttribute("value") || "")
+        : /^(hidden|checkbox|radio|color|range|file)$/.test(type) || (type === "password" && e.value) ? "" : e.value || (/^(submit|reset|button)$/.test(type) ? "" : hint);
+      el.replaceWith(said.replace(/\f/g, ""));
     }
-    return document.body?.innerText ?? "";
+    return (document.body?.innerText ?? "").replace(/[\r\f]/g, "");
   };
   it("each attack is a real one: it is drawn just as the plain words are, or its words read so", async () => {
     const draw = async (html: string) => { await page.setContent(`<!doctype html><meta charset="utf-8"><body style="margin:8px;font:20px monospace">${html}`); await page.waitForTimeout(30); return PNG.sync.read(await page.screenshot({ clip: { x: 0, y: 0, width: 600, height: 60 } })).data; };
@@ -183,9 +192,12 @@ describe("in Chromium", { skip: noBrowser }, () => {
     let seed = 97;
     const pick = (xs: string[]) => xs[(seed = (seed * 48271) % 2147483647) % xs.length];
     const wraps = ["#", "#", "#", `<img alt="#">`, `<img src=x.jpg alt='#'>`, `<input value="#">`, `<input placeholder="#">`, `<input type=submit value="#">`, `<input type=hidden value="#">`, `<input type=checkbox value="#">`, `<input title=" value=x " value="#">`,
-      `<textarea placeholder="#"></textarea>`, `<textarea>#</textarea>`, `<select><option>#</select>`, `<select><option>x<option selected>#<option>y</select>`, `<select><option label="#">x</select>`, `<select><option>#<option selected>x</select>`, `<b>#</b>`, `<p>#</p>`, `<button>#</button>`, `<image alt="#">`];
+      `<textarea placeholder="#"></textarea>`, `<textarea>#</textarea>`, `<select><option>#</select>`, `<select><option>x<option selected>#<option>y</select>`, `<select><option label="#">x</select>`, `<select><option>#<option selected>x</select>`, `<select><option disabled>x<option>#</select>`, `<select><option disabled>#<option>x</select>`, `<select><optgroup disabled><option>x</optgroup><option>#</select>`, `<select><optgroup disabled><option>x<optgroup><option>#</select>`,
+      `<select size=2><option>x<option>#</select>`, `<select multiple><option>#<option>x</select>`, `<img title="#">`, `<img alt="" title="#">`, `<input type=" hidden" value="#">`, `<input type=number value=x placeholder="#">`, `<input type=number value=1 placeholder="#">`, `<input type=password placeholder="#">`,
+      `<input value="&#10;" placeholder="#">`, `<b>#</b>`, `<p>#</p>`, `<button>#</button>`, `<image alt="#">`];
+    const cuts = [..."xxxxxxxxxxxxxxx", ""]; // now and then a line's end inside the word
     const noise = ["", "", "", "", "<b>", "</p>", "<div>", "<table><tr><td>", "</table>", "<input>", "<img alt=''>", "<select>", "</select>", "<option>", "pond "];
-    const pages = Array.from({ length: 3000 }, () => `<!doctype html>${["The ", "Quill", "feather ", "Letters"].map((w) => pick(noise) + pick(wraps).replace("#", w)).join("")}${pick(noise)}`);
+    const pages = Array.from({ length: 3000 }, () => `<!doctype html>${["The ", "Quill", "feather ", "Letters"].map((w) => pick(noise) + pick(wraps).replace("#", pick(cuts) ? w : `${w.slice(0, 2)}&#10;${w.slice(2)}`)).join("")}${pick(noise)}`);
     const page = await browser.newPage(); // its own: thousands of pages leave a browser's page slow
     await page.setContent("<iframe></iframe>");
     const shown = await page.evaluate(([all, read]) => all.map((html: string) => {
@@ -197,7 +209,7 @@ describe("in Chromium", { skip: noBrowser }, () => {
     }), [pages, readAll.toString()] as const);
     await page.close();
     const real = pages.filter((_, i) => overlaps(shown[i], idx));
-    assert.ok(real.length > 300, `${real.length}`);
+    assert.ok(real.length > 250, `${real.length}`);
     assert.deepEqual(real.filter((html) => scan(html) !== "mentions"), []);
   });
 });

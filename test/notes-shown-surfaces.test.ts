@@ -25,6 +25,8 @@ const PAGES: [string, string][] = [
   ...["The Quill</div>feather Letters", "The Quill<tr>feather Letters", "The Quill<head>feather Letters", `The Quill<img alt="">feather Letters`, "The Quill<input type=hidden>feather Letters", "The <ruby>Quill<rt>x</rt></ruby>feather Letters",
     `The <span style="direction:rtl;unicode-bidi:bidi-override">${back("Quillfeather")}</span> Letters`, `<span style="direction:rtl;unicode-bidi:bid\\69-override">${back("The Quillfeather Letters")}</span>`,
     `The <input value="Quillfeather"> Letters`, `The <input placeholder="Quillfeather"> Letters`, `The Quill<img src="x.jpg" alt="feather"> Letters`, `The <input type=submit value="Quillfeather"> Letters`, `The <textarea placeholder="Quillfeather"></textarea> Letters`, `The <select><option label="Quillfeather"></select> Letters`,
+    `The <select><option disabled>x<option>Quillfeather</select> Letters`, `The <select><optgroup disabled label=g><option>x</optgroup><option>Quillfeather</select> Letters`, `The <input value="Quill\nfeather"> Letters`, `The <input value="Quill&#10;feather"> Letters`,
+    `The <input placeholder="Quill\nfeather"> Letters`, `The <img title="Quillfeather"> Letters`,
   ].map((t, i): [string, string] => [`more-${String(i).padStart(2, "0")}.html`, t]),
 ];
 const SEALED = "sealed.html", CLEAN = "clean.html";

@@ -410,7 +410,7 @@ const LETTERS = new Map((
 /** The names a browser reads without a semicolon too. */
 const LOOSE = "AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT Iacute Icirc Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml QUOT REG THORN Uacute Ucirc Ugrave Uuml Yacute aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg divide eacute ecirc egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml".split(" ").sort((a, b) => b.length - a.length).join("|");
 const BY_NAME = new RegExp(`&(?:([A-Za-z][A-Za-z0-9]{1,31});|(${LOOSE}))`, "g");
-const SIGNS: Record<string, string> = { amp: "&", AMP: "&", lt: "<", LT: "<", gt: ">", GT: ">", quot: '"', QUOT: '"', apos: "'", num: "#", percnt: "%", bsol: "\\", lpar: "(", colon: ":", comma: ",", semi: ";", sol: "/", equals: "=" };
+const SIGNS: Record<string, string> = { amp: "&", AMP: "&", lt: "<", LT: "<", gt: ">", GT: ">", quot: '"', QUOT: '"', apos: "'", num: "#", percnt: "%", bsol: "\\", lpar: "(", colon: ":", comma: ",", semi: ";", sol: "/", equals: "=", NewLine: "\n" };
 /** As a browser reads every spelled character. A name for a sign, or for nothing, is spacing, as signs are. */
 const shownAs = (s: string) =>
   !s.includes("&") ? s : s.replace(/&#(?:x0*([89][0-9a-f])|0*(1[2-5]\d));?(?![0-9a-f])/gi, (all, hex, dec) => {
@@ -425,6 +425,7 @@ const words = (s: string) => new Set(s.split(" "));
 /** Tags that start a line of their own. Every other tag, one of the page's own making too, leaves the letters round it together, or may (a picture can have no width). */
 const APART = words("address article aside blockquote center details dialog dir div dl dt dd fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup li listing main menu nav ol p plaintext pre search section summary ul xmp");
 /** These start a line too, but the page is built round them as round any small tag. */
+const LIST = words("select");
 const LINES = words("legend optgroup option");
 /** Tags a page can hold once: anywhere else a browser passes over them. */
 const ONCE = words("html head body frame frameset"), PARTS = words("caption col colgroup tbody td tfoot th thead tr"), HEADS = words("h1 h2 h3 h4 h5 h6");
@@ -472,14 +473,18 @@ function attributes(tag: string): Map<string, string> {
   }
   return all;
 }
+const oneLine = (x: string) => x.replace(/[\r\n]+/g, "");
 /** The words a browser draws from a tag's attributes. `all`: a picture's too when it names a file, which may not load. */
 function drawnFrom(name: string, tag: string, all: boolean): string {
   if (name !== "img" && name !== "input" && name !== "textarea") return "";
-  const a = attributes(tag), type = (a.get("type") ?? "").trim().toLowerCase();
-  if (name === "textarea") return a.get("placeholder") ?? "";
-  if (name === "img" || type === "image") return all || !a.get("src") ? a.get("alt") || (name === "input" ? a.get("value") ?? "" : "") : "";
-  if (/^(?:hidden|checkbox|radio|color|range|file|password)$/.test(type)) return type === "password" && !a.get("value") ? a.get("placeholder") ?? "" : "";
-  return a.get("value") || (/^(?:submit|reset|button)$/.test(type) ? "" : a.get("placeholder") ?? "");
+  const a = attributes(tag), type = (a.get("type") ?? "").toLowerCase(), hint = a.get("placeholder") ?? "", value = a.get("value") ?? "";
+  if (name === "textarea") return hint;
+  if (name === "img" || type === "image") return all || !a.get("src") ? a.get("alt") ?? a.get("title") ?? (name === "input" ? value : "") : "";
+  if (/^(?:submit|reset|button)$/.test(type)) return value;
+  if (/^(?:hidden|checkbox|radio|color|range|file)$/.test(type)) return "";
+  // A box of one line holds no line's end, so the words either side of one are drawn together; and a number box holds only a number.
+  const held = type === "number" && !Number.isFinite(/^-?(?:\d+|\d*\.\d+)(?:e[-+]?\d+)?$/i.test(value) ? Number(value) : NaN) ? "" : oneLine(value);
+  return held ? (type === "password" ? "" : held) : oneLine(hint);
 }
 
 /**
@@ -488,11 +493,11 @@ function drawnFrom(name: string, tag: string, all: boolean): string {
  * before it. `mark` stands where a tag was that shows nothing. `turn` says which elements are written backwards: by their own tag, or by a
  * style as well; none if it is left out. `drawnToo`: with the words a browser draws from attributes, and of a list only the choice it shows.
  */
-type Open = { name: string; frame?: boolean; slot?: string[]; at: number; deep: number };
+type Open = { name: string; off?: boolean; frame?: boolean; slot?: string[]; at: number; deep: number };
 function untagged(s: string, mark: string, turn?: Turned | "own", drawnToo?: "sure" | "all", depth = 0): string {
   const inside: string[] = [];
   let out: string[] = [];
-  const frames: { rtl: boolean; hidden: boolean; up: string[]; choices?: { from: number; label: string; chosen: boolean }[] }[] = []; // words turned round, or kept apart
+  const frames: { rtl: boolean; hidden: boolean; up: string[]; choices?: { from: number; label: string; chosen: boolean; off: boolean }[]; rows?: number[] }[] = []; // words turned round, or kept apart
   const stack: Open[] = [], places: Open[] = []; // `places`: the open tables, cells and the like, innermost last
   const count = new Map<string, number>(); // how many of each are open
   let formOpen = false, selects = 0, drawn = 0, close = 0; // `close`: open rubies and options, where nothing starts a line
@@ -519,8 +524,10 @@ function untagged(s: string, mark: string, turn?: Turned | "own", drawnToo?: "su
       const f = frames.pop()!, x = out.join("");
       if (!f.choices) out = f.up;
       if (f.choices) {
-        const n = f.choices.findLastIndex((c) => c.chosen), c = f.choices[Math.max(n, 0)];
-        const own = out.length ? c && (c.label || x.slice(c.from, f.choices[Math.max(n, 0) + 1]?.from)) : "";
+        // A closed list shows the choice made, or its first one that can be made. An open one shows its rows, the last beside the words round it.
+        const made = f.choices.findLastIndex((c) => c.chosen), rows = (f.rows ?? []).map((at, i) => x.slice(at, f.rows![i + 1])).filter((y) => y.trim());
+        const n = made >= 0 ? made : f.choices.findIndex((c) => !c.off), c = f.choices[n];
+        const own = f.rows && (drawnToo === "all" || made < 0) ? rows.at(drawnToo === "all" ? -1 : 0) : c && (c.label || x.slice(c.from, f.choices[n + 1]?.from));
         inside.push(`\n${x}`); out = f.up;
         return put(`${mark}${(own ?? "").trim()}${mark}`);
       }
@@ -544,10 +551,11 @@ function untagged(s: string, mark: string, turn?: Turned | "own", drawnToo?: "su
   };
   const inTable = () => { for (let k = places.length - 1; k >= 0; k--) { if (places[k].name === "table") return true; if (places[k].name === "template") return false; } return false; };
   const shut = (tag: string) => !attributes(tag).has("open");
+  const opened = (tag: string) => { const a = attributes(tag); return a.has("multiple") || Number(/^\s*\+?(\d+)/.exec(a.get("size") ?? "")?.[1] ?? 0) > 1; };
   const push = (name: string, tag: string) => {
     const e: Open = { name, at: 0, deep: 0 };
     if (drawnToo && name === "select" && !frames.some((f) => f.hidden)) {
-      frames.push({ rtl: false, hidden: true, up: out, choices: [] }); out = []; e.frame = true;
+      frames.push({ rtl: false, hidden: true, up: out, choices: [], rows: opened(tag) ? [] : undefined }); out = []; e.frame = true;
     } else if (!mark && !frames.some((f) => f.hidden) && (HIDES.has(name) || ((name === "dialog" || name === "details") && shut(tag)))) {
       frames.push({ rtl: false, hidden: true, up: out }); out = []; e.frame = true;
     } else if (turn) {
@@ -621,8 +629,12 @@ function untagged(s: string, mark: string, turn?: Turned | "own", drawnToo?: "su
       const list = frames.at(-1)?.choices;
       if (drawnToo && name !== "legend") {
         const a = attributes(tag), label = a.get("label") ?? "";
-        if (list && name === "option") list.push({ from: out.join("").length, label, chosen: a.has("selected") });
+        const off = a.has("disabled"), group = name === "option" ? find("optgroup", LIST) : -1;
+        if (list && name === "option") list.push({ from: out.join("").length, label, chosen: a.has("selected"), off: off || (group >= 0 && !!stack[group].off) });
+        if (list) frames.at(-1)!.rows?.push(out.join("").length);
         if (label) { put(label, true); line(); }
+        push(name, tag).off = off;
+        return;
       }
       return void push(name, tag);
     }
@@ -729,6 +741,9 @@ const turned = (s: string) => (/[\u202e]/.test(s) ? s.replace(/\u202e([^\u202c\n
 const letter = (hex: string) => { const n = parseInt(hex, 16); return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : " "; };
 const percent = (s: string) => s.replace(/(?:%[0-9a-f]{2})+/gi, (x) => new TextDecoder().decode(Uint8Array.from(x.slice(1).split("%"), (h) => parseInt(h, 16))));
 
+/** Only where one could bring the two parts of a word together: beside a letter, a tag, a quote or a spelled character. */
+const FEEDS = /(?<=[\p{L}\p{N}\p{M}\p{Cf}>;"'])(?:\f|&#(?:x0*[cd]|0*1[23])(?:;|(?![0-9a-f;])))+(?=[\p{L}\p{N}\p{M}\p{Cf}<&"'])/giu;
+
 /**
  * Every other way a hand-written file's text may be shown, or read by whoever follows its links. `like` is filled with the readings that are
  * nearly another one in the answer, and which.
@@ -738,6 +753,9 @@ export function shownTexts(text: string, depth = 0, like = new Map<string, strin
   const add = (s: string, near?: string) => { if (s !== text && !out.has(s)) { out.add(s); if (near !== undefined) like.set(s, near); } };
   const seen = shownAs(text);
   add(seen);
+  // A form feed, or a return spelled by number, draws nothing at all in a box or in words set as typed: the page is read without them too.
+  const unfed = depth < 3 ? text.replace(FEEDS, "") : text;
+  if (unfed !== text) { add(unfed); for (const x of shownTexts(unfed, depth + 1)) add(x); }
   if (text.includes("<")) {
     const css = styled(seen);
     const line = turned(untagged(text, "", "own")), either = untagged(text, "\u200b");
