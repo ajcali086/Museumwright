@@ -94,23 +94,60 @@ const marked = (s: string) => s.replaceAll("\u0001", " ").replace(HIDDEN_CHARS, 
 
 /** Anything that can make a text read more than one way: an unseen character, a mark over a letter, a Greek or Cyrillic letter (or a sign that stands for one). */
 const ODD = new RegExp(`[${HIDDEN_CHARS.source.slice(1, -1)}\\u0001\\p{M}\\p{Script=Cyrillic}\\p{Script=Greek}${ALIKE}\\u00b5\\u2100-\\u214f\\u{1d400}-\\u{1d7ff}]`, "gu");
+/** A plain ASCII space or punctuation mark: it ends a word in every reading. */
+const cut = (c: number) => c < 128 && c > 8 && !(c >= 14 && c < 32) && c !== 127 && !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122));
+/** The place `words` words before or after `i`, no further than `stop`. */
+function wordsAway(s: string, i: number, step: 1 | -1, stop: number, words: number): number {
+  let n = 0, word = false;
+  for (; i !== stop; i += step) {
+    const c = s.charCodeAt(step === 1 ? i : i - 1);
+    if (!cut(c)) { word ||= c < 128 || /[\p{L}\p{N}]/u.test(s[step === 1 ? i : i - 1]); continue; }
+    if (word && ++n > words) break;
+    word = false;
+  }
+  return i;
+}
+/**
+ * The parts of `s` that `known`, already looked at, doesn't hold: every place where the two part, with `words` words to each side, so that
+ * whatever is left out stands in `known` letter for letter, with its neighbours. (A build reads every file of the site, one of them the
+ * editor's own two megabytes, and reads each more than one way.) What can't be matched up is kept whole.
+ */
+function newParts(known: string, s: string, words: number): string[] {
+  const spans: [number, number][] = [];
+  let i = 0, j = 0, wide = 200; // `wide`: how many more times the whole of `known` may be searched
+  while (i < s.length) {
+    while (i < s.length && s.charCodeAt(i) === known.charCodeAt(j)) { i++; j++; }
+    if (i >= s.length) break;
+    const from = i, near = known.slice(j, j + 32768);
+    let at = -1;
+    for (; i < s.length; i += i < from + 4 ? 1 : 12) {
+      const probe = s.slice(i, i + 24);
+      const p = near.indexOf(probe);
+      at = p >= 0 ? j + p : wide-- > 0 ? known.indexOf(probe) : -1;
+      if (at >= 0) break;
+    }
+    i = Math.min(i, s.length);
+    spans.push([from, i]);
+    j = at < 0 ? known.length : at;
+  }
+  const parts: string[] = [];
+  let a = -1, b = 0;
+  for (const [x, y] of spans) {
+    if (a >= 0 && x > b && wordsAway(s, b, 1, x, 2 * words) < x) { parts.push(s.slice(a, wordsAway(s, b, 1, s.length, words))); a = -1; }
+    if (a < 0) a = wordsAway(s, x, -1, 0, words);
+    b = y;
+  }
+  if (a >= 0) parts.push(s.slice(a, wordsAway(s, b, 1, s.length, words)));
+  return parts;
+}
+
 /**
  * The parts of a text that can be read more than one way: `words` words to each side of every odd character, cut only at plain ASCII spacing
  * or punctuation, which ends a word in every reading. A match no longer than `words` that touches an odd character lies inside one of them,
  * so the rest is read once. (The build reads every file of the site; the editor's own is two megabytes with a few hundred such characters.)
  */
 function oddParts(s: string, words: number): string[] {
-  const cut = (c: number) => c < 128 && c > 8 && !(c >= 14 && c < 32) && c !== 127 && !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122));
-  const walk = (i: number, step: 1 | -1, stop: number) => {
-    let n = 0, word = false;
-    for (; i !== stop; i += step) {
-      const c = s.charCodeAt(step === 1 ? i : i - 1);
-      if (!cut(c)) { word ||= c < 128 || /[\p{L}\p{N}]/u.test(s[step === 1 ? i : i - 1]); continue; }
-      if (word && ++n > words) break;
-      word = false;
-    }
-    return i;
-  };
+  const walk = (at: number, step: 1 | -1, stop: number) => wordsAway(s, at, step, stop, words);
   const parts: string[] = [];
   let from = -1, end = 0;
   for (const m of s.matchAll(ODD)) {
@@ -338,6 +375,145 @@ function jsonWords(name: string, text: string): string[] {
 }
 
 /**
+ * Hand-written files as a browser shows them (MW-OVS-041). Read as typed, a private title came apart at a tag inside a word (Quill<b></b>feather),
+ * at a letter or a space spelled by name (L&eacute;a, The&nbsp;Mill), in a link's address (The%20Mill), or stood written backwards; and the
+ * page showed it whole. So a file is also read as it is shown. It reads a page;
+ * it doesn't run one.
+ */
+/** Every name HTML has for a letter, a digit or a character no reader sees; the letters of the mathematical alphabets are read by rule. */
+const LETTERS = new Map((
+  "AElig Æ Aacute Á Abreve Ă Acirc Â Acy А Agrave À Alpha Α Amacr Ā Aogon Ą ApplyFunction \u2061 Aring Å Atilde Ã Auml Ä Bcy Б Bernoullis ℬ Beta Β Breve \u02d8 CHcy Ч Cacute Ć " +
+  "CapitalDifferentialD ⅅ Cayleys ℭ Ccaron Č Ccedil Ç Ccirc Ĉ Cdot Ċ Cedilla \u00b8 Chi Χ DD ⅅ DJcy Ђ DScy Ѕ DZcy Џ Dcaron Ď Dcy Д Delta Δ DiacriticalAcute \u00b4 DiacriticalDot \u02d9 " +
+  "DiacriticalDoubleAcute \u02dd DiacriticalTilde \u02dc DifferentialD ⅆ Dot \u00a8 DotDot \u20dc DoubleDot \u00a8 DownBreve \u0311 Dstrok Đ ENG Ŋ ETH Ð Eacute É Ecaron Ě Ecirc Ê Ecy Э Edot Ė " +
+  "Egrave È Emacr Ē Eogon Ę Epsilon Ε Eta Η Euml Ë ExponentialE ⅇ Fcy Ф Fouriertrf ℱ GJcy Ѓ Gamma Γ Gammad Ϝ Gbreve Ğ Gcedil Ģ Gcirc Ĝ Gcy Г Gdot Ġ HARDcy Ъ Hacek ˇ Hcirc Ĥ HilbertSpace ℋ " +
+  "Hstrok Ħ IEcy Е IJlig Ĳ IOcy Ё Iacute Í Icirc Î Icy И Idot İ Igrave Ì Im ℑ Imacr Ī ImaginaryI ⅈ InvisibleComma \u2063 InvisibleTimes \u2062 Iogon Į Iota Ι Itilde Ĩ Iukcy І Iuml Ï Jcirc Ĵ " +
+  "Jcy Й Jsercy Ј Jukcy Є KHcy Х KJcy Ќ Kappa Κ Kcedil Ķ Kcy К LJcy Љ Lacute Ĺ Lambda Λ Laplacetrf ℒ Lcaron Ľ Lcedil Ļ Lcy Л Lmidot Ŀ Lstrok Ł Mcy М Mellintrf ℳ Mu Μ NJcy Њ Nacute Ń Ncaron Ň " +
+  "Ncedil Ņ Ncy Н NegativeMediumSpace \u200b NegativeThickSpace \u200b NegativeThinSpace \u200b NegativeVeryThinSpace \u200b NoBreak \u2060 Ntilde Ñ Nu Ν OElig Œ Oacute Ó Ocirc Ô Ocy О Odblac Ő " +
+  "Ograve Ò Omacr Ō Omega Ω Omicron Ο Oslash Ø Otilde Õ Ouml Ö OverBar \u203e Pcy П Phi Φ Pi Π Poincareplane ℌ Psi Ψ Racute Ŕ Rcaron Ř Rcedil Ŗ Rcy Р Re ℜ Rho Ρ SHCHcy Щ SHcy Ш SOFTcy Ь " +
+  "Sacute Ś Scaron Š Scedil Ş Scirc Ŝ Scy С Sigma Σ THORN Þ TRADE \u2122 TSHcy Ћ TScy Ц Tau Τ Tcaron Ť Tcedil Ţ Tcy Т Theta Θ TripleDot \u20db Tstrok Ŧ Uacute Ú Ubrcy Ў Ubreve Ŭ Ucirc Û Ucy У " +
+  "Udblac Ű Ugrave Ù Umacr Ū Uogon Ų Upsi ϒ Upsilon Υ Uring Ů Utilde Ũ Uuml Ü Vcy В VeryThinSpace \u200a Wcirc Ŵ Xi Ξ YAcy Я YIcy Ї YUcy Ю Yacute Ý Ycirc Ŷ Ycy Ы Yuml Ÿ ZHcy Ж Zacute Ź Zcaron Ž " +
+  "Zcy З Zdot Ż ZeroWidthSpace \u200b Zeta Ζ aacute á abreve ă acirc â acute \u00b4 acy а aelig æ af \u2061 agrave à alefsym ℵ aleph ℵ alpha α amacr ā angst Å aogon ą aring å atilde ã auml ä " +
+  "bcy б bernou ℬ beta β beth ℶ breve \u02d8 cacute ć caron ˇ ccaron č ccedil ç ccirc ĉ cdot ċ cedil \u00b8 chcy ч chi χ circ ˆ circledS \u24c8 complexes ℂ daleth ℸ dblac \u02dd dcaron ď dcy д " +
+  "dd ⅆ delta δ die \u00a8 digamma ϝ djcy ђ dot \u02d9 dscy ѕ dstrok đ dzcy џ eacute é ecaron ě ecirc ê ecy э edot ė ee ⅇ egrave è ell ℓ emacr ē eng ŋ eogon ę epsi ε epsilon ε epsiv ϵ eta η " +
+  "eth ð euml ë expectation ℰ exponentiale ⅇ fcy ф ffilig ﬃ fflig ﬀ ffllig ﬄ filig ﬁ fjlig fj fllig ﬂ fnof ƒ frac12 ½ frac13 ⅓ frac14 ¼ frac15 ⅕ frac16 ⅙ frac18 ⅛ frac23 ⅔ frac25 ⅖ frac34 ¾ " +
+  "frac35 ⅗ frac38 ⅜ frac45 ⅘ frac56 ⅚ frac58 ⅝ frac78 ⅞ gacute ǵ gamma γ gammad ϝ gbreve ğ gcirc ĝ gcy г gdot ġ gimel ℷ gjcy ѓ hairsp \u200a half ½ hamilt ℋ hardcy ъ hbar ℏ hcirc ĥ hslash ℏ " +
+  "hstrok ħ iacute í ic \u2063 icirc î icy и iecy е igrave ì ii ⅈ ijlig ĳ imacr ī image ℑ imagline ℐ imagpart ℑ imath ı imped Ƶ incare \u2105 inodot ı integers ℤ iocy ё iogon į iota ι it \u2062 " +
+  "itilde ĩ iukcy і iuml ï jcirc ĵ jcy й jmath ȷ jsercy ј jukcy є kappa κ kappav ϰ kcedil ķ kcy к kgreen ĸ khcy х kjcy ќ lacute ĺ lagran ℒ lambda λ lcaron ľ lcedil ļ lcy л ljcy љ lmidot ŀ " +
+  "lrm \u200e lstrok ł macr \u00af mcy м micro µ mu μ nacute ń napos ŉ naturals ℕ ncaron ň ncedil ņ ncy н njcy њ nrarrw \u219d\u0338 ntilde ñ nu ν numero \u2116 oS \u24c8 oacute ó ocirc ô ocy о " +
+  "odblac ő oelig œ ogon \u02db ograve ò ohm Ω oline \u203e omacr ō omega ω omicron ο order ℴ orderof ℴ ordf ª ordm º oslash ø otilde õ ouml ö pcy п phi φ phiv ϕ phmmat ℳ pi π piv ϖ planck ℏ " +
+  "planckh ℎ plankv ℏ primes ℙ psi ψ quaternions ℍ racute ŕ rationals ℚ rcaron ř rcedil ŗ rcy р real ℜ realine ℛ realpart ℜ reals ℝ rho ρ rhov ϱ ring \u02da rlm \u200f sacute ś scaron š " +
+  "scedil ş scirc ŝ scy с shchcy щ shcy ш shy \u00ad sigma σ sigmaf ς sigmav ς softcy ь straightepsilon ϵ straightphi ϕ strns \u00af sup1 ¹ sup2 ² sup3 ³ szlig ß tau τ tcaron ť tcedil ţ tcy т " +
+  "tdot \u20db theta θ thetasym ϑ thetav ϑ thorn þ tilde \u02dc trade \u2122 tscy ц tshcy ћ tstrok ŧ uacute ú ubrcy ў ubreve ŭ ucirc û ucy у udblac ű ugrave ù umacr ū uml \u00a8 uogon ų upsi υ " +
+  "upsih ϒ upsilon υ uring ů utilde ũ uuml ü varepsilon ϵ varkappa ϰ varphi ϕ varpi ϖ varrho ϱ varsigma ς vartheta ϑ vcy в wcirc ŵ xi ξ yacute ý yacy я ycirc ŷ ycy ы yicy ї yucy ю yuml ÿ " +
+  "zacute ź zcaron ž zcy з zdot ż zeetrf ℨ zeta ζ zhcy ж zwj \u200d zwnj \u200c "
+).trim().split(" ").reduce<[string, string][]>((all, x, i) => (i % 2 ? all[all.length - 1][1] = x : all.push([x, ""]), all), []));
+/** The names a browser reads without a semicolon too. */
+const LOOSE = "AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT Iacute Icirc Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml QUOT REG THORN Uacute Ucirc Ugrave Uuml Yacute aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg divide eacute ecirc egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml".split(" ").sort((a, b) => b.length - a.length).join("|");
+const BY_NAME = new RegExp(`&(?:([A-Za-z][A-Za-z0-9]{1,31});|(${LOOSE}))`, "g");
+const SIGNS: Record<string, string> = { amp: "&", AMP: "&", lt: "<", LT: "<", gt: ">", GT: ">", quot: '"', QUOT: '"', apos: "'", num: "#", percnt: "%", bsol: "\\", lpar: "(", colon: ":", comma: ",", semi: ";", sol: "/", equals: "=" };
+/** As a browser reads every spelled character. A name for a sign, or for nothing, is spacing, as signs are. */
+const shownAs = (s: string) =>
+  !s.includes("&") ? s : s.replace(/&#(?:x0*([89][0-9a-f])|0*(1[2-5]\d));?(?![0-9a-f])/gi, (all, hex, dec) => {
+    const n = hex ? parseInt(hex, 16) : Number(dec);
+    return n < 128 || n > 159 ? all : new TextDecoder("windows-1252").decode(Uint8Array.of(n)); // &#146; is an apostrophe, by an old habit every browser keeps
+  }).replace(BY_NAME, (_, full, loose) => {
+    const name = (full ?? loose) as string;
+    return LETTERS.get(name) ?? SIGNS[name] ?? (/^[A-Za-z](?:opf|scr|fr)$/.test(name) ? name[0] : " ");
+  }).replace(SPELLED, spelledOut);
+
+/** Tags that start a line or a cell of their own. Every other tag, one of the page's own making too, leaves the letters round it together. */
+const APART = new Set("address article aside blockquote body br button caption center dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe img input legend li main menu nav object ol optgroup option p pre search section select summary table tbody td textarea tfoot th thead title tr ul video".split(" "));
+/** A page without its tags and comments. `mark` stands where a tag was that shows nothing; a tag that starts a line is a space. */
+function untagged(s: string, mark: string, depth = 0): string {
+  const out: string[] = [], inside: string[] = [];
+  let i = 0, bang = 0, unclosed = false; // each looks to the end of the file once at most, however many tags it has
+  for (;;) {
+    const at = s.indexOf("<", i);
+    if (at < 0) { out.push(s.slice(i)); break; }
+    out.push(s.slice(i, at));
+    const next = s[at + 1] ?? "";
+    if (s.startsWith("<!--", at)) {
+      const m = /^<!--(?:-?>)/.exec(s.slice(at, at + 6));
+      if (bang >= 0 && bang < at + 4) bang = s.indexOf("--!>", at + 4);
+      const a = s.indexOf("-->", at + 4), b = bang;
+      const end = m ? at + m[0].length : a < 0 && b < 0 ? s.length : b >= 0 && (a < 0 || b < a) ? b + 4 : a + 3;
+      i = end; out.push(mark); continue;
+    }
+    if (s.startsWith("<![CDATA[", at)) { i = at + 9; out.push(mark); continue; }
+    if (!/[A-Za-z/!?]/.test(next)) { out.push("<"); i = at + 1; continue; }
+    // To the tag's own end, by HTML's rules: a ">" in a quoted value isn't it, and a quote opens a value only straight after a name and "=".
+    let j = at + 1, quote = "", state = /^<\/?[A-Za-z]/.test(s.slice(at, at + 3)) ? 1 : 5; // 0 before a name, 1 in it, 2 after it, 3 before a value, 4 in one, 5 not a tag: ends at the first ">"
+    let own = true; // still in the tag's own name, where "=" is a letter like any other
+    for (; j < s.length; j++) {
+      const c = s[j], gap = c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f";
+      if (quote) { if (c === quote) { quote = ""; state = 0; } continue; }
+      if (c === ">") break;
+      if (state === 5 || (own && j === at + 1)) continue;
+      if (own) { if (gap || c === "/") { own = false; state = 0; } continue; }
+      if (state === 3) { if (!gap) { if ((c === '"' || c === "'") && !unclosed) quote = c; state = 4; } }
+      else if (state === 4) { if (gap) state = 0; }
+      else if (c === "/") state = 0;
+      else if (gap) state = state === 1 ? 2 : state;
+      else state = c === "=" && state ? 3 : 1;
+    }
+    if (j >= s.length && quote) { unclosed = true; j = s.indexOf(">", at); if (j < 0) j = s.length; } // a quote never closed: the tag ends at the first ">", so nothing after it is lost
+    const tag = s.slice(at, j + 1), name = /^<\/?([A-Za-z][^\s/>]*)/.exec(tag)?.[1].toLowerCase() ?? "";
+    i = j + 1;
+    if (name === "bdo") out.push(tag[1] === "/" ? "\u202c" : /dir\s*=\s*["']?\s*rtl/i.test(shownAs(tag)) ? "\u202e" : "\u202d");
+    else out.push(APART.has(name) ? " " : mark);
+    if (tag[1] !== "/" && /^(?:script|style|template|noscript|title|textarea|xmp|iframe|noembed|noframes)$/.test(name)) { // what looks like a tag or a comment in one of these ends with it; read after the rest
+      const close = new RegExp(`</${name}(?=[\\s/>])`, "gi");
+      close.lastIndex = i;
+      const end = close.exec(s)?.index ?? s.length;
+      inside.push(s.slice(i, end)); i = end;
+    }
+  }
+  return out.join("") + inside.map((x) => `\n${depth < 3 ? untagged(x, mark, depth + 1) : x}`).join("");
+}
+const backwards = (s: string) => Array.from(s).reverse().join("");
+/** What a direction mark turns round, turned back. */
+const turned = (s: string) => (/[\u202e]/.test(s) ? s.replace(/\u202e([^\u202c\n]*)/g, (_, x: string) => backwards(x)) : s);
+const letter = (hex: string) => { const n = parseInt(hex, 16); return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : " "; };
+const percent = (s: string) => s.replace(/(?:%[0-9a-f]{2})+/gi, (x) => new TextDecoder().decode(Uint8Array.from(x.slice(1).split("%"), (h) => parseInt(h, 16))));
+
+/** Every other way a hand-written file's text may be shown, or read by whoever follows its links. */
+export function shownTexts(text: string, depth = 0): string[] {
+  const out = new Set<string>();
+  const add = (s: string) => { if (s !== text) out.add(s); };
+  const seen = shownAs(text);
+  add(seen);
+  if (text.includes("<")) {
+    const line = untagged(text, ""), marks = untagged(text, "\u200b");
+    add(turned(shownAs(line)));
+    add(shownAs(marks));
+  } else add(turned(seen));
+  if (/bidi-override|\u202e/i.test(seen) || /<bdo\b/i.test(text)) add(backwards(shownAs(untagged(text, ""))));
+  if (/%[0-9a-f]{2}/i.test(seen)) add(percent(seen));
+  if (seen.includes("\\")) {
+    add(seen.replace(/\\(?:u\{([0-9a-f]{1,6})\}|u([0-9a-f]{4})|x([0-9a-f]{2}))/gi, (_, a, b, c) => letter(a ?? b ?? c))); // as a script reads it
+    add(seen.replace(/\\([0-9a-f]{1,6})(?:\r\n|\s)?/gi, (_, a) => letter(a))); // as a style does
+  }
+  if (depth < 3) {
+    // A page inside the page: written out in an attribute, or packed into an address.
+    const within: string[] = [];
+    for (const m of text.matchAll(/\bsrcdoc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) within.push(shownAs(m[1] ?? m[2] ?? m[3]));
+    for (const m of seen.matchAll(/\bdata:([^,"'<>\s]{0,200}),([^"'<>\s)]*)/gi)) {
+      if (/^(?:image\/(?!svg)|font\/|audio\/|video\/|application\/(?:font|octet-stream|wasm|pdf|zip))/i.test(m[1])) continue; // pictures, fonts and sound: passed over, as such files are
+      if (!/;\s*base64\s*$/i.test(m[1])) { within.push(percent(m[2])); continue; }
+      try { within.push(...textsOf(Uint8Array.from(atob(percent(m[2]).replace(/[^A-Za-z0-9+/]/g, "")), (c) => c.charCodeAt(0)))); } catch { /* not base64: nothing a browser would show */ }
+    }
+    for (const w of within) { out.add(w); for (const x of shownTexts(w, depth + 1)) out.add(x); }
+  }
+  return [...out];
+}
+
+/** Does any other reading of a file's text overlap, where it differs from the text itself (which the caller looks at)? */
+function shownAnyWay(text: string, idx: NoteIndex): boolean {
+  const known = spelledOut(text), words = 2 * idx.titles.reduce((n, t) => Math.max(n, t.split(" ").length), W);
+  return shownTexts(text).some((x) => newParts(known, spelledOut(x), words).some((part) => overlaps(part, idx)));
+}
+
+/**
  * The gate over one hand-written file: "clean", "mentions" something hidden, or "unchecked" (text, or a file that can't be told from text,
  * too big to read: whoever asks must refuse it by name). `read(n)` gives its first n bytes, or all of it. A photograph, a film, a font or
  * a packed file is passed over, as before: its words aren't in reach of this gate.
@@ -346,7 +522,7 @@ export function scanFile(name: string, size: number, read: (n?: number) => Uint8
   const start = read(8192);
   if (isMedia(name, start) && (size > SCAN_LIMIT || start.includes(0))) return "clean";
   if (size > SCAN_LIMIT) return "unchecked";
-  return textsOf(read()).some((t) => overlaps(t, idx) || jsonWords(name, t).some((j) => overlaps(j, idx))) ? "mentions" : "clean";
+  return textsOf(read()).flatMap((t) => [t, ...jsonWords(name, t)]).some((t) => overlaps(t, idx) || shownAnyWay(t, idx)) ? "mentions" : "clean";
 }
 /** What to say of files too big to check. */
 export const tooBig = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "is" : "are"} over 8 MB, too big to check for something kept private`;

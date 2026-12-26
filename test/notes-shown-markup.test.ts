@@ -1,0 +1,146 @@
+/**
+ * The notes gate and hand-written pages as a browser shows them (MW-OVS-041, the designers, 2026-12-25; Andrew: "Fix MW-OVS-041 in its own
+ * PR after #123"). The gate read a page as it was typed, so a private title passed when a tag stood inside a word, when a letter or a space
+ * was spelled by name, when it stood in a link's address, or when it was written backwards. Data: SYNTHETIC (made-up names).
+ */
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { noteIndex, overlaps, scanFile, shownTexts } from "../src/notescan.ts";
+import { executablePath, noBrowser } from "./admin/browser.ts";
+import { freshMuseum, run } from "./helpers.ts";
+
+const { PNG } = createRequire(import.meta.url)("pngjs");
+const T = "The Quillfeather Letters", BODY = "Hesper Quillfeather buried the strongbox beneath the third willow by the old mill race";
+const idx = noteIndex({ titles: [T, "Grandma's Quill Diary", "Léa Moreau", "Brannagh"], texts: [BODY] });
+const back = (s: string) => [...s].reverse().join("");
+const scan = (html: string, name = "x.html") => { const b = Buffer.from(html); return scanFile(name, b.length, (n) => b.subarray(0, n), idx); };
+const math = (k: string) => [..."Quillfeather"].map((c) => `&${c}${k};`).join("");
+const b64 = (s: string) => Buffer.from(s).toString("base64");
+
+/** What each is, the markup, and the words Chromium must show for it to count as an attack. */
+const SHOWN: [string, string][] = [
+  ["an empty tag inside a word", "The Quill<b></b>feather Letters"], ["bold inside a word", "The Qu<b>ill</b>feather Letters"], ["a place to break a word", "The Quill<wbr>feather Letters"],
+  ["a comment inside a word", "The Quill<!-- a > b -->feather Letters"], ["a comment that ends early", "The Quill<!-->feather Letters"], ["a comment ended the odd way", "The Quill<!-- x --!>feather Letters"],
+  ["a tag with > in a value", `The Quill<i title="a > b">f</i>eather Letters`], ["a tag of the page's own making", "The Quill<x-y>feather</x-y> Letters"],
+  ["after a stray equals sign and quote", `<i =">The Quill<b></b>feather Letters<i title="">`], ["after a quote in a tag's own name", `<x=">The Quill<b></b>feather Letters<i title="">`], ["after a quote in an unquoted value", `<i a=b"c>The Quill<b></b>feather Letters<i title="">`],
+  ["after a quote in a mark that is no tag", `<!x a=">The Quill<b></b>feather Letters<i title="">`], ["after a quote in a closing mark that is no tag", `</ a=">The Quill<b></b>feather Letters<i title="">`], ["after two values run together", `<i a="b"c=">d">The Quill<b></b>feather Letters`],
+  ["after a comment opened in the page's title", `<title>a <!-- b</title>The Quill<b></b>feather Letters`], ["after a comment opened in a style", `<style>a <!-- b</style>The Quill<b></b>feather Letters`], ["after a script with a tag in its words", `<script>"<i a='"</script>The Quill<b></b>feather Letters`],
+  ["a script inside a word", "The Quill<script>1</script>feather Letters"], ["a style inside a word", "The Quill<style>p{}</style>feather Letters"],
+  ["tags inside every word, in cells", "<table><tr><td>The<td>Quill<b>feather</b><td>Let<i>ters</i></table>"], ["a one-word title", "<p>About Bran<b>nagh</b>, today</p>"],
+  ["eight words, one of them split", "the strong<b>box</b> beneath the third willow by the"], ["eight words over two lines, one of them split", "<p>the strong<b>box</b> beneath</p><p>the third willow by the</p>"],
+  ["math letters by name (opf)", `The ${math("opf")} Letters`], ["math letters by name (scr)", `The ${math("scr")} Letters`], ["math letters by name (fr)", `The ${math("fr")} Letters`],
+  ["spaces by name", "The&nbsp;Quillfeather&nbsp;Letters"], ["spaces by name, no semicolon", "The&nbsp Quillfeather&ensp;Letters"], ["an apostrophe by name", "Grandma&rsquo;s Quill Diary"], ["an accented letter by name", "L&eacute;a Moreau"], ["an accented letter by name, no semicolon", "L&eacutea Moreau"], ["joined letters by name", "The Quill&#102;eather Letters"],
+  ["written backwards (bdo)", `<bdo dir="rtl">${back(T)}</bdo>`], ["written backwards (bdo, no quotes, capitals)", `<BDO DIR=RTL>${back(T)}</BDO>`], ["written backwards with a tag inside", `<bdo dir="rtl">${back("feather Letters")}<x-y>${back("The Quill")}</x-y></bdo>`],
+  ["one word backwards (bdo)", `The <bdo dir="rtl">${back("Quillfeather")}</bdo> Letters`], ["written backwards (a direction mark)", `\u202e${back(T)}\u202c`], ["written backwards (a direction mark by number)", `&#8238;${back(T)}&#x202c;`],
+  ["written backwards (a style)", `<span style="direction:rtl;unicode-bidi:bidi-override">${back(T)}</span>`],
+  ["words in a drawing", "<svg width=400 height=40><text y=20>The Quill<tspan>feather</tspan> Letters</text></svg>"],
+  ["a style's own words", `<style>#q::before{content:"The \\51uillfeather Letters"}</style><i id=q></i>`], ["a script's own words", `<script>document.write("The \\u0051uill\\x66eather Letters")</script>`], ["a script's own words, with a tag", `<script>document.write("The Quill<b></b>feather Letters")</script>`],
+  ["a page inside the page (srcdoc)", `<iframe srcdoc="The Quill&lt;b&gt;&lt;/b&gt;feather Letters"></iframe>`], ["a page inside the page (base64)", `<iframe src="data:text/html;base64,${b64(T)}"></iframe>`], ["a page inside the page (base64, split)", `<iframe src="data:text/html;base64,${b64("The Quill<b></b>feather Letters")}"></iframe>`],
+  ["a page inside the page (per cent)", `<iframe src="data:text/html,The%20Quill%3Cb%3E%3C/b%3Efeather%20Letters"></iframe>`],
+];
+/** Not drawn on the page, but there to be read. */
+const READ: [string, string, string?][] = [
+  ["a link's address", `<a href="/papers/The%20Quillfeather%20Letters.html">a page</a>`], ["a picture's description, letters by name", `<img alt="L&eacute;a Moreau">`], ["a style file", `#q::before { content: "\\54 he \\51uillfeather Letters" }`, "x.css"],
+  ["a script file", `t = "\\u{54}he \\u0051uillfeather Letters"`, "x.js"], ["a drawing", `<svg xmlns="http://www.w3.org/2000/svg"><text>The Quill<tspan>feather</tspan> Letters</text></svg>`, "x.svg"], ["CDATA in a drawing", `<svg><text>The Quill<![CDATA[feather]]> Letters</text></svg>`, "x.svg"],
+  ["markup inside a JSON file", JSON.stringify({ body: "The Quill<b></b>feather Letters" }), "x.json"], ["a page whose value never closes its quote", `<i title="x>The Quill<b></b>feather Letters`], ["UTF-16", "", "le"],
+];
+
+describe("notes gate: a private title or passage hidden by markup (MW-OVS-041)", () => {
+  for (const [what, html] of SHOWN) it(`attack: ${what}`, () => assert.equal(scan(`<!doctype html><meta charset="utf-8"><p>x</p>${html}`), "mentions"));
+  for (const [what, text, name] of READ) it(`attack: ${what}`, () => {
+    if (name === "le") { const b = Buffer.from("\ufeffThe Quill<b></b>feather Letters", "utf16le"); return assert.equal(scanFile("x.html", b.length, (n) => b.subarray(0, n), idx), "mentions"); }
+    assert.equal(scan(text, name), "mentions");
+  });
+  it("control: ordinary pages, styles, scripts and drawings are clean", () => {
+    for (const [name, text] of [
+      ["a.html", `<!doctype html><title>The mill</title><style>a::before{content:"\\2192"}</style><p>The <b>Quill</b> and the <i>feather</i>: letters&nbsp;from L&eacute;on, caf&eacute; &amp; bar.</p><script>if (a<b && c>d) x("\\u00e9")</script>`],
+      ["b.html", `<ul><li>The Quill<li>feather Letters</ul>`], ["c.html", `<p>The Quill</p><p>feather Letters</p>`], ["d.html", `<bdo dir="rtl">llim ehT</bdo> <a href="/a%20b.html">100% wool, 5 < 6 > 4</a>`],
+      ["e.html", `<p dir="rtl">${back(T)}</p>`], ["f.html", `<p>${back(T)}</p>`], ["g.svg", `<svg><path d="M0 0L10 10"/><text>Mill</text></svg>`], ["h.html", `<img src="data:image/png;base64,${b64(T)}">`],
+      ["i.html", `<iframe srcdoc="<p>The mill</p>"></iframe>`], ["j.txt", "a < b, &unknown; & so on \\ 50%"], ["k.html", ""],
+    ] as const) assert.equal(scan(text, name), "clean", name);
+  });
+  it("a note's free text is shown as it was typed, so it is judged as before", () => assert.equal(overlaps("L&eacute;a Moreau", idx), false));
+  it("attack: a huge file made to stall the gate is still judged, and soon", () => {
+    const n = 1 << 20, hit = "The Quill<b></b>feather Letters";
+    for (const [what, unit] of [["open tags", "<"], ["tags", "<b>"], ["letters and tags", "a<b>"], ["open quotes", `<a b="`], ["comments", "<!---->"], ["open comments", "<!--"], ["scripts", "<script>"], ["direction marks", "\u202e"], ["bdo", "<bdo dir=rtl>"], ["names", "&eacute;"], ["per cents", "%41"], ["addresses", "data:,"], ["inner pages", `srcdoc="`], ["slashes", "\\51 "]] as const) {
+      const big = unit.repeat(Math.floor(n / unit.length)), t = Date.now();
+      assert.equal(scan(`${hit}\n${big}`), "mentions", what);
+      scan(big);
+      assert.ok(Date.now() - t < 15_000, `${what}: ${Date.now() - t} ms`);
+    }
+  });
+});
+
+describe("only what a reading changes is looked at again, and nothing slips past its edges", () => {
+  const far = (n: number) => Array.from({ length: n }, (_, i) => `harvest${i} pond`).join(" ");
+  it("attack: a split title deep in a big page, near other tags or far from them, and across a script taken out", () => {
+    for (const n of [0, 1, 19, 20, 21, 39, 40, 41, 80, 81, 200, 5000]) {
+      for (const html of ["The Quill<b></b>feather Letters", "The <!-- x -->Quill<i></i>feather &#76;etters", "The <script>1</script>Quill<b></b>feather Letters", "The&nbsp;Quillfeather Letters"])
+        assert.equal(scan(`<p>${far(n)} ${html} ${far(n)}<b>x</b> ${far(n)}</p>`), "mentions", `${n} ${html}`);
+      assert.equal(scan(`<p>${far(n)} The Quill<b></b>feather <i>harvest</i> ${far(n)}</p>`), "clean");
+    }
+  });
+  it("attack: a title of sixty words whose only tag is at one end, or whose words stand far apart", () => {
+    const words = Array.from({ length: 60 }, (_, i) => `word${i}`), big = noteIndex({ titles: [words.join(" "), T], texts: [] });
+    const judge = (html: string) => { const b = Buffer.from(html); return scanFile("x.html", b.length, (n) => b.subarray(0, n), big); };
+    for (const at of [0, 30, 59]) assert.equal(judge(`${far(300)} ${words.map((w, i) => (i === at ? `wo<b></b>${w.slice(2)}` : w)).join(", ")} ${far(300)}`), "mentions", `word ${at}`);
+    assert.equal(judge(`The${" ".repeat(9000)}Quill<b></b>feather${" \n".repeat(9000)}Letters`), "mentions");
+  });
+  it("attack: the same words elsewhere in the page don't cover for a title the tags bring together", () => {
+    const page = `The Quill mill. Old feather Letters of the harvest pond here. ${far(400)}`;
+    assert.equal(scan(page), "clean");
+    assert.equal(scan(`${page} The Quill<b></b>feather Letters of the harvest pond here.`), "mentions");
+  });
+  it("a chance page is judged as it would be if every reading were looked at whole", () => {
+    let seed = 7;
+    const pick = <X>(xs: X[]) => xs[(seed = (seed * 48271) % 2147483647) % xs.length];
+    const bits = ["The ", "Quill", "feather ", "feather", "Letters", " ", "<b>", "</b>", "<p>", "<!-- x -->", "<script>", "</script>", "<style>", "</style>", "&nbsp;", "&#76;", "\\51", "%20", "<i a='", "'", "\"", ">", "<bdo dir=rtl>", "</bdo>", "\u200b", "pond ", far(30), far(90)];
+    let hits = 0;
+    for (let k = 0; k < 4000; k++) {
+      const noise = () => (pick([0, 1, 2]) ? "" : Array.from({ length: 1 + (k % 3) }, () => pick(bits)).join(""));
+      const html = [far(k % 50), " ", ...["The ", "Quill", "feather ", "Letters"].flatMap((w) => [noise(), w]), noise(), " ", far(k % 45)].join("");
+      const whole = overlaps(html, idx) || shownTexts(html).some((x) => overlaps(x, idx));
+      if (whole) hits++;
+      assert.equal(scan(html) === "mentions", whole, JSON.stringify(html));
+    }
+    assert.ok(hits > 400 && hits < 3600, `${hits} of 4000`);
+  });
+});
+
+describe("in Chromium", { skip: noBrowser }, () => {
+  let browser: Browser, page: Page;
+  before(async () => { browser = await chromium.launch({ executablePath }); page = await browser.newPage(); });
+  after(async () => { await browser?.close(); });
+  it("each attack is a real one: it is drawn just as the plain words are, or its words read so", async () => {
+    const draw = async (html: string) => { await page.setContent(`<!doctype html><meta charset="utf-8"><body style="margin:8px;font:20px monospace">${html}`); await page.waitForTimeout(30); return PNG.sync.read(await page.screenshot({ clip: { x: 0, y: 0, width: 600, height: 60 } })).data; };
+    const plainly = await draw(T), blank = await draw("");
+    const apart = (a: Buffer, b: Buffer) => a.reduce((n, x, i) => n + (Math.abs(x - b[i]) > 64 ? 1 : 0), 0);
+    const ink = apart(plainly, blank);
+    assert.ok(ink > 1000);
+    for (const [what, html] of SHOWN) {
+      const drawn = await draw(html);
+      const read = (await Promise.all(page.frames().map((f) => f.evaluate(() => document.body?.innerText ?? "")))).join(" ");
+      assert.ok(apart(drawn, plainly) < ink / 10 || // a letter may sit a fraction of a pixel off
+        overlaps(read, idx) || /style's own/.test(what), `${what}: ${read}`);
+    }
+  });
+});
+
+it("attack: the site build refuses each page, by its own name and without quoting the title; a clean one builds", () => {
+  const dir = freshMuseum("shown-markup"), v = { rights_holder: "unknown", held: true, status: "verified", credit: "", kind: "document" };
+  writeFileSync(join(dir, "src/model/records/r-0009.json"), JSON.stringify({ ...v, id: "r-0009", title: T, visibility: "private" }, null, 2) + "\n");
+  const put = (name: string, html: string) => { mkdirSync(dirname(join(dir, "public", name)), { recursive: true }); writeFileSync(join(dir, "public", name), html); };
+  const pages = [["split.html", "The Quill<b></b>feather Letters"], ["named.html", "The&nbsp;Quillfeather&nbsp;Letters"], ["back.html", `<bdo dir="rtl">${back(T)}</bdo>`], ["math.html", `The ${math("opf")} Letters`]];
+  for (const [name] of pages) put(name, "<p>The mill</p>");
+  assert.equal(run(dir, "scripts/build-public.ts").code, 0);
+  for (const [name, html] of pages) put(name, html);
+  const r = run(dir, "scripts/build-public.ts");
+  assert.notEqual(r.code, 0);
+  for (const [name] of pages) assert.ok(r.out.includes(`public/${name}`), name);
+  assert.ok(!/Quill/.test(r.out));
+});
+it("the museum's copy of the gate is the program's", () => assert.equal(readFileSync(new URL("../structure/scripts/lib/notescan.ts", import.meta.url), "utf8"), readFileSync(new URL("../src/notescan.ts", import.meta.url), "utf8")));
