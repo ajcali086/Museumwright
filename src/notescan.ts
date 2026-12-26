@@ -94,23 +94,60 @@ const marked = (s: string) => s.replaceAll("\u0001", " ").replace(HIDDEN_CHARS, 
 
 /** Anything that can make a text read more than one way: an unseen character, a mark over a letter, a Greek or Cyrillic letter (or a sign that stands for one). */
 const ODD = new RegExp(`[${HIDDEN_CHARS.source.slice(1, -1)}\\u0001\\p{M}\\p{Script=Cyrillic}\\p{Script=Greek}${ALIKE}\\u00b5\\u2100-\\u214f\\u{1d400}-\\u{1d7ff}]`, "gu");
+/** A plain ASCII space or punctuation mark: it ends a word in every reading. */
+const cut = (c: number) => c < 128 && c > 8 && !(c >= 14 && c < 32) && c !== 127 && !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122));
+/** The place `words` words before or after `i`, no further than `stop`. */
+function wordsAway(s: string, i: number, step: 1 | -1, stop: number, words: number): number {
+  let n = 0, word = false;
+  for (; i !== stop; i += step) {
+    const c = s.charCodeAt(step === 1 ? i : i - 1);
+    if (!cut(c)) { word ||= c < 128 || /[\p{L}\p{N}]/u.test(s[step === 1 ? i : i - 1]); continue; }
+    if (word && ++n > words) break;
+    word = false;
+  }
+  return i;
+}
+/**
+ * The parts of `s` that `known`, already looked at, doesn't hold: every place where the two part, with `words` words to each side, so that
+ * whatever is left out stands in `known` letter for letter, with its neighbours. (A build reads every file of the site, one of them the
+ * editor's own two megabytes, and reads each more than one way.) What can't be matched up is kept whole.
+ */
+function newParts(known: string, s: string, words: number): string[] {
+  const spans: [number, number][] = [];
+  let i = 0, j = 0, wide = 200; // `wide`: how many more times the whole of `known` may be searched
+  while (i < s.length) {
+    while (i < s.length && s.charCodeAt(i) === known.charCodeAt(j)) { i++; j++; }
+    if (i >= s.length) break;
+    const from = i, near = known.slice(j, j + 32768);
+    let at = -1;
+    for (; i < s.length; i += i < from + 4 ? 1 : 12) {
+      const probe = s.slice(i, i + 24);
+      const p = near.indexOf(probe);
+      at = p >= 0 ? j + p : wide-- > 0 ? known.indexOf(probe) : -1;
+      if (at >= 0) break;
+    }
+    i = Math.min(i, s.length);
+    spans.push([from, i]);
+    j = at < 0 ? known.length : at;
+  }
+  const parts: string[] = [];
+  let a = -1, b = 0;
+  for (const [x, y] of spans) {
+    if (a >= 0 && x > b && wordsAway(s, b, 1, x, 2 * words) < x) { parts.push(s.slice(a, wordsAway(s, b, 1, s.length, words))); a = -1; }
+    if (a < 0) a = wordsAway(s, x, -1, 0, words);
+    b = y;
+  }
+  if (a >= 0) parts.push(s.slice(a, wordsAway(s, b, 1, s.length, words)));
+  return parts;
+}
+
 /**
  * The parts of a text that can be read more than one way: `words` words to each side of every odd character, cut only at plain ASCII spacing
  * or punctuation, which ends a word in every reading. A match no longer than `words` that touches an odd character lies inside one of them,
  * so the rest is read once. (The build reads every file of the site; the editor's own is two megabytes with a few hundred such characters.)
  */
 function oddParts(s: string, words: number): string[] {
-  const cut = (c: number) => c < 128 && c > 8 && !(c >= 14 && c < 32) && c !== 127 && !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122));
-  const walk = (i: number, step: 1 | -1, stop: number) => {
-    let n = 0, word = false;
-    for (; i !== stop; i += step) {
-      const c = s.charCodeAt(step === 1 ? i : i - 1);
-      if (!cut(c)) { word ||= c < 128 || /[\p{L}\p{N}]/u.test(s[step === 1 ? i : i - 1]); continue; }
-      if (word && ++n > words) break;
-      word = false;
-    }
-    return i;
-  };
+  const walk = (at: number, step: 1 | -1, stop: number) => wordsAway(s, at, step, stop, words);
   const parts: string[] = [];
   let from = -1, end = 0;
   for (const m of s.matchAll(ODD)) {
@@ -338,6 +375,410 @@ function jsonWords(name: string, text: string): string[] {
 }
 
 /**
+ * Hand-written files as a browser shows them (MW-OVS-041). Read as typed, a private title came apart at a tag inside a word (Quill<b></b>feather),
+ * at a letter or a space spelled by name (L&eacute;a, The&nbsp;Mill), in a link's address (The%20Mill), or stood written backwards; and the
+ * page showed it whole. So a file is also read as it is shown. It reads a page;
+ * it doesn't run one.
+ */
+/** Every name HTML has for a letter, a digit or a character no reader sees; the letters of the mathematical alphabets are read by rule. */
+const LETTERS = new Map((
+  "AElig Æ Aacute Á Abreve Ă Acirc Â Acy А Agrave À Alpha Α Amacr Ā Aogon Ą ApplyFunction \u2061 Aring Å Atilde Ã Auml Ä Bcy Б Bernoullis ℬ Beta Β Breve \u02d8 CHcy Ч Cacute Ć " +
+  "CapitalDifferentialD ⅅ Cayleys ℭ Ccaron Č Ccedil Ç Ccirc Ĉ Cdot Ċ Cedilla \u00b8 Chi Χ DD ⅅ DJcy Ђ DScy Ѕ DZcy Џ Dcaron Ď Dcy Д Delta Δ DiacriticalAcute \u00b4 DiacriticalDot \u02d9 " +
+  "DiacriticalDoubleAcute \u02dd DiacriticalTilde \u02dc DifferentialD ⅆ Dot \u00a8 DotDot \u20dc DoubleDot \u00a8 DownBreve \u0311 Dstrok Đ ENG Ŋ ETH Ð Eacute É Ecaron Ě Ecirc Ê Ecy Э Edot Ė " +
+  "Egrave È Emacr Ē Eogon Ę Epsilon Ε Eta Η Euml Ë ExponentialE ⅇ Fcy Ф Fouriertrf ℱ GJcy Ѓ Gamma Γ Gammad Ϝ Gbreve Ğ Gcedil Ģ Gcirc Ĝ Gcy Г Gdot Ġ HARDcy Ъ Hacek ˇ Hcirc Ĥ HilbertSpace ℋ " +
+  "Hstrok Ħ IEcy Е IJlig Ĳ IOcy Ё Iacute Í Icirc Î Icy И Idot İ Igrave Ì Im ℑ Imacr Ī ImaginaryI ⅈ InvisibleComma \u2063 InvisibleTimes \u2062 Iogon Į Iota Ι Itilde Ĩ Iukcy І Iuml Ï Jcirc Ĵ " +
+  "Jcy Й Jsercy Ј Jukcy Є KHcy Х KJcy Ќ Kappa Κ Kcedil Ķ Kcy К LJcy Љ Lacute Ĺ Lambda Λ Laplacetrf ℒ Lcaron Ľ Lcedil Ļ Lcy Л Lmidot Ŀ Lstrok Ł Mcy М Mellintrf ℳ Mu Μ NJcy Њ Nacute Ń Ncaron Ň " +
+  "Ncedil Ņ Ncy Н NegativeMediumSpace \u200b NegativeThickSpace \u200b NegativeThinSpace \u200b NegativeVeryThinSpace \u200b NoBreak \u2060 Ntilde Ñ Nu Ν OElig Œ Oacute Ó Ocirc Ô Ocy О Odblac Ő " +
+  "Ograve Ò Omacr Ō Omega Ω Omicron Ο Oslash Ø Otilde Õ Ouml Ö OverBar \u203e Pcy П Phi Φ Pi Π Poincareplane ℌ Psi Ψ Racute Ŕ Rcaron Ř Rcedil Ŗ Rcy Р Re ℜ Rho Ρ SHCHcy Щ SHcy Ш SOFTcy Ь " +
+  "Sacute Ś Scaron Š Scedil Ş Scirc Ŝ Scy С Sigma Σ THORN Þ TRADE \u2122 TSHcy Ћ TScy Ц Tau Τ Tcaron Ť Tcedil Ţ Tcy Т Theta Θ TripleDot \u20db Tstrok Ŧ Uacute Ú Ubrcy Ў Ubreve Ŭ Ucirc Û Ucy У " +
+  "Udblac Ű Ugrave Ù Umacr Ū Uogon Ų Upsi ϒ Upsilon Υ Uring Ů Utilde Ũ Uuml Ü Vcy В VeryThinSpace \u200a Wcirc Ŵ Xi Ξ YAcy Я YIcy Ї YUcy Ю Yacute Ý Ycirc Ŷ Ycy Ы Yuml Ÿ ZHcy Ж Zacute Ź Zcaron Ž " +
+  "Zcy З Zdot Ż ZeroWidthSpace \u200b Zeta Ζ aacute á abreve ă acirc â acute \u00b4 acy а aelig æ af \u2061 agrave à alefsym ℵ aleph ℵ alpha α amacr ā angst Å aogon ą aring å atilde ã auml ä " +
+  "bcy б bernou ℬ beta β beth ℶ breve \u02d8 cacute ć caron ˇ ccaron č ccedil ç ccirc ĉ cdot ċ cedil \u00b8 chcy ч chi χ circ ˆ circledS \u24c8 complexes ℂ daleth ℸ dblac \u02dd dcaron ď dcy д " +
+  "dd ⅆ delta δ die \u00a8 digamma ϝ djcy ђ dot \u02d9 dscy ѕ dstrok đ dzcy џ eacute é ecaron ě ecirc ê ecy э edot ė ee ⅇ egrave è ell ℓ emacr ē eng ŋ eogon ę epsi ε epsilon ε epsiv ϵ eta η " +
+  "eth ð euml ë expectation ℰ exponentiale ⅇ fcy ф ffilig ﬃ fflig ﬀ ffllig ﬄ filig ﬁ fjlig fj fllig ﬂ fnof ƒ frac12 ½ frac13 ⅓ frac14 ¼ frac15 ⅕ frac16 ⅙ frac18 ⅛ frac23 ⅔ frac25 ⅖ frac34 ¾ " +
+  "frac35 ⅗ frac38 ⅜ frac45 ⅘ frac56 ⅚ frac58 ⅝ frac78 ⅞ gacute ǵ gamma γ gammad ϝ gbreve ğ gcirc ĝ gcy г gdot ġ gimel ℷ gjcy ѓ hairsp \u200a half ½ hamilt ℋ hardcy ъ hbar ℏ hcirc ĥ hslash ℏ " +
+  "hstrok ħ iacute í ic \u2063 icirc î icy и iecy е igrave ì ii ⅈ ijlig ĳ imacr ī image ℑ imagline ℐ imagpart ℑ imath ı imped Ƶ incare \u2105 inodot ı integers ℤ iocy ё iogon į iota ι it \u2062 " +
+  "itilde ĩ iukcy і iuml ï jcirc ĵ jcy й jmath ȷ jsercy ј jukcy є kappa κ kappav ϰ kcedil ķ kcy к kgreen ĸ khcy х kjcy ќ lacute ĺ lagran ℒ lambda λ lcaron ľ lcedil ļ lcy л ljcy љ lmidot ŀ " +
+  "lrm \u200e lstrok ł macr \u00af mcy м micro µ mu μ nacute ń napos ŉ naturals ℕ ncaron ň ncedil ņ ncy н njcy њ nrarrw \u219d\u0338 ntilde ñ nu ν numero \u2116 oS \u24c8 oacute ó ocirc ô ocy о " +
+  "odblac ő oelig œ ogon \u02db ograve ò ohm Ω oline \u203e omacr ō omega ω omicron ο order ℴ orderof ℴ ordf ª ordm º oslash ø otilde õ ouml ö pcy п phi φ phiv ϕ phmmat ℳ pi π piv ϖ planck ℏ " +
+  "planckh ℎ plankv ℏ primes ℙ psi ψ quaternions ℍ racute ŕ rationals ℚ rcaron ř rcedil ŗ rcy р real ℜ realine ℛ realpart ℜ reals ℝ rho ρ rhov ϱ ring \u02da rlm \u200f sacute ś scaron š " +
+  "scedil ş scirc ŝ scy с shchcy щ shcy ш shy \u00ad sigma σ sigmaf ς sigmav ς softcy ь straightepsilon ϵ straightphi ϕ strns \u00af sup1 ¹ sup2 ² sup3 ³ szlig ß tau τ tcaron ť tcedil ţ tcy т " +
+  "tdot \u20db theta θ thetasym ϑ thetav ϑ thorn þ tilde \u02dc trade \u2122 tscy ц tshcy ћ tstrok ŧ uacute ú ubrcy ў ubreve ŭ ucirc û ucy у udblac ű ugrave ù umacr ū uml \u00a8 uogon ų upsi υ " +
+  "upsih ϒ upsilon υ uring ů utilde ũ uuml ü varepsilon ϵ varkappa ϰ varphi ϕ varpi ϖ varrho ϱ varsigma ς vartheta ϑ vcy в wcirc ŵ xi ξ yacute ý yacy я ycirc ŷ ycy ы yicy ї yucy ю yuml ÿ " +
+  "zacute ź zcaron ž zcy з zdot ż zeetrf ℨ zeta ζ zhcy ж zwj \u200d zwnj \u200c "
+).trim().split(" ").reduce<[string, string][]>((all, x, i) => (i % 2 ? all[all.length - 1][1] = x : all.push([x, ""]), all), []));
+/** The names a browser reads without a semicolon too. */
+const LOOSE = "AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT Iacute Icirc Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml QUOT REG THORN Uacute Ucirc Ugrave Uuml Yacute aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg divide eacute ecirc egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml".split(" ").sort((a, b) => b.length - a.length).join("|");
+const BY_NAME = new RegExp(`&(?:([A-Za-z][A-Za-z0-9]{1,31});|(${LOOSE}))`, "g");
+const SIGNS: Record<string, string> = { amp: "&", AMP: "&", lt: "<", LT: "<", gt: ">", GT: ">", quot: '"', QUOT: '"', apos: "'", num: "#", percnt: "%", bsol: "\\", lpar: "(", colon: ":", comma: ",", semi: ";", sol: "/", equals: "=" };
+/** As a browser reads every spelled character. A name for a sign, or for nothing, is spacing, as signs are. */
+const shownAs = (s: string) =>
+  !s.includes("&") ? s : s.replace(/&#(?:x0*([89][0-9a-f])|0*(1[2-5]\d));?(?![0-9a-f])/gi, (all, hex, dec) => {
+    const n = hex ? parseInt(hex, 16) : Number(dec);
+    return n < 128 || n > 159 ? all : new TextDecoder("windows-1252").decode(Uint8Array.of(n)); // &#146; is an apostrophe, by an old habit every browser keeps
+  }).replace(BY_NAME, (_, full, loose) => {
+    const name = (full ?? loose) as string;
+    return LETTERS.get(name) ?? SIGNS[name] ?? (/^[A-Za-z](?:opf|scr|fr)$/.test(name) ? name[0] : " ");
+  }).replace(SPELLED, spelledOut);
+
+const words = (s: string) => new Set(s.split(" "));
+/** Tags that start a line of their own. Every other tag, one of the page's own making too, leaves the letters round it together, or may (a picture can have no width). */
+const APART = words("address article aside blockquote center details dialog dir div dl dt dd fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup li listing main menu nav ol p plaintext pre search section summary ul xmp");
+/** These start a line too, but the page is built round them as round any small tag. */
+const LINES = words("legend optgroup option");
+/** Tags a page can hold once: anywhere else a browser passes over them. */
+const ONCE = words("html head body frame frameset"), PARTS = words("caption col colgroup tbody td tfoot th thead tr"), HEADS = words("h1 h2 h3 h4 h5 h6");
+const EMPTY = words("area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr");
+/** Where the look for the tag an end tag belongs to stops. */
+const SCOPE = words("applet caption marquee object table td template th");
+/** Where the look for a small tag's own start stops. */
+const SPECIAL = new Set([...APART, ...SCOPE, "button", "select"].filter((x) => x !== "dialog"));
+/** Where a drawing holds a page's own words again. */
+const PAGE_IN_DRAWING = words("foreignobject desc title mi mo mn ms mtext annotation-xml");
+/** What stands in these isn't drawn there, or is drawn apart from the words round it. */
+const HIDES = words("audio canvas datalist math meter object progress rp rt select svg video");
+/** Tags that end a drawing when they stand in one. */
+const LEAVES = words("b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p pre ruby s small span strong strike sub sup table tt u ul var");
+/** What looks like a tag or a comment in one of these ends with it. */
+const RAW = /^(?:script|style|template|noscript|title|textarea|xmp|iframe|noembed|noframes)$/;
+const backwards = (s: string) => Array.from(s).reverse().join("");
+/** As a style reads its escapes. */
+const styled = (s: string) => (s.includes("\\") ? s.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|\s)?|([^\n]))/gi, (_, a, b) => (a ? letter(a) : b)) : s);
+const TURNS = /(?:bidi|isolate)-override/i;
+
+/** The elements a page's own styles turn round, by the last part of each selector. */
+type Turned = { tag: string; ids: string[]; classes: string[] }[];
+function turnedBy(css: string): Turned {
+  const out: Turned = [];
+  const re = new RegExp(TURNS.source, "gi");
+  for (let m = re.exec(css); m && out.length < 500; m = re.exec(css)) {
+    const before = css.slice(Math.max(0, m.index - 5000), m.index), open = before.lastIndexOf("{");
+    if (open < 0) continue;
+    const head = before.slice(0, open).replace(/\/\*[^]*?\*\//g, " ");
+    for (const one of head.slice(Math.max(head.lastIndexOf("{"), head.lastIndexOf("}"), head.lastIndexOf(";")) + 1).split(",")) {
+      const last = one.trim().split(/[\s>+~]+/).pop()!.replace(/\[[^\]]*\]|::?[\w-]+(?:\([^)]*\))?/g, "");
+      out.push({ tag: /^[a-z][\w-]*/i.exec(last)?.[0].toLowerCase() ?? "", ids: [...last.matchAll(/#([\w-]+)/g)].map((x) => x[1]), classes: [...last.matchAll(/\.([\w-]+)/g)].map((x) => x[1]) });
+    }
+  }
+  return out;
+}
+/** A tag's attributes as a browser takes them: a name in another one's value isn't one, and the first of a name counts. */
+function attributes(tag: string): Map<string, string> {
+  const all = new Map<string, string>();
+  if (!/[\s/]/.test(tag)) return all;
+  for (const m of tag.replace(/^<[^\s/>]*/, "").replace(/>$/, "").matchAll(/([^\s/][^\s/=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]*)))?/g)) {
+    const name = m[1].toLowerCase();
+    if (!all.has(name)) all.set(name, shownAs(m[2] ?? m[3] ?? m[4] ?? ""));
+  }
+  return all;
+}
+/** The words a browser draws from a tag's attributes. `all`: a picture's too when it names a file, which may not load. */
+function drawnFrom(name: string, tag: string, all: boolean): string {
+  if (name !== "img" && name !== "input" && name !== "textarea") return "";
+  const a = attributes(tag), type = (a.get("type") ?? "").trim().toLowerCase();
+  if (name === "textarea") return a.get("placeholder") ?? "";
+  if (name === "img" || type === "image") return all || !a.get("src") ? a.get("alt") || (name === "input" ? a.get("value") ?? "" : "") : "";
+  if (/^(?:hidden|checkbox|radio|color|range|file|password)$/.test(type)) return type === "password" && !a.get("value") ? a.get("placeholder") ?? "" : "";
+  return a.get("value") || (/^(?:submit|reset|button)$/.test(type) ? "" : a.get("placeholder") ?? "");
+}
+
+/**
+ * A page's words without its tags and comments, put together as a browser puts them (HTML's own rules for building a page). An end tag with
+ * nothing to end, or a table's tag outside a table, is passed over, so the letters round it stay together; words loose in a table are drawn
+ * before it. `mark` stands where a tag was that shows nothing. `turn` says which elements are written backwards: by their own tag, or by a
+ * style as well; none if it is left out. `drawnToo`: with the words a browser draws from attributes, and of a list only the choice it shows.
+ */
+type Open = { name: string; frame?: boolean; slot?: string[]; at: number; deep: number };
+function untagged(s: string, mark: string, turn?: Turned | "own", drawnToo?: "sure" | "all", depth = 0): string {
+  const inside: string[] = [];
+  let out: string[] = [];
+  const frames: { rtl: boolean; hidden: boolean; up: string[]; choices?: { from: number; label: string; chosen: boolean }[] }[] = []; // words turned round, or kept apart
+  const stack: Open[] = [], places: Open[] = []; // `places`: the open tables, cells and the like, innermost last
+  const count = new Map<string, number>(); // how many of each are open
+  let formOpen = false, selects = 0, drawn = 0, close = 0; // `close`: open rubies and options, where nothing starts a line
+  const flat = /\u202e|&#(?:x0*202e|0*8238)/i.test(s);
+  const rtl = () => !!frames.at(-1)?.rtl;
+  /** Words, or a mark: loose in a table, they go before it. */
+  const place = () => places.findLast((e) => !/^(?:applet|marquee|object)$/.test(e.name));
+  const put = (x: string, text = false) => {
+    if (!x) return;
+    const t = place();
+    if (t?.name === "table" && t.deep === frames.length) { if (!text || /\S/.test(x)) t.slot![t.at] += x; }
+    else out.push(x);
+  };
+  const say = (raw: string) => { if (raw) { const x = shownAs(raw); put(frames.length || flat ? x.replace(/[\r\n]+/g, " ") : x, true); } };
+  const line = () => put(close ? mark : "\n"), cell = () => void out.push(close ? mark : "\n");
+  const pop = () => {
+    const e = stack.pop()!;
+    count.set(e.name, count.get(e.name)! - 1);
+    if (places.at(-1) === e) places.pop();
+    if (e.name === "select") selects--;
+    if (e.name === "svg" || e.name === "math") drawn--;
+    if (e.name === "ruby" || e.name === "option") close--;
+    if (e.frame) {
+      const f = frames.pop()!, x = out.join("");
+      if (!f.choices) out = f.up;
+      if (f.choices) {
+        const n = f.choices.findLastIndex((c) => c.chosen), c = f.choices[Math.max(n, 0)];
+        const own = out.length ? c && (c.label || x.slice(c.from, f.choices[Math.max(n, 0) + 1]?.from)) : "";
+        inside.push(`\n${x}`); out = f.up;
+        return put(`${mark}${(own ?? "").trim()}${mark}`);
+      }
+      if (f.hidden) { inside.push(`\n${x}`); if (e.name === "details") line(); return; }
+      const each = (y: string) => y.split("\n").map(backwards).join("\n");
+      const shown = f.rtl ? each(x) : x;
+      put(rtl() ? each(shown) : shown);
+    }
+    if (APART.has(e.name) || LINES.has(e.name)) line();
+  };
+  const popTo = (n: number) => { while (stack.length > n) pop(); };
+  /** The place of the nearest open one of `names`, if nothing in `stop` stands before it. A look further than 300 back finds nothing. */
+  const find = (names: Set<string> | string, stop: Set<string>, also = "") => {
+    if (typeof names === "string" && !count.get(names)) return -1;
+    for (let k = stack.length - 1, n = 0; k >= 0 && n < 300; k--, n++) {
+      const x = stack[k].name;
+      if (typeof names === "string" ? x === names : names.has(x)) return k;
+      if (stop.has(x) || (also && also.includes(` ${x} `))) return -1;
+    }
+    return -1;
+  };
+  const inTable = () => { for (let k = places.length - 1; k >= 0; k--) { if (places[k].name === "table") return true; if (places[k].name === "template") return false; } return false; };
+  const shut = (tag: string) => !attributes(tag).has("open");
+  const push = (name: string, tag: string) => {
+    const e: Open = { name, at: 0, deep: 0 };
+    if (drawnToo && name === "select" && !frames.some((f) => f.hidden)) {
+      frames.push({ rtl: false, hidden: true, up: out, choices: [] }); out = []; e.frame = true;
+    } else if (!mark && !frames.some((f) => f.hidden) && (HIDES.has(name) || ((name === "dialog" || name === "details") && shut(tag)))) {
+      frames.push({ rtl: false, hidden: true, up: out }); out = []; e.frame = true;
+    } else if (turn) {
+      const css = tag.includes("=") ? styled(shownAs(tag)) : tag, own = name === "bdo" || TURNS.test(css);
+      const byStyle = turn !== "own" && (own && name !== "bdo" || turn.some((r) => (!r.tag || r.tag === name) && r.ids.every((x) => attributes(tag).get("id") === x) && r.classes.every((x) => ` ${(attributes(tag).get("class") ?? "").replace(/\s+/g, " ")} `.includes(` ${x} `))));
+      if (own || byStyle) {
+        const to = byStyle || (name === "bdo" ? attributes(tag).get("dir")?.toLowerCase() === "rtl" : /\brtl\b/i.test(css));
+        if (to !== rtl() && frames.length < 20) { frames.push({ rtl: to, hidden: false, up: out }); out = []; e.frame = true; }
+      }
+    }
+    stack.push(e);
+    count.set(name, (count.get(name) ?? 0) + 1);
+    if (SCOPE.has(name)) places.push(e);
+    if (name === "select") selects++;
+    if (name === "svg" || name === "math") drawn++;
+    if (name === "ruby" || name === "option") close++;
+    return e;
+  };
+  /** The outermost drawing we stand in, or -1: a page's own words may stand in a drawing, and there its rules hold again. */
+  const drawing = () => {
+    let at = -1;
+    for (let k = stack.length - 1, n = 0; drawn && k >= 0 && n < 300; k--, n++) {
+      const x = stack[k].name;
+      if (x === "svg" || x === "math") at = k;
+      else if (!x.startsWith("~")) break;
+    }
+    return at;
+  };
+  /** A box to write in can't stand in a list: it ends the list. */
+  const outOfList = (name: string) => { if (selects && /^(?:input|textarea|keygen)$/.test(name)) { const k = find("select", SCOPE); if (k >= 0) popTo(k); } };
+  const start = (name: string, tag: string) => {
+    outOfList(name);
+    const d = drawing();
+    if (d >= 0 && LEAVES.has(name)) popTo(d);
+    else if (d >= 0) {
+      put(mark);
+      if (!/\/>$/.test(tag)) push(name === "svg" || name === "math" || PAGE_IN_DRAWING.has(name) ? name : `~${name}`, tag);
+      return;
+    }
+    if (ONCE.has(name)) return put(mark);
+    if (name === "br" || name === "hr") return line();
+    if (PARTS.has(name)) {
+      if (!inTable()) return put(mark);
+      const to = name === "td" || name === "th" ? words("tr tbody thead tfoot table") : name === "tr" ? words("tbody thead tfoot table") : words("table");
+      while (stack.length && !to.has(stack.at(-1)!.name)) pop();
+      cell();
+      if (stack.at(-1)?.name === "table" && /^t[dhr]$/.test(name)) push("tbody", ""); // the rows a page leaves out
+      if (stack.at(-1)?.name !== "tr" && /^t[dh]$/.test(name)) push("tr", "");
+      if (!EMPTY.has(name)) push(name, tag);
+      return;
+    }
+    if (EMPTY.has(name)) {
+      put(mark);
+      const x = drawnToo ? drawnFrom(name, tag, drawnToo === "all") : "";
+      if (x) { put(x, true); put(mark); }
+      return;
+    }
+    if (selects && name !== "option" && name !== "optgroup") { const k = name === "select" ? find("select", SCOPE) : -1; if (k >= 0) popTo(k); return put(mark); }
+    if (name === "table") {
+      const outer = place();
+      if (outer?.name === "table") popTo(stack.lastIndexOf(outer));
+      const at = out.push("") - 1, slot = out, deep = frames.length;
+      cell();
+      const e = push(name, "");
+      e.slot = slot; e.at = at; e.deep = deep;
+      return;
+    }
+    if (LINES.has(name)) {
+      if (name !== "legend" && stack.at(-1)?.name === "option") pop();
+      line();
+      const list = frames.at(-1)?.choices;
+      if (drawnToo && name !== "legend") {
+        const a = attributes(tag), label = a.get("label") ?? "";
+        if (list && name === "option") list.push({ from: out.join("").length, label, chosen: a.has("selected") });
+        if (label) { put(label, true); line(); }
+      }
+      return void push(name, tag);
+    }
+    if (!APART.has(name)) {
+      if (/^(?:rb|rt|rtc|rp)$/.test(name) && close) while (/^(?:rb|rt|rtc|rp|p|li|dd|dt)$/.test(stack.at(-1)?.name ?? "") && !(stack.at(-1)!.name === "rtc" && (name === "rt" || name === "rp"))) pop();
+      if (name === "button") { const k = find("button", SCOPE); if (k >= 0) popTo(k); }
+      put(mark);
+      return void push(name, tag);
+    }
+    if (name === "form") { if (formOpen) return put(mark); formOpen = true; if (place()?.name === "table") return put(mark); }
+    const p = find("p", SCOPE, " button ");
+    if (p >= 0) popTo(p);
+    if (HEADS.has(name) && stack.length && HEADS.has(stack.at(-1)!.name)) pop();
+    if (name === "li" || name === "dd" || name === "dt") {
+      for (let k = stack.length - 1, n = 0; k >= 0 && n < 300; k--, n++) {
+        const x = stack[k].name;
+        if (name === "li" ? x === "li" : x === "dd" || x === "dt") { popTo(k); break; }
+        if ((APART.has(x) || SCOPE.has(x) || x === "button") && x !== "address" && x !== "div" && x !== "p") break;
+      }
+    }
+    if (name !== "dialog" || mark || !shut(tag)) line();
+    push(name, tag);
+  };
+  const finish = (name: string) => {
+    const d = drawing();
+    if (d >= 0 && (name === "br" || name === "p")) popTo(d);
+    else if (d >= 0) for (let k = stack.length - 1, n = 0; k >= d && n < 300; k--, n++) if (stack[k].name === name || stack[k].name === `~${name}`) { popTo(k); return put(mark); }
+    if (name === "br") return line();
+    if (name === "p") { const k = find("p", SCOPE, " button "); if (k < 0) line(); else popTo(k); return; }
+    if (name === "table" || PARTS.has(name)) {
+      const k = find(name, words("table template"));
+      if (k < 0) return put(mark);
+      popTo(k);
+      return cell();
+    }
+    if (name === "form") {
+      const k = find("form", SCOPE);
+      formOpen = false;
+      if (k < 0) return put(mark);
+      if (stack.slice(k + 1).every((e) => /^(?:dd|dt|li|optgroup|option|p|rb|rp|rt|rtc)$/.test(e.name))) return popTo(k);
+      count.set("form", count.get("form")! - 1); count.set("-", (count.get("-") ?? 0) + 1);
+      stack[k].name = "-"; // taken out from under what is still open in it, so nothing on the page ends here
+      return put(mark);
+    }
+    const k = HEADS.has(name) ? find(HEADS, SCOPE) : APART.has(name) || name === "button" || SCOPE.has(name) || name === "select" ? find(name, SCOPE, name === "li" ? " ul ol " : "") : find(name, SPECIAL);
+    if (k >= 0) popTo(k);
+    put(mark);
+  };
+
+  let i = 0, bang = 0, unclosed = false; // each looks to the end of the file once at most, however many tags it has
+  for (;;) {
+    const at = s.indexOf("<", i);
+    if (at < 0) { say(s.slice(i)); break; }
+    say(s.slice(i, at));
+    const next = s[at + 1] ?? "";
+    if (s.startsWith("<!--", at)) {
+      const m = /^<!--(?:-?>)/.exec(s.slice(at, at + 6));
+      if (bang >= 0 && bang < at + 4) bang = s.indexOf("--!>", at + 4);
+      const a = s.indexOf("-->", at + 4), b = bang;
+      const end = m ? at + m[0].length : a < 0 && b < 0 ? s.length : b >= 0 && (a < 0 || b < a) ? b + 4 : a + 3;
+      i = end; put(mark); continue;
+    }
+    if (s.startsWith("<![CDATA[", at) && drawing() >= 0) { i = at + 9; put(mark); continue; }
+    if (!/[A-Za-z/!?]/.test(next)) { put("<", true); i = at + 1; continue; }
+    // To the tag's own end, by HTML's rules: a ">" in a quoted value isn't it, and a quote opens a value only straight after a name and "=".
+    let j = at + 1, quote = "", state = /^<\/?[A-Za-z]/.test(s.slice(at, at + 3)) ? 1 : 5; // 0 before a name, 1 in it, 2 after it, 3 before a value, 4 in one, 5 not a tag: ends at the first ">"
+    let own = true; // still in the tag's own name, where "=" is a letter like any other
+    for (; j < s.length; j++) {
+      const c = s[j], gap = c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f";
+      if (quote) { if (c === quote) { quote = ""; state = 0; } continue; }
+      if (c === ">") break;
+      if (state === 5 || (own && j === at + 1)) continue;
+      if (own) { if (gap || c === "/") { own = false; state = 0; } continue; }
+      if (state === 3) { if (!gap) { if ((c === '"' || c === "'") && !unclosed) quote = c; state = 4; } }
+      else if (state === 4) { if (gap) state = 0; }
+      else if (c === "/") state = 0;
+      else if (gap) state = state === 1 ? 2 : state;
+      else state = c === "=" && state ? 3 : 1;
+    }
+    if (j >= s.length && quote) { unclosed = true; j = s.indexOf(">", at); if (j < 0) j = s.length; } // a quote never closed: the tag ends at the first ">", so nothing after it is lost
+    const tag = s.slice(at, j + 1), given = /^<\/?([A-Za-z][^\s/>]*)/.exec(tag)?.[1].toLowerCase() ?? "", name = given === "image" && drawing() < 0 ? "img" : given;
+    i = j + 1;
+    const ends = tag[1] === "/";
+    if (!name) put(mark);
+    else if (!ends && RAW.test(name) && drawing() < 0) {
+      outOfList(name);
+      const close = new RegExp(`</${name}(?=[\\s/>])`, "gi");
+      close.lastIndex = i;
+      const end = close.exec(s)?.index ?? s.length, own = s.slice(i, end);
+      name === "xmp" ? line() : put(mark);
+      if (name === "xmp" || (name === "textarea" && mark)) put(name === "xmp" ? own : shownAs(own), true); // drawn where it stands, tags and all
+      if (name === "textarea" && drawnToo && !own.trim()) { put(drawnFrom(name, tag, true), true); put(mark); }
+      else if (/^(?:no|iframe|style|title)/.test(name) && find("option", SCOPE) >= 0) put(own, true);
+      if (name === "xmp") line();
+      inside.push(`\n${depth < 3 ? untagged(own, mark, turn, drawnToo, depth + 1) : own}`); i = end;
+    } else if (ends) finish(name);
+    else start(name, tag);
+  }
+  popTo(0);
+  return out.join("") + inside.join("");
+}
+/** What a direction mark turns round, turned back. */
+const turned = (s: string) => (/[\u202e]/.test(s) ? s.replace(/\u202e([^\u202c\n]*)/g, (_, x: string) => backwards(x)) : s);
+const letter = (hex: string) => { const n = parseInt(hex, 16); return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : " "; };
+const percent = (s: string) => s.replace(/(?:%[0-9a-f]{2})+/gi, (x) => new TextDecoder().decode(Uint8Array.from(x.slice(1).split("%"), (h) => parseInt(h, 16))));
+
+/**
+ * Every other way a hand-written file's text may be shown, or read by whoever follows its links. `like` is filled with the readings that are
+ * nearly another one in the answer, and which.
+ */
+export function shownTexts(text: string, depth = 0, like = new Map<string, string>()): string[] {
+  const out = new Set<string>();
+  const add = (s: string, near?: string) => { if (s !== text && !out.has(s)) { out.add(s); if (near !== undefined) like.set(s, near); } };
+  const seen = shownAs(text);
+  add(seen);
+  if (text.includes("<")) {
+    const css = styled(seen);
+    const line = turned(untagged(text, "", "own")), either = untagged(text, "\u200b");
+    add(line);
+    add(either);
+    if (/<(?:ima?ge?|input|textarea|select)\b/i.test(text)) {
+      add(turned(untagged(text, "", "own", "all")), line);
+      add(untagged(text, "\u200b", undefined, "all"), either);
+      add(untagged(text, "\u200b", undefined, "sure"), either);
+    }
+    if (TURNS.test(css)) add(turned(untagged(text, "", turnedBy(css))));
+    if (TURNS.test(css) || /\u202e/.test(seen) || /<bdo\b/i.test(text)) add(backwards(untagged(text, "")));
+  } else add(turned(seen));
+  if (/%[0-9a-f]{2}/i.test(seen)) add(percent(seen));
+  if (seen.includes("\\")) {
+    add(seen.replace(/\\(?:u\{([0-9a-f]{1,6})\}|u([0-9a-f]{4})|x([0-9a-f]{2}))/gi, (_, a, b, c) => letter(a ?? b ?? c))); // as a script reads it
+    add(seen.replace(/\\([0-9a-f]{1,6})(?:\r\n|\s)?/gi, (_, a) => letter(a))); // as a style does
+  }
+  if (depth < 3) {
+    // A page inside the page: written out in an attribute, or packed into an address.
+    const within: string[] = [];
+    for (const m of text.matchAll(/\bsrcdoc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) within.push(shownAs(m[1] ?? m[2] ?? m[3]));
+    for (const m of seen.matchAll(/\bdata:([^,"'<>\s]{0,200}),([^"'<>\s)]*)/gi)) {
+      if (/^(?:image\/(?!svg)|font\/|audio\/|video\/|application\/(?:font|octet-stream|wasm|pdf|zip))/i.test(m[1])) continue; // pictures, fonts and sound: passed over, as such files are
+      if (!/;\s*base64\s*$/i.test(m[1])) { within.push(percent(m[2])); continue; }
+      try { within.push(...textsOf(Uint8Array.from(atob(percent(m[2]).replace(/[^A-Za-z0-9+/]/g, "")), (c) => c.charCodeAt(0)))); } catch { /* not base64: nothing a browser would show */ }
+    }
+    for (const w of within) { out.add(w); for (const x of shownTexts(w, depth + 1)) out.add(x); }
+  }
+  return [...out];
+}
+
+/** Does any other reading of a file's text overlap, where it differs from the text itself (which the caller looks at)? */
+function shownAnyWay(text: string, idx: NoteIndex): boolean {
+  const known = spelledOut(text), words = 2 * idx.titles.reduce((n, t) => Math.max(n, t.split(" ").length), W);
+  const like = new Map<string, string>();
+  // Every reading is looked at where it differs from the text, or from another reading that is itself looked at.
+  return shownTexts(text, 0, like).some((x) => newParts(like.has(x) ? spelledOut(like.get(x)!) : known, spelledOut(x), words).some((part) => overlaps(part, idx)));
+}
+
+/**
  * The gate over one hand-written file: "clean", "mentions" something hidden, or "unchecked" (text, or a file that can't be told from text,
  * too big to read: whoever asks must refuse it by name). `read(n)` gives its first n bytes, or all of it. A photograph, a film, a font or
  * a packed file is passed over, as before: its words aren't in reach of this gate.
@@ -346,7 +787,7 @@ export function scanFile(name: string, size: number, read: (n?: number) => Uint8
   const start = read(8192);
   if (isMedia(name, start) && (size > SCAN_LIMIT || start.includes(0))) return "clean";
   if (size > SCAN_LIMIT) return "unchecked";
-  return textsOf(read()).some((t) => overlaps(t, idx) || jsonWords(name, t).some((j) => overlaps(j, idx))) ? "mentions" : "clean";
+  return textsOf(read()).flatMap((t) => [t, ...jsonWords(name, t)]).some((t) => overlaps(t, idx) || shownAnyWay(t, idx)) ? "mentions" : "clean";
 }
 /** What to say of files too big to check. */
 export const tooBig = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "is" : "are"} over 8 MB, too big to check for something kept private`;
