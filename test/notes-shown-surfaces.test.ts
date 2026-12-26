@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,10 @@ const PAGES: [string, string][] = [
   ["split.html", "The Quill<b></b>feather Letters"], ["comment.html", "The Quill<!-- x -->feather Letters"], ["named.html", "The&nbsp;Quillfeather&nbsp;Letters"],
   ["math.html", `The ${[..."Quillfeather"].map((c) => `&${c}opf;`).join("")} Letters`], ["back.html", `<bdo dir="rtl">${back("The Quillfeather Letters")}</bdo>`],
   ["drawing.svg", `<svg xmlns="http://www.w3.org/2000/svg"><text>The Quill<tspan>feather</tspan> Letters</text></svg>`], ["link.html", `<a href="/The%20Quillfeather%20Letters">x</a>`],
+  ...["The Quill</div>feather Letters", "The Quill<tr>feather Letters", "The Quill<head>feather Letters", `The Quill<img alt="">feather Letters`, "The Quill<input type=hidden>feather Letters", "The <ruby>Quill<rt>x</rt></ruby>feather Letters",
+    `The <span style="direction:rtl;unicode-bidi:bidi-override">${back("Quillfeather")}</span> Letters`, `<span style="direction:rtl;unicode-bidi:bid\\69-override">${back("The Quillfeather Letters")}</span>`,
+    `The <input value="Quillfeather"> Letters`, `The <input placeholder="Quillfeather"> Letters`, `The Quill<img src="x.jpg" alt="feather"> Letters`, `The <input type=submit value="Quillfeather"> Letters`, `The <textarea placeholder="Quillfeather"></textarea> Letters`, `The <select><option label="Quillfeather"></select> Letters`,
+  ].map((t, i): [string, string] => [`more-${String(i).padStart(2, "0")}.html`, t]),
 ];
 const SEALED = "sealed.html", CLEAN = "clean.html";
 
@@ -56,12 +60,20 @@ describe("a private title hidden by markup, on every surface (MW-OVS-041)", () =
     assert.ok(!r.out.includes(CLEAN) && !/Quill/.test(r.out));
   });
   it("attack: the push and `mw sync` are refused, and nothing reaches the remote", async () => {
-    await signIn();
-    const r = await owner.req("sync", { action: "push" });
-    assert.equal(r.status, 409, JSON.stringify(r.body));
-    const s = spawnSync(process.execPath, [MW, "sync", "--museum", dir], { encoding: "utf8", env: { ...process.env, MW_PASSCODE: OWNER } });
-    assert.notEqual(s.status, 0);
-    for (const out of [r.body.refusal as string, s.stdout + s.stderr]) for (const [f] of PAGES) assert.ok(out.includes(`public/${f}`), `${f}: ${out}`);
+    const all = PAGES.map(([f]) => f), at = (f: string) => join(dir, "public", f), kept = new Map(all.map((f) => [f, readFileSync(at(f))]));
+    for (let k = 0; k < all.length; k += 10) { // a refusal names the first 12
+      const here = all.slice(k, k + 10);
+      for (const f of all) if (here.includes(f)) writeFileSync(at(f), kept.get(f)!); else rmSync(at(f), { force: true });
+      git(dir, "add", "-A"); git(dir, "commit", "-qm", `group ${k}`);
+      await signIn();
+      const r = await owner.req("sync", { action: "push" });
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      const s = spawnSync(process.execPath, [MW, "sync", "--museum", dir], { encoding: "utf8", env: { ...process.env, MW_PASSCODE: OWNER } });
+      assert.notEqual(s.status, 0);
+      for (const out of [r.body.refusal as string, s.stdout + s.stderr]) for (const f of here) assert.ok(out.includes(`public/${f}`), `${f}: ${out}`);
+    }
+    for (const f of all) writeFileSync(at(f), kept.get(f)!);
+    git(dir, "add", "-A"); git(dir, "commit", "-qm", "all back");
     assert.throws(() => git(bare, "rev-parse", "--verify", "main"));
   });
   it("attack: the shareable copy leaves each file out; the clean one stays", async () => {

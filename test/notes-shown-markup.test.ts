@@ -41,11 +41,17 @@ const SHOWN: [string, string][] = [
   ["a form in a form", "<form>The Quill<form>feather Letters</form>"], ["a form ended under another tag", "<form><div>The Quill</form>feather Letters</div>"], ["an end tag from outside the cell", "<div><table><tr><td>The Quill</div>feather Letters</table></div>"],
   ["a list item's end from inside another list", "<ul><li><ul style='list-style:none'>The Quill</li>feather Letters</ul></ul>"], ["words loose in a table", "The <table>Quill<tr>feather Letters</table>"], ["words loose in a table, after a cell", "The <table><tr><td>x</td>Quill</tr>feather Letters</table>"],
   ["words in a frame that a choice in a list shows as words", "<option>The Quill</iframe><iframe>feather Letters"],
+  ["words in a style that a choice shows as words", "<option>The Quill<style>feather Letters</style>"],
   ["words over a word (ruby)", "The <ruby>Quill<rt>x</rt></ruby>feather Letters"], ["words over a word (ruby, with brackets)", "The <ruby>Quill<rp>(</rp><rt>x</rt><rp>)</rp></ruby>feather Letters"],
   ["one word backwards (a style)", `The <span style="direction:rtl;unicode-bidi:bidi-override">${back("Quillfeather")}</span> Letters`], ["one word backwards (a style, escaped)", `The <span style="direction:rtl;unicode-bidi:bid\\69-override">${back("Quillfeather")}</span> Letters`],
   ["written backwards (a style, escaped)", `<span style="direction:rtl;unicode-bidi:bid\\69-override">${back(T)}</span>`], ["one word backwards (a class)", `<style>i, div .q{direction:rtl;unicode-bidi:bidi-override}</style><div>The <x-y class="a q">${back("Quillfeather")}</x-y> Letters`],
   ["one word backwards (the other override)", `The <span style="direction:rtl;unicode-bidi:isolate-override">${back("Quillfeather")}</span> Letters`],
   ["written backwards over two lines of the file", `<bdo dir=rtl>${back("Letters")}\n${back("The Quillfeather")}</bdo>`], ["a word forwards in words backwards", `<bdo dir=rtl>${back("feather Letters")}<bdo dir=ltr>The Quill</bdo></bdo>`],
+  ...[`The <input value="Quillfeather"> Letters`, `The <input placeholder='Quillfeather'> Letters`, `The Quill<img alt="feather"> Letters`, `The Quill<img src="missing.jpg" alt=feather> Letters`, `The Quill<image src="missing.jpg" alt=feather> Letters`,
+    `The <input type=submit value="Quillfeather"> Letters`, `The <input type=button value="Quill&#102;eather"> Letters`, `The <input type=image alt="Quillfeather"> Letters`, `The <textarea placeholder="Quillfeather"></textarea> Letters`,
+    `The <textarea>Quillfeather</textarea> Letters`, `The <select><option label="Quillfeather"></select> Letters`, `The <select><option>x<option selected>Quillfeather<option>y</select> Letters`, `The <select><option>Quillfeather<option>y</select> Letters`,
+    `The <input title=" value='x' " value="Quillfeather"> Letters`, `The <input value="Quillfeather" value="x"> Letters`, `<input value="The"> <input value="Quill<b>"> x <p>The <input value="Quillfeather"> Letters`,
+  ].map((h): [string, string] => [`words drawn from an attribute, or in a control: ${h}`, h]),
   ["words in a drawing", "<svg width=400 height=40><text y=20>The Quill<tspan>feather</tspan> Letters</text></svg>"],
   ["a style's own words", `<style>#q::before{content:"The \\51uillfeather Letters"}</style><i id=q></i>`], ["a script's own words", `<script>document.write("The \\u0051uill\\x66eather Letters")</script>`], ["a script's own words, with a tag", `<script>document.write("The Quill<b></b>feather Letters")</script>`],
   ["a page inside the page (srcdoc)", `<iframe srcdoc="The Quill&lt;b&gt;&lt;/b&gt;feather Letters"></iframe>`], ["a page inside the page (base64)", `<iframe src="data:text/html;base64,${b64(T)}"></iframe>`], ["a page inside the page (base64, split)", `<iframe src="data:text/html;base64,${b64("The Quill<b></b>feather Letters")}"></iframe>`],
@@ -67,7 +73,7 @@ describe("notes gate: a private title or passage hidden by markup (MW-OVS-041)",
   it("control: ordinary pages, styles, scripts and drawings are clean", () => {
     for (const [name, text] of [
       ["a.html", `<!doctype html><title>The mill</title><style>a::before{content:"\\2192"}</style><p>The <b>Quill</b> and the <i>feather</i>: letters&nbsp;from L&eacute;on, caf&eacute; &amp; bar.</p><script>if (a<b && c>d) x("\\u00e9")</script>`],
-      ["b.html", `<ul><li>The Quill<li>feather Letters</ul>`], ["c.html", `<p>The Quill</p><p>feather Letters</p>`], ["c2.html", `<div>The Quill</div>feather Letters`], ["c3.html", `The Quill<br>feather Letters`], ["c4.html", `<table><tr><td>The Quill<td>feather Letters</table>`], ["c5.html", `<table><tr><td>The Quill</td></tr><tr><td>feather Letters</td></tr></table>`], ["c6.html", `<dl><dt>The Quill<dd>feather Letters</dl>`], ["c7.html", `<section><h2>The Quill</h2>feather <div>Letters</div></section>`], ["c8.html", `<select><option>The Quill<option>feather Letters</select>`], ["d.html", `<bdo dir="rtl">llim ehT</bdo> <a href="/a%20b.html">100% wool, 5 < 6 > 4</a>`],
+      ["b.html", `<ul><li>The Quill<li>feather Letters</ul>`], ["c.html", `<p>The Quill</p><p>feather Letters</p>`], ["c2.html", `<div>The Quill</div>feather Letters`], ["c3.html", `The Quill<br>feather Letters`], ["c4.html", `<table><tr><td>The Quill<td>feather Letters</table>`], ["c5.html", `<table><tr><td>The Quill</td></tr><tr><td>feather Letters</td></tr></table>`], ["c6.html", `<dl><dt>The Quill<dd>feather Letters</dl>`], ["c7.html", `<section><h2>The Quill</h2>feather <div>Letters</div></section>`], ["c9.html", `<form><label>The mill <input value="Quill"></label><p><input placeholder="feather Letters"></p><img src="a.jpg" alt="The Quill"><p>Letters</form>`], ["c10.html", `<p>The <select><option>Quill<option>feather</select> Letters`], ["c8.html", `<select><option>The Quill<option>feather Letters</select>`], ["d.html", `<bdo dir="rtl">llim ehT</bdo> <a href="/a%20b.html">100% wool, 5 < 6 > 4</a>`],
       ["e.html", `<p dir="rtl">${back(T)}</p>`], ["f.html", `<p>${back(T)}</p>`], ["g.svg", `<svg><path d="M0 0L10 10"/><text>Mill</text></svg>`], ["h.html", `<img src="data:image/png;base64,${b64(T)}">`],
       ["i.html", `<iframe srcdoc="<p>The mill</p>"></iframe>`], ["j.txt", "a < b, &unknown; & so on \\ 50%"], ["k.html", ""],
     ] as const) assert.equal(scan(text, name), "clean", name);
@@ -124,6 +130,16 @@ describe("in Chromium", { skip: noBrowser }, () => {
   let browser: Browser, page: Page;
   before(async () => { browser = await chromium.launch({ executablePath }); page = await browser.newPage(); });
   after(async () => { await browser?.close(); });
+  /** The page's words with those its controls and pictures draw, as Chromium itself has them. */
+  const readAll = () => {
+    for (const el of document.querySelectorAll("img, input, textarea, select")) {
+      const e = el as HTMLInputElement & HTMLSelectElement & HTMLImageElement, type: string = e.type;
+      const said = el.localName === "img" ? e.alt : el.localName === "select" ? e.selectedOptions[0]?.label ?? "" : el.localName === "textarea" ? e.value || e.placeholder
+        : type === "image" ? e.alt : /^(hidden|checkbox|radio|color|range|file|password)$/.test(type) ? "" : e.value || (/^(submit|reset|button)$/.test(type) ? "" : e.placeholder);
+      el.replaceWith(said);
+    }
+    return document.body?.innerText ?? "";
+  };
   it("each attack is a real one: it is drawn just as the plain words are, or its words read so", async () => {
     const draw = async (html: string) => { await page.setContent(`<!doctype html><meta charset="utf-8"><body style="margin:8px;font:20px monospace">${html}`); await page.waitForTimeout(30); return PNG.sync.read(await page.screenshot({ clip: { x: 0, y: 0, width: 600, height: 60 } })).data; };
     const plainly = await draw(T), blank = await draw("");
@@ -133,8 +149,9 @@ describe("in Chromium", { skip: noBrowser }, () => {
     for (const [what, html] of SHOWN) {
       const drawn = await draw(html);
       const read = (await Promise.all(page.frames().map((f) => f.evaluate(() => document.body?.innerText ?? "")))).join(" ");
+      const drawnWords = await page.evaluate(readAll);
       assert.ok(apart(drawn, plainly) < ink / 10 || // a letter may sit a fraction of a pixel off
-        overlaps(read, idx) || /style's own/.test(what), `${what}: ${read}`);
+        overlaps(read, idx) || overlaps(drawnWords, idx) || /style's own/.test(what), `${what}: ${read}`);
     }
   });
   it("chance pages of broken markup: what Chromium shows is what the check reads", async () => {
@@ -148,6 +165,7 @@ describe("in Chromium", { skip: noBrowser }, () => {
       const noise = (m: number) => Array.from({ length: below(m) }, () => tag(pool) + (below(9) ? "" : "pond ")).join("");
       return `<!doctype html>${noise(5)}${["The ", "Quill", "feather ", "Letters"].map((w) => w + noise(4)).join("")}`;
     });
+    const page = await browser.newPage(); // its own: thousands of pages leave a browser's page slow
     await page.setContent("<iframe></iframe>");
     const shown = await page.evaluate((all) => all.map((html) => {
       const f = document.createElement("iframe");
@@ -156,10 +174,31 @@ describe("in Chromium", { skip: noBrowser }, () => {
       d.open(); d.write(html); d.close();
       return d.body?.innerText ?? "";
     }), pages);
+    await page.close();
     const real = pages.filter((_, i) => overlaps(shown[i], idx)), missed = real.filter((html) => scan(html) !== "mentions");
     assert.ok(real.length > 500, `${real.length}`);
-    // Browsers differ in the oddest corners, and change: one in 200 is let by, and named.
-    assert.ok(missed.length <= real.length / 200, `${missed.length} of ${real.length}: ${missed.slice(0, 5).join("\n")}`);
+    assert.deepEqual(missed, []);
+  });
+  it("chance pages of controls and pictures: what Chromium draws from them is what the check reads", async () => {
+    let seed = 97;
+    const pick = (xs: string[]) => xs[(seed = (seed * 48271) % 2147483647) % xs.length];
+    const wraps = ["#", "#", "#", `<img alt="#">`, `<img src=x.jpg alt='#'>`, `<input value="#">`, `<input placeholder="#">`, `<input type=submit value="#">`, `<input type=hidden value="#">`, `<input type=checkbox value="#">`, `<input title=" value=x " value="#">`,
+      `<textarea placeholder="#"></textarea>`, `<textarea>#</textarea>`, `<select><option>#</select>`, `<select><option>x<option selected>#<option>y</select>`, `<select><option label="#">x</select>`, `<select><option>#<option selected>x</select>`, `<b>#</b>`, `<p>#</p>`, `<button>#</button>`, `<image alt="#">`];
+    const noise = ["", "", "", "", "<b>", "</p>", "<div>", "<table><tr><td>", "</table>", "<input>", "<img alt=''>", "<select>", "</select>", "<option>", "pond "];
+    const pages = Array.from({ length: 3000 }, () => `<!doctype html>${["The ", "Quill", "feather ", "Letters"].map((w) => pick(noise) + pick(wraps).replace("#", w)).join("")}${pick(noise)}`);
+    const page = await browser.newPage(); // its own: thousands of pages leave a browser's page slow
+    await page.setContent("<iframe></iframe>");
+    const shown = await page.evaluate(([all, read]) => all.map((html: string) => {
+      const f = document.createElement("iframe");
+      document.querySelector("iframe")!.replaceWith(f);
+      const d = f.contentDocument!;
+      d.open(); d.write(html); d.close();
+      return (f.contentWindow as unknown as { eval: (x: string) => string }).eval(`(${read})()`);
+    }), [pages, readAll.toString()] as const);
+    await page.close();
+    const real = pages.filter((_, i) => overlaps(shown[i], idx));
+    assert.ok(real.length > 300, `${real.length}`);
+    assert.deepEqual(real.filter((html) => scan(html) !== "mentions"), []);
   });
 });
 

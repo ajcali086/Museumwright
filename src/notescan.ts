@@ -462,19 +462,37 @@ function turnedBy(css: string): Turned {
   }
   return out;
 }
-const attribute = (tag: string, name: string) => ((m) => (m ? (m[1] ?? m[2] ?? m[3]) : ""))(new RegExp(`[\\s"'/]${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]*))`, "i").exec(tag));
+/** A tag's attributes as a browser takes them: a name in another one's value isn't one, and the first of a name counts. */
+function attributes(tag: string): Map<string, string> {
+  const all = new Map<string, string>();
+  if (!/[\s/]/.test(tag)) return all;
+  for (const m of tag.replace(/^<[^\s/>]*/, "").replace(/>$/, "").matchAll(/([^\s/][^\s/=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]*)))?/g)) {
+    const name = m[1].toLowerCase();
+    if (!all.has(name)) all.set(name, shownAs(m[2] ?? m[3] ?? m[4] ?? ""));
+  }
+  return all;
+}
+/** The words a browser draws from a tag's attributes. `all`: a picture's too when it names a file, which may not load. */
+function drawnFrom(name: string, tag: string, all: boolean): string {
+  if (name !== "img" && name !== "input" && name !== "textarea") return "";
+  const a = attributes(tag), type = (a.get("type") ?? "").trim().toLowerCase();
+  if (name === "textarea") return a.get("placeholder") ?? "";
+  if (name === "img" || type === "image") return all || !a.get("src") ? a.get("alt") || (name === "input" ? a.get("value") ?? "" : "") : "";
+  if (/^(?:hidden|checkbox|radio|color|range|file|password)$/.test(type)) return type === "password" && !a.get("value") ? a.get("placeholder") ?? "" : "";
+  return a.get("value") || (/^(?:submit|reset|button)$/.test(type) ? "" : a.get("placeholder") ?? "");
+}
 
 /**
  * A page's words without its tags and comments, put together as a browser puts them (HTML's own rules for building a page). An end tag with
  * nothing to end, or a table's tag outside a table, is passed over, so the letters round it stay together; words loose in a table are drawn
  * before it. `mark` stands where a tag was that shows nothing. `turn` says which elements are written backwards: by their own tag, or by a
- * style as well; none if it is left out.
+ * style as well; none if it is left out. `drawnToo`: with the words a browser draws from attributes, and of a list only the choice it shows.
  */
 type Open = { name: string; frame?: boolean; slot?: string[]; at: number; deep: number };
-function untagged(s: string, mark: string, turn?: Turned | "own", depth = 0): string {
+function untagged(s: string, mark: string, turn?: Turned | "own", drawnToo?: "sure" | "all", depth = 0): string {
   const inside: string[] = [];
   let out: string[] = [];
-  const frames: { rtl: boolean; hidden: boolean; up: string[] }[] = []; // words turned round, or kept apart
+  const frames: { rtl: boolean; hidden: boolean; up: string[]; choices?: { from: number; label: string; chosen: boolean }[] }[] = []; // words turned round, or kept apart
   const stack: Open[] = [], places: Open[] = []; // `places`: the open tables, cells and the like, innermost last
   const count = new Map<string, number>(); // how many of each are open
   let formOpen = false, selects = 0, drawn = 0, close = 0; // `close`: open rubies and options, where nothing starts a line
@@ -499,7 +517,13 @@ function untagged(s: string, mark: string, turn?: Turned | "own", depth = 0): st
     if (e.name === "ruby" || e.name === "option") close--;
     if (e.frame) {
       const f = frames.pop()!, x = out.join("");
-      out = f.up;
+      if (!f.choices) out = f.up;
+      if (f.choices) {
+        const n = f.choices.findLastIndex((c) => c.chosen), c = f.choices[Math.max(n, 0)];
+        const own = out.length ? c && (c.label || x.slice(c.from, f.choices[Math.max(n, 0) + 1]?.from)) : "";
+        inside.push(`\n${x}`); out = f.up;
+        return put(`${mark}${(own ?? "").trim()}${mark}`);
+      }
       if (f.hidden) { inside.push(`\n${x}`); if (e.name === "details") line(); return; }
       const each = (y: string) => y.split("\n").map(backwards).join("\n");
       const shown = f.rtl ? each(x) : x;
@@ -519,16 +543,18 @@ function untagged(s: string, mark: string, turn?: Turned | "own", depth = 0): st
     return -1;
   };
   const inTable = () => { for (let k = places.length - 1; k >= 0; k--) { if (places[k].name === "table") return true; if (places[k].name === "template") return false; } return false; };
-  const shut = (tag: string) => !/[\s"'/]open(?=[\s=/>])/i.test(tag);
+  const shut = (tag: string) => !attributes(tag).has("open");
   const push = (name: string, tag: string) => {
     const e: Open = { name, at: 0, deep: 0 };
-    if (!mark && !frames.some((f) => f.hidden) && (HIDES.has(name) || ((name === "dialog" || name === "details") && shut(tag)))) {
+    if (drawnToo && name === "select" && !frames.some((f) => f.hidden)) {
+      frames.push({ rtl: false, hidden: true, up: out, choices: [] }); out = []; e.frame = true;
+    } else if (!mark && !frames.some((f) => f.hidden) && (HIDES.has(name) || ((name === "dialog" || name === "details") && shut(tag)))) {
       frames.push({ rtl: false, hidden: true, up: out }); out = []; e.frame = true;
     } else if (turn) {
       const css = tag.includes("=") ? styled(shownAs(tag)) : tag, own = name === "bdo" || TURNS.test(css);
-      const byStyle = turn !== "own" && (own && name !== "bdo" || turn.some((r) => (!r.tag || r.tag === name) && r.ids.every((x) => attribute(css, "id") === x) && r.classes.every((x) => ` ${attribute(css, "class").replace(/\s+/g, " ")} `.includes(` ${x} `))));
+      const byStyle = turn !== "own" && (own && name !== "bdo" || turn.some((r) => (!r.tag || r.tag === name) && r.ids.every((x) => attributes(tag).get("id") === x) && r.classes.every((x) => ` ${(attributes(tag).get("class") ?? "").replace(/\s+/g, " ")} `.includes(` ${x} `))));
       if (own || byStyle) {
-        const to = byStyle || (name === "bdo" ? /[\s"'/]dir\s*=\s*["']?\s*rtl/i.test(css) : /\brtl\b/i.test(css));
+        const to = byStyle || (name === "bdo" ? attributes(tag).get("dir")?.toLowerCase() === "rtl" : /\brtl\b/i.test(css));
         if (to !== rtl() && frames.length < 20) { frames.push({ rtl: to, hidden: false, up: out }); out = []; e.frame = true; }
       }
     }
@@ -550,7 +576,10 @@ function untagged(s: string, mark: string, turn?: Turned | "own", depth = 0): st
     }
     return at;
   };
+  /** A box to write in can't stand in a list: it ends the list. */
+  const outOfList = (name: string) => { if (selects && /^(?:input|textarea|keygen)$/.test(name)) { const k = find("select", SCOPE); if (k >= 0) popTo(k); } };
   const start = (name: string, tag: string) => {
+    outOfList(name);
     const d = drawing();
     if (d >= 0 && LEAVES.has(name)) popTo(d);
     else if (d >= 0) {
@@ -570,8 +599,13 @@ function untagged(s: string, mark: string, turn?: Turned | "own", depth = 0): st
       if (!EMPTY.has(name)) push(name, tag);
       return;
     }
-    if (EMPTY.has(name)) return put(mark);
-    if (selects && name !== "option" && name !== "optgroup") { if (name === "select") popTo(Math.max(find("select", SCOPE), 0) || stack.length); return put(mark); }
+    if (EMPTY.has(name)) {
+      put(mark);
+      const x = drawnToo ? drawnFrom(name, tag, drawnToo === "all") : "";
+      if (x) { put(x, true); put(mark); }
+      return;
+    }
+    if (selects && name !== "option" && name !== "optgroup") { const k = name === "select" ? find("select", SCOPE) : -1; if (k >= 0) popTo(k); return put(mark); }
     if (name === "table") {
       const outer = place();
       if (outer?.name === "table") popTo(stack.lastIndexOf(outer));
@@ -584,6 +618,12 @@ function untagged(s: string, mark: string, turn?: Turned | "own", depth = 0): st
     if (LINES.has(name)) {
       if (name !== "legend" && stack.at(-1)?.name === "option") pop();
       line();
+      const list = frames.at(-1)?.choices;
+      if (drawnToo && name !== "legend") {
+        const a = attributes(tag), label = a.get("label") ?? "";
+        if (list && name === "option") list.push({ from: out.join("").length, label, chosen: a.has("selected") });
+        if (label) { put(label, true); line(); }
+      }
       return void push(name, tag);
     }
     if (!APART.has(name)) {
@@ -663,19 +703,21 @@ function untagged(s: string, mark: string, turn?: Turned | "own", depth = 0): st
       else state = c === "=" && state ? 3 : 1;
     }
     if (j >= s.length && quote) { unclosed = true; j = s.indexOf(">", at); if (j < 0) j = s.length; } // a quote never closed: the tag ends at the first ">", so nothing after it is lost
-    const tag = s.slice(at, j + 1), name = /^<\/?([A-Za-z][^\s/>]*)/.exec(tag)?.[1].toLowerCase() ?? "";
+    const tag = s.slice(at, j + 1), given = /^<\/?([A-Za-z][^\s/>]*)/.exec(tag)?.[1].toLowerCase() ?? "", name = given === "image" && drawing() < 0 ? "img" : given;
     i = j + 1;
     const ends = tag[1] === "/";
     if (!name) put(mark);
     else if (!ends && RAW.test(name) && drawing() < 0) {
+      outOfList(name);
       const close = new RegExp(`</${name}(?=[\\s/>])`, "gi");
       close.lastIndex = i;
       const end = close.exec(s)?.index ?? s.length, own = s.slice(i, end);
       name === "xmp" ? line() : put(mark);
       if (name === "xmp" || (name === "textarea" && mark)) put(name === "xmp" ? own : shownAs(own), true); // drawn where it stands, tags and all
-      else if (/^(?:no|iframe)/.test(name) && find("option", SCOPE) >= 0) put(own, true);
+      if (name === "textarea" && drawnToo && !own.trim()) { put(drawnFrom(name, tag, true), true); put(mark); }
+      else if (/^(?:no|iframe|style|title)/.test(name) && find("option", SCOPE) >= 0) put(own, true);
       if (name === "xmp") line();
-      inside.push(`\n${depth < 3 ? untagged(own, mark, turn, depth + 1) : own}`); i = end;
+      inside.push(`\n${depth < 3 ? untagged(own, mark, turn, drawnToo, depth + 1) : own}`); i = end;
     } else if (ends) finish(name);
     else start(name, tag);
   }
@@ -687,16 +729,25 @@ const turned = (s: string) => (/[\u202e]/.test(s) ? s.replace(/\u202e([^\u202c\n
 const letter = (hex: string) => { const n = parseInt(hex, 16); return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : " "; };
 const percent = (s: string) => s.replace(/(?:%[0-9a-f]{2})+/gi, (x) => new TextDecoder().decode(Uint8Array.from(x.slice(1).split("%"), (h) => parseInt(h, 16))));
 
-/** Every other way a hand-written file's text may be shown, or read by whoever follows its links. */
-export function shownTexts(text: string, depth = 0): string[] {
+/**
+ * Every other way a hand-written file's text may be shown, or read by whoever follows its links. `like` is filled with the readings that are
+ * nearly another one in the answer, and which.
+ */
+export function shownTexts(text: string, depth = 0, like = new Map<string, string>()): string[] {
   const out = new Set<string>();
-  const add = (s: string) => { if (s !== text) out.add(s); };
+  const add = (s: string, near?: string) => { if (s !== text && !out.has(s)) { out.add(s); if (near !== undefined) like.set(s, near); } };
   const seen = shownAs(text);
   add(seen);
   if (text.includes("<")) {
     const css = styled(seen);
-    add(turned(untagged(text, "", "own")));
-    add(untagged(text, "\u200b"));
+    const line = turned(untagged(text, "", "own")), either = untagged(text, "\u200b");
+    add(line);
+    add(either);
+    if (/<(?:ima?ge?|input|textarea|select)\b/i.test(text)) {
+      add(turned(untagged(text, "", "own", "all")), line);
+      add(untagged(text, "\u200b", undefined, "all"), either);
+      add(untagged(text, "\u200b", undefined, "sure"), either);
+    }
     if (TURNS.test(css)) add(turned(untagged(text, "", turnedBy(css))));
     if (TURNS.test(css) || /\u202e/.test(seen) || /<bdo\b/i.test(text)) add(backwards(untagged(text, "")));
   } else add(turned(seen));
@@ -722,7 +773,9 @@ export function shownTexts(text: string, depth = 0): string[] {
 /** Does any other reading of a file's text overlap, where it differs from the text itself (which the caller looks at)? */
 function shownAnyWay(text: string, idx: NoteIndex): boolean {
   const known = spelledOut(text), words = 2 * idx.titles.reduce((n, t) => Math.max(n, t.split(" ").length), W);
-  return shownTexts(text).some((x) => newParts(known, spelledOut(x), words).some((part) => overlaps(part, idx)));
+  const like = new Map<string, string>();
+  // Every reading is looked at where it differs from the text, or from another reading that is itself looked at.
+  return shownTexts(text, 0, like).some((x) => newParts(like.has(x) ? spelledOut(like.get(x)!) : known, spelledOut(x), words).some((part) => overlaps(part, idx)));
 }
 
 /**
