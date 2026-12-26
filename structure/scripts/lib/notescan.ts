@@ -11,6 +11,9 @@
  *     more letters, or with a capital or a digit (Andrew, 2026-12-21); or
  *   - any run of 8 or more words, or 40 or more characters, from a hidden or sealed record's text.
  *
+ * A private value (a serial or certificate number, a place, a sum; Andrew, 2026-12-26) counts as a title: said once, it is given away. One
+ * with a digit in it is met however it is spaced or punctuated (ZR-4418, ZR 4418, ZR4418; 12,000).
+ *
  * The refusal never names or quotes the hidden record, its title or the matched text: `overlaps` answers yes or no and nothing else.
  */
 export const NOTE_REFUSAL = "This note mentions something kept private, so this record can't be published yet. Edit the note, or keep this record private.";
@@ -189,7 +192,7 @@ const COMMON = new Set(("a about above after again against all also am an and an
 const distinctive = (w: string, raw: string) => !COMMON.has(w) && (w.length >= 4 || /\d/.test(w) || /\p{Lu}/u.test(raw));
 
 export type HiddenText = { titles: string[]; texts: string[] };
-export type NoteIndex = { titles: string[]; runs: Set<string>; hashes: Set<number>; chars: string };
+export type NoteIndex = { titles: string[]; numbers: { tight: string; at: RegExp }[]; runs: Set<string>; hashes: Set<number>; chars: string };
 
 const M = 1_000_000_007, B = 131, W = 40;
 let BW = 1;
@@ -207,6 +210,18 @@ function windows(s: string, at: (h: number, i: number) => boolean | void): boole
   return false;
 }
 
+/**
+ * A number of a thing or a sum, met however it is broken up. Letters and digits together (four or more), or six or more digits, may have a
+ * space or a mark anywhere; a shorter run of digits only where thousands are marked, or two numbers side by side on a page would be read as one sum.
+ */
+function numberOf(t: string): { tight: string; at: RegExp }[] {
+  const tight = t.replaceAll(" ", "");
+  if (tight.length < 4 || tight.length > 40 || !/\d/.test(tight) || !/^[\p{L}\p{N}]+$/u.test(tight)) return [];
+  const digits = /^\d+$/.test(tight);
+  const body = digits && tight.length < 6 ? tight.replace(/\B(?=(?:\d{3})+$)/g, " ?") : Array.from(tight).join(" ?");
+  return [{ tight, at: new RegExp(`(?:^| )${body}(?:$| )`, "u") }];
+}
+
 /** Built once from the hidden and sealed records' titles and texts; then `overlaps` checks a note (or a whole file) against it quickly. */
 export function noteIndex(hidden: HiddenText): NoteIndex {
   const titles = [...new Set(hidden.titles.flatMap((raw) => readings(raw).filter((t) => t.includes(" ") || distinctive(t, raw))))];
@@ -219,7 +234,7 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
     windows(t, (h) => void hashes.add(h));
   }
   // Joined with a separator no normalized text holds, so a hash that hits is confirmed within one record's text.
-  return { titles, runs, hashes, chars: all.join("\u0000") };
+  return { titles, numbers: titles.flatMap(numberOf), runs, hashes, chars: all.join("\u0000") };
 }
 
 export function overlaps(note: string, idx: NoteIndex): boolean {
@@ -236,6 +251,10 @@ export function overlaps(note: string, idx: NoteIndex): boolean {
 const titleIn = (n: string, titles: string[]) => ((padded) => titles.some((t) => padded.includes(` ${t} `)))(` ${n} `);
 function overlapsAs(n: string, idx: NoteIndex): boolean {
   if (titleIn(n, idx.titles)) return true;
+  if (idx.numbers.length) {
+    const tight = n.replaceAll(" ", "");
+    if (idx.numbers.some((x) => tight.includes(x.tight) && x.at.test(n))) return true;
+  }
   const w = n.split(" ");
   for (let i = 0; i + 8 <= w.length; i++) if (idx.runs.has(w.slice(i, i + 8).join(" "))) return true;
   return windows(n, (h, i) => idx.hashes.has(h) && idx.chars.includes(n.slice(i, i + W)));
@@ -330,6 +349,13 @@ export const visitorHidden = (r: Record<string, unknown>) => r.visibility === "p
 export const hiddenEntry = (b: Record<string, unknown>) =>
   b.released !== true || (Array.isArray(b.sealed_sides) && b.sealed_sides.length > 0) || [b.claim_a, b.claim_b].some((c) => String((c as { span?: unknown } | undefined)?.span ?? "").startsWith("sealed:"));
 
+/** Each value in what a record keeps private, however deep: a string or a number. */
+export function privateValues(v: unknown): string[] {
+  if (typeof v === "string") return v.trim() ? [v] : [];
+  if (typeof v === "number") return [String(v)];
+  if (Array.isArray(v)) return v.flatMap(privateValues);
+  return v && typeof v === "object" ? Object.values(v).flatMap(privateValues) : [];
+}
 /**
  * Everything the gate checks free text against, from what is committed: the hidden records' titles and words, every record's private
  * values (its `private` key and the pack's private fields, by name), and the unpublished Both Stand entries' titles and words. `also`
@@ -340,7 +366,7 @@ export function committedHidden(records: Record<string, unknown>[], opts: { both
   const entries = (opts.bothStand ?? []).filter(hiddenEntry);
   const secretOf = (r: Record<string, unknown>) => [r.private, ...Object.entries((r.fields as Record<string, unknown> | undefined) ?? {}).filter(([k]) => opts.secret?.has(k)).map(([, v]) => v)];
   return {
-    titles: [...rows, ...entries].map((r) => String(r.title ?? "")),
+    titles: [...[...rows, ...entries].map((r) => String(r.title ?? "")), ...records.flatMap((r) => privateValues(secretOf(r)))],
     texts: [...rows.flatMap(recordTexts), ...records.flatMap((r) => recordTexts({ x: secretOf(r) })), ...entries.flatMap((b) => recordTexts({ ...b, claim_a: undefined, claim_b: undefined, history: undefined }).concat(freeText("bothstand", b)))],
   };
 }
