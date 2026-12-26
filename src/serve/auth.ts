@@ -14,6 +14,9 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { promoteOwner, resetOwner, stageOwner, unlockOwner, unlockRecovery, unlockTier, vaultExists, VaultError, type Tier } from "../vault.ts";
 
+/** The appraiser's way in gave the whole private register (S1, Shuck, 2026-12-22). Off until one is built that opens only what the owner picks. */
+export const APPRAISER_OFF = "The appraiser's way in is off. The owner can pick items on the Register page and send a report of those.";
+
 export type DeskState = {
   /** Paired phones: see devices.ts. */
   devices?: import("./devices.ts").Device[];
@@ -34,7 +37,7 @@ export function stateDirFor(museum: string, override?: string): string {
   return join(base, "museumwright", id);
 }
 
-const hashOf = (passcode: string, salt: string) => scryptSync(passcode, salt, 32).toString("hex");
+export const hashOf = (passcode: string, salt: string) => scryptSync(passcode, salt, 32).toString("hex");
 
 export class Desk {
   readonly dir: string;
@@ -167,11 +170,13 @@ export class Desk {
       throw new DeskError(403, "Wrong passcode.");
     }
     this.misses.delete(client);
+    if (tier === "appraiser") throw new DeskError(403, APPRAISER_OFF); // one set by an earlier version opens nothing
     return this.open(name, tier, museum && vaultExists(museum) ? this.keyFor(museum, tier, passcode) : undefined);
   }
 
   /** Another tier's passcode, set by the owner; it must differ from every other, or it would open the wrong door. */
   setTierPasscode(tier: "family" | "appraiser" | "operator", passcode: string) {
+    if (tier === "appraiser") throw new DeskError(403, APPRAISER_OFF);
     if (passcode.length < 8) throw new DeskError(400, "A passcode needs at least eight characters.");
     if (this.tierOf(passcode)) throw new DeskError(409, "That passcode is already in use. Each way in needs its own.");
     const salt = randomBytes(16).toString("hex");

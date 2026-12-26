@@ -314,7 +314,7 @@ On the phone, signed in.
 
 **What the sealed words mean for you.** Words read off a photograph are sealed
 with the photograph the moment they're read, even while the desk is locked, and
-only you (owner) and family sessions can read them. An operator or appraiser
+only you (owner) and family sessions can read them. An operator
 login sees the proposed values but never the words.
 
 ---

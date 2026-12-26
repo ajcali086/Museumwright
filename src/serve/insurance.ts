@@ -1,15 +1,21 @@
 /**
  * The insurance report: every item with its photograph, what it is, where it
  * is kept, what it is insured for and worth, how it was acquired. Built from
- * the register on request, for the owner or an appraiser, and never written
+ * the register on request, for the owner alone, and never written
  * to the museum: it exists in the response and in whoever saves it. Photographs
  * go in with their metadata stripped. Estate notes and the never-sell flag are
  * not the insurer's business and are left out.
+ *
+ * With `picked`, the report to hand to an appraiser: those items only, and
+ * nothing from the private register or the museum's places, no record ID and
+ * no field the pack keeps private. The register is not even opened for it.
  */
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { isStrippable, stripMetadata } from "../media.ts";
 import { packFor } from "../pack.ts";
+import { secretFields } from "../notegate.ts";
+import { DeskError } from "./auth.ts";
 import { isSealed, openMedia, readLocations, readRegister, registerIds, type Register } from "../vault.ts";
 import { readMuseum } from "./museum.ts";
 
@@ -49,12 +55,16 @@ type Page = { ops: string[]; imgs: Img[] };
 
 const money = (n: unknown) => (typeof n === "number" ? n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }) : "not recorded");
 
-export function insuranceReport(dir: string, key: Buffer, preparedBy: string, now = new Date()): Buffer {
+const missing = (id: string): never => { throw new DeskError(404, `No item ${id}.`); };
+
+export function insuranceReport(dir: string, key: Buffer, preparedBy: string, now = new Date(), picked?: string[]): Buffer {
   const m = readMuseum(dir);
   const pack = packFor(dir);
-  const places = new Map(readLocations(dir, key).map((l) => [l.id, l.detail ? `${l.name} (${l.detail})` : l.name]));
-  const items = m.records.filter((r) => Array.isArray(r.source?.bytes_hashes)) as (typeof m.records[number] & { subtype?: string; fields?: Record<string, unknown> })[];
-  const have = new Set(registerIds(dir));
+  const places = new Map((picked ? [] : readLocations(dir, key)).map((l) => [l.id, l.detail ? `${l.name} (${l.detail})` : l.name]));
+  const all = m.records.filter((r) => Array.isArray(r.source?.bytes_hashes)) as (typeof m.records[number] & { subtype?: string; fields?: Record<string, unknown> })[];
+  const items = picked ? picked.map((id) => all.find((r) => r.id === id) ?? missing(id)) : all;
+  const secret = secretFields(dir);
+  const have = new Set(picked ? [] : registerIds(dir));
   const pages: Page[] = [{ ops: [], imgs: [] }];
   let y = H - M;
   const cur = () => pages[pages.length - 1];
@@ -70,23 +80,23 @@ export function insuranceReport(dir: string, key: Buffer, preparedBy: string, no
     }
   };
 
-  line("Insurance report", 20, true);
+  line(picked ? "Items for appraisal" : "Insurance report", 20, true);
   line(m.museum?.title ?? "Collection", 12);
   line(`Prepared ${now.toISOString().slice(0, 10)} by ${preparedBy}. ${items.length} item${items.length === 1 ? "" : "s"}.`, 10);
   y -= 10;
   let insured = 0;
   let worth = 0;
 
-  for (const it of items) {
+  for (const [n, it] of items.entries()) {
     const reg: Register = have.has(it.id) ? readRegister(dir, key, it.id) : { fields: {}, provenance: [], condition: [], values: [] };
     const type = pack?.types[it.subtype ?? Object.keys(pack.types)[0]];
-    const publicBits = Object.entries(it.fields ?? {}).map(([k, v]) => `${k.replaceAll("_", " ")}: ${v}`);
+    const publicBits = Object.entries(it.fields ?? {}).filter(([k]) => !secret.has(k)).map(([k, v]) => `${k.replaceAll("_", " ")}: ${v}`);
     const rows: string[] = [
       publicBits.join("; ") || "No details recorded.",
       ...(reg.fields.cert_number ? [`Certificate: ${reg.fields.cert_number}`] : []),
       ...(reg.fields.serial_number ? [`Serial number: ${reg.fields.serial_number}`] : []),
-      `Kept at: ${typeof reg.fields.location === "string" ? places.get(reg.fields.location) ?? "unknown" : "not recorded"}`,
-      `Insured for: ${money(reg.fields.insured_value)}    Current value: ${money(reg.fields.current_value)}`,
+      ...(picked ? [] : [`Kept at: ${typeof reg.fields.location === "string" ? places.get(reg.fields.location) ?? "unknown" : "not recorded"}`,
+      `Insured for: ${money(reg.fields.insured_value)}    Current value: ${money(reg.fields.current_value)}`]),
       ...(reg.fields.purchase_price !== undefined ? [`Purchased for: ${money(reg.fields.purchase_price)}`] : []),
       ...(reg.provenance.length ? [`Provenance: ${reg.provenance.map((p) => [p.date, p.counterparty, p.price !== undefined ? money(p.price) : ""].filter(Boolean).join(" ")).join("; ")}`] : []),
       ...(reg.condition.length ? [`Condition (${reg.condition.at(-1)!.date}): ${reg.condition.at(-1)!.note}`] : []),
@@ -112,7 +122,7 @@ export function insuranceReport(dir: string, key: Buffer, preparedBy: string, no
     void at;
     const x = M + 108;
     y = top - 12;
-    text(`${type?.label ?? "Item"} ${it.id}${it.title && !/\.(jpe?g|png|webp)$/i.test(it.title) ? ` - ${it.title}` : ""}`, x, 11, true);
+    text(`${type?.label ?? "Item"} ${picked ? n + 1 : it.id}${it.title && !/\.(jpe?g|png|webp)$/i.test(it.title) ? ` - ${it.title}` : ""}`, x, 11, true);
     y -= 15;
     for (const r of rows) {
       text(r, x, 9);
@@ -126,7 +136,7 @@ export function insuranceReport(dir: string, key: Buffer, preparedBy: string, no
   }
   room(40);
   y -= 6;
-  line(`Total insured: ${money(insured)}    Total current value: ${money(worth)}`, 11, true);
+  if (!picked) line(`Total insured: ${money(insured)}    Total current value: ${money(worth)}`, 11, true);
 
   // Assemble the file.
   const objs: (string | Buffer)[] = [];
@@ -138,7 +148,7 @@ export function insuranceReport(dir: string, key: Buffer, preparedBy: string, no
   const kids: number[] = [];
   pages.forEach((p, i) => {
     const imgIds = p.imgs.map((im) => add(Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /${im.comps === 1 ? "DeviceGray" : im.comps === 4 ? "DeviceCMYK" : "DeviceRGB"} /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>\nstream\n`), Buffer.from(im.bytes), Buffer.from("\nendstream")])));
-    const foot = `BT /F1 8 Tf ${M} 28 Td (${esc(`Page ${i + 1} of ${pages.length}. Confidential: contains private values.`)}) Tj ET`;
+    const foot = `BT /F1 8 Tf ${M} 28 Td (${esc(`Page ${i + 1} of ${pages.length}. ${picked ? "Chosen by the owner. Private values and places are left out." : "Confidential: contains private values."}`)}) Tj ET`;
     const content = [...p.ops, foot].join("\n");
     const c = add(`<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`);
     kids.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> /XObject << ${p.imgs.map((im, k) => `/${im.name} ${imgIds[k]} 0 R`).join(" ")} >> >> /Contents ${c} 0 R >>`));

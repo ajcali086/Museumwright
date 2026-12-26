@@ -3,7 +3,7 @@
  * session everything. Each tier now sees only the Both Stand entries
  * visitors could see. Marker strings planted in an unreleased pair, a sealed
  * pair and a pair resting on a private record must not appear in a family,
- * operator, appraiser or paired-phone read.
+ * operator or paired-phone read. (The appraiser's way in is off: register.test.ts.)
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -42,7 +42,7 @@ describe("every tier's read of the desk hides what the owner keeps private", () 
     owner = client(b.url);
     await owner.req("setup", { code: b.setupCode, passcode: OWNER, name: "Owner" });
     await owner.req("vault-init", { passcode: OWNER });
-    for (const t of ["family", "appraiser", "operator"]) assert.equal((await owner.req("tier-set", { tier: t, passcode: `${t} passcode ok` })).status, 200);
+    for (const t of ["family", "operator"]) assert.equal((await owner.req("tier-set", { tier: t, passcode: `${t} passcode ok` })).status, 200);
   });
   after(() => b.server.close());
 
@@ -52,7 +52,7 @@ describe("every tier's read of the desk hides what the owner keeps private", () 
     assert.ok(t.includes("onpriv"));
   });
   const PAIRS = ["unreleased", "sealed", "history"];
-  for (const tier of ["family", "operator", "appraiser"]) {
+  for (const tier of ["family", "operator"]) {
     it(`${tier}: no unreleased or sealed pair, not even its sealed reference (state endpoint bypass)`, async () => {
       const t = await read(await login(`${tier} passcode ok`));
       assert.deepEqual(sees(t).filter((k) => PAIRS.includes(k)), [], `${tier} was shown ${sees(t).join(", ")}`);

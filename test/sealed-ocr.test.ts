@@ -119,7 +119,7 @@ describe("sealed OCR at the desk: tiers, leaks, audit, backup", () => {
     b = await box(dir, state);
     owner = client(b.url);
     assert.equal((await owner.req("setup", { code: b.setupCode, passcode: "owner passcode ok", name: "Owner" })).status, 200);
-    for (const [tier, pass] of [["family", "family passcode ok"], ["appraiser", "appraiser passcode ok"], ["operator", "operator passcode ok"]]) assert.equal((await owner.req("tier-set", { tier, passcode: pass })).status, 200, tier);
+    for (const [tier, pass] of [["family", "family passcode ok"], ["operator", "operator passcode ok"]]) assert.equal((await owner.req("tier-set", { tier, passcode: pass })).status, 200, tier);
     const up = await owner.upload("aaaaaaaaaaaa", "front.jpg", fx("plate-01.jpg"));
     assert.equal(up.status, 200);
     assert.equal((await owner.req("ingest", { intake: "aaaaaaaaaaaa", propose: true })).body.ok, true);
@@ -142,22 +142,20 @@ describe("sealed OCR at the desk: tiers, leaks, audit, backup", () => {
     assert.deepEqual(holding(state), [], "the state folder");
   });
 
-  it("probe 2: owner and family resolve the cited words; operator and appraiser never do, by state, queue, or error", async () => {
+  it("probe 2: owner and family resolve the cited words; the operator never does, by state, queue, or error", async () => {
     const fam = await as("family passcode ok", "Anna");
     const op = await as("operator passcode ok", "Op");
-    const app = await as("appraiser passcode ok", "Val");
     for (const tier of ["family", "operator"]) assert.equal((await owner.req("register-private-share", { tier, on: true })).status, 200, "the owner allows this way in to see private records");
     const seen = async (x: ReturnType<typeof client>) => JSON.stringify((await x.req("state")).body);
     assert.ok((await seen(owner)).includes(MARK), "the owner sees the words");
     assert.ok((await seen(fam)).includes(MARK), "the family sees the words");
     assert.ok(!(await seen(op)).includes(MARK), "the operator is sent the words");
-    assert.ok(!(await seen(app)).includes(MARK), "the appraiser is sent the words");
     // The operator still sees that there are chips, never the words they rest on.
     const queue = JSON.stringify((await op.req("state")).body);
     assert.ok(queue.includes("MICKEY MANTLE") || queue.includes("player"), "the operator still works the queue");
     // Refusals say nothing of the words.
     const field = jsonIn(join(dir, "src/data/corrections")).find((c) => c.kind === "field" && c.status === "proposed");
-    for (const [who, x] of [["operator", op], ["appraiser", app], ["family", fam]] as const) {
+    for (const [who, x] of [["operator", op], ["family", fam]] as const) {
       const r = await x.req("keep", { id: field.id });
       assert.ok(!JSON.stringify(r.body).includes(MARK), `${who}'s refusal shows the words`);
       assert.notEqual(r.status, 200, `${who} kept a proposal on sealed words`);
