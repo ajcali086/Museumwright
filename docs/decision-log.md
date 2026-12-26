@@ -359,3 +359,8 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **Limits.** The check reads a page; it does not run one. What that leaves is with Chief for a ruling. *Rejected:* running each page in a browser at every build (a museum's build has none), and refusing every page that holds a script.
 - **Second and third rounds, in the same PR (MW-OVS-043 and MW-OVS-044, the designers; Andrew: "Fix inside #124").** The same check, made stricter, and compared by a test with what Chromium shows, with no miss let by.
 - **Cost.** About one second more per build, nearly all of it on the editor's own two-megabyte file. The first version took three, and slowed adding a photograph past its test's limit.
+
+## 2026-12-26 (#124 merged; MW-OVS-045)
+
+- **#124 (MW-OVS-041, 043 and 044) merged at 33e9870 as f273e2b, tree 2331a76 (Andrew: "Merge, fix 045 next").** The designers' V2 passed at that head. Head, tree, base and 13 of 13 core checks, macOS included, were verified first; main's tree is the one reviewed.
+- **MW-OVS-045 (the designers; S1 suggested, Shuck rates it), in its own PR right after.** The same check over hand-written files, made stricter, with the related cases Build found beside the reported ones. The test that compares it with what Chromium shows now covers them too, still with no miss let by.
