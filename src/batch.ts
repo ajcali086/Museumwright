@@ -52,7 +52,22 @@ const titleOf = (path: string): string => basename(path).replace(BIDI, "");
 const withoutPaths = (message: string, path: string, root: string, file: string) =>
   message.split(path).join(file).split(root).join(".").replace(/(?:[A-Za-z]:\\|\/)[^\s'"`:]*[\\/][^\s'"`:]*/g, "(a folder on this computer)");
 
-export type BatchOptions = { skipLog?: boolean; propose?: boolean; modelUrl?: string; kinds?: Kind[]; /** The vault key this desk session holds, if any: needed only to add a photograph to an item that is shown. */ key?: Buffer; /** An item to attach every photograph to (its back, a detail) instead of making new items. */ attach?: string };
+/** What became of the files, counted by file, not by record (a PDF makes many). */
+export type Told = { added: number; already: number; deleted: number; skipped: string[] };
+/** The same, in words. Every file sent is in one of the counts, so none goes missing without a word. */
+export function tellTaken(sent: number, t: Told): string {
+  const f = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+  const rest = sent - t.added - t.already - t.deleted - t.skipped.length;
+  return [
+    t.added === sent ? `${f(sent)} taken in` : `${t.added} of ${f(sent)} taken in`,
+    t.already && `${t.already} already here`,
+    t.deleted && `${t.deleted} deleted before, and not brought back`,
+    t.skipped.length && `${t.skipped.length} skipped: ${t.skipped.slice(0, 5).join("; ")}${t.skipped.length > 5 ? "; and more in the log" : ""}`,
+    rest > 0 && `${rest} passed over (what a computer keeps beside files)`,
+  ].filter(Boolean).join(". ");
+}
+
+export type BatchOptions = { /** Filled in with what became of each file. */ told?: Told; skipLog?: boolean; propose?: boolean; modelUrl?: string; kinds?: Kind[]; /** The vault key this desk session holds, if any: needed only to add a photograph to an item that is shown. */ key?: Buffer; /** An item to attach every photograph to (its back, a detail) instead of making new items. */ attach?: string };
 
 export async function batch(dir: string, folder: string, opts: BatchOptions, log: RunLog): Promise<Outcome> {
   const at = runInstant();
@@ -86,6 +101,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   const skipped: string[] = [];
   const seen = new Set<string>();
   const titles = new Map<string, string>();
+  const pageOf = new Set<string>();
   const asItems = museumIntake(dir) === "item" || opts.attach !== undefined;
   if (asItems && !canSealMedia(dir)) throw new Error("Photographs are sealed as they are kept, and this museum has no sealed storage yet: the owner signs in once to turn it on.");
   const attaching: { bytes: Uint8Array; ext: string; hash: string; words?: string }[] = [];
@@ -146,6 +162,7 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
       for (const p of pages) {
         if (!("scan" in p)) continue;
         position++;
+        pageOf.add(inputHash("file-pdf-scan", bh, p.page));
         plan.push(
           imageItem({
             hash: inputHash("file-pdf-scan", bh, p.page),
@@ -176,10 +193,14 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   const dropped = Object.entries(ocrReport.byReason);
   if (dropped.length) log.say(`  ocr: left out noise before reading (${dropped.map(([k, n]) => `${k} ${n}`).join(", ")})`);
   if (asItems) for (const l of skipped) log.say(`  skipped ${l}`);
+  /** One per file read: a PDF's own record, without its pages. */
+  const perFile = new Set(plan.map((i) => i.hash).filter((h) => !pageOf.has(h)));
+  opts.told?.skipped.push(...skipped);
   if (opts.attach) {
     clearOpenFieldProposals(dir, opts.attach);
     const done = attach(dir, opts.attach, attaching, opts.key);
     const added = done.spans;
+    if (opts.told) { opts.told.added += done.added; opts.told.already += done.skipped ?? 0; }
     log.say(`  ${done.added} photographs attached to ${opts.attach}${done.skipped ? `, ${done.skipped} already there` : ""}`);
     // The item's spans now include every photograph's words, so what the machine proposes is checked against all of them.
     const item = itemsIn(dir).find((r) => r.id === opts.attach)!;
@@ -210,5 +231,14 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
       } else if (live.some((s) => s.record === ihash)) breakerOk(dir, bh, ["rejected"]);
     }
   }
-  return commit(dir, plan, log);
+  const out = commit(dir, plan, log);
+  if (opts.told) {
+    const claims = (JSON.parse(readFileSync(join(dir, "meta/sequences.json"), "utf8")) as { claims: Record<string, string> }).claims;
+    const ids = [...perFile].map((hash) => claims[hash]);
+    const among = (list: string[]) => { const s = new Set(list); return ids.filter((id) => s.has(id)).length; };
+    opts.told.added += among([...out.new, ...out.restored]);
+    opts.told.already += among(out.unchanged);
+    opts.told.deleted += among(out.tombstoned);
+  }
+  return out;
 }
