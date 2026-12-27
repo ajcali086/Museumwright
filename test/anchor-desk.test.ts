@@ -34,7 +34,7 @@ describe("the audit anchor", () => {
     const a = (await owner.req("audit")).body;
     assert.equal(a.anchors.length, before + 1);
     assert.match(a.anchors[0].anchor, /^MWANCHOR1\./);
-    assert.ok(a.anchors[0].count >= 1, "it covers the backup's own line");
+    assert.equal(a.entries[a.anchors[0].count - 1].action, "backup-sealed", "it covers the backup's own line");
   });
 
   it("the log agrees with an anchor kept earlier, and says how much was added since", async () => {

@@ -261,6 +261,8 @@ describe("MW-DEFECT-003 both backup buttons above 384 MiB (SYNTHETIC: 400 MiB of
     assert.ok(waits.length >= 3, "the box was asked while it sealed");
     assert.ok(worst < 1500, `the box stalled ${Math.round(worst)} ms while sealing`);
     assert.ok(sawProgress, "how far it had got was shown while it sealed");
+    // The date is noted once the last byte has gone out (the backup date gap fix), a moment after the client has it all.
+    for (let i = 0; i < 20 && (await lastBackup()) === before; i++) await new Promise((r) => setTimeout(r, 100));
     assert.notEqual(await lastBackup(), before, "the last-backup date moved on success");
     const path = join(tmp("d3-dl"), "desk.mwbackup");
     writeFileSync(path, file);
