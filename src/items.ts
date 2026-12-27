@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { stripMetadata, isStrippable } from "./media.ts";
-import { dropOcr, moveOcr, sealOcr } from "./ocrstore.ts";
+import { copyOcr, ocrFilesOf, sealOcr } from "./ocrstore.ts";
 import { PRIVATE_MEDIA, uploadsOf } from "./repo.ts";
 import { runInstant } from "./util.ts";
 import { openMedia, VaultError, writeMedia } from "./vault.ts";
@@ -65,6 +65,15 @@ export function itemsIn(dir: string): Rec[] {
 /** The item holding these bytes, if any: a photograph is one input, wherever it has been attached. */
 export const itemHolding = (dir: string, bytesHash: string) => itemsIn(dir).find((r) => hashesOf(r).includes(bytesHash));
 
+/**
+ * A name for an item's next photograph. One already taken by a file no record lists may be the only copy of a photograph (a pairing an earlier
+ * version refused left them so), so it is never written over: the next free number is used.
+ */
+function freeName(dir: string, id: string, n: number, ext: string): string {
+  while (existsSync(join(dir, PRIVATE_MEDIA, `${id}-${n}.${ext}`))) n++;
+  return `${id}-${n}.${ext}`;
+}
+
 /** Attach photographs to an item: the next ones are its back or details. Returns the new spans' IDs. */
 export function attach(dir: string, id: string, parts: { bytes: Uint8Array; ext: string; hash: string; words?: string }[], key?: Buffer): { added: number; skipped: number; spans: { span: string; text: string }[] } {
   const r = read(dir, id);
@@ -79,7 +88,7 @@ export function attach(dir: string, id: string, parts: { bytes: Uint8Array; ext:
       continue;
     }
     const n = (r.media ?? []).length + 1;
-    const name = `${id}-${n}.${p.ext}`;
+    const name = freeName(dir, id, n, p.ext);
     writeMedia(dir, `${PRIVATE_MEDIA}/${name}`, p.bytes);
     r.media = [...(r.media ?? []), `${PRIVATE_MEDIA}/${name}`];
     // Its words are sealed beside its photograph, never written into the record.
@@ -105,8 +114,26 @@ export function setVisibility(dir: string, id: string, v: string, key?: Buffer) 
   write(dir, r);
 }
 
-/** One more photograph of an item already held: `from` becomes media of `into`, and `from` is retired (its ID tombstoned, never reissued). */
-export function pair(dir: string, from: string, into: string, key?: Buffer) {
+/**
+ * One more photograph of an item already held: `from` becomes media of `into`, and `from` is retired (its ID tombstoned, never reissued).
+ *
+ * The photographs and their sealed words aren't in git, so a refusal can't bring them back (MW-OVS-040). They are copied here, and the caller says
+ * what became of it: `kept` lets the originals go once the pairing is in a commit; `refused` takes the copies out again. A crash in between
+ * leaves a copy too many, never one too few.
+ */
+export function pair(dir: string, from: string, into: string, key?: Buffer): { kept(): void; refused(): void } {
+  const made: string[] = [], old: string[] = [];
+  const away = (paths: string[]) => { for (const p of paths) rmSync(join(dir, p), { force: true }); };
+  try {
+    pairUp(dir, from, into, key, made, old);
+  } catch (e) {
+    away(made);
+    throw e;
+  }
+  return { kept: () => away(old), refused: () => away(made) };
+}
+
+function pairUp(dir: string, from: string, into: string, key: Buffer | undefined, made: string[], gone: string[]) {
   if (from === into) throw new Error("An item can't be paired with itself.");
   const a = read(dir, from);
   const b = read(dir, into);
@@ -115,13 +142,16 @@ export function pair(dir: string, from: string, into: string, key?: Buffer) {
     const old = nameOf(path);
     const ext = old.split(".").pop()!;
     const n = (b.media ?? []).length + 1;
-    const name = `${into}-${n}.${ext}`;
-    writeFileSync(join(dir, PRIVATE_MEDIA, name), readFileSync(join(dir, PRIVATE_MEDIA, old)));
-    rmSync(join(dir, PRIVATE_MEDIA, old), { force: true });
+    const name = freeName(dir, into, n, ext);
+    const bytes = readFileSync(join(dir, PRIVATE_MEDIA, old));
+    writeFileSync(join(dir, PRIVATE_MEDIA, name), bytes, { flag: "wx" });
+    made.push(`${PRIVATE_MEDIA}/${name}`);
+    gone.push(`${PRIVATE_MEDIA}/${old}`);
     rmSync(join(dir, uploadsOf(dir), old), { force: true });
     b.media = [...(b.media ?? []), `${PRIVATE_MEDIA}/${name}`];
-    // Sealed words follow their photograph to the other item, renamed and never opened.
-    moveOcr(dir, String(a.source?.input_hash), i === 0 ? "ocr" : `ocr-${i + 1}`, String(b.source?.input_hash), `ocr-${n}`);
+    // Sealed words follow their photograph to the other item, under its name and never opened.
+    const words = copyOcr(dir, String(a.source?.input_hash), i === 0 ? "ocr" : `ocr-${i + 1}`, String(b.source?.input_hash), `ocr-${n}`);
+    if (words) made.push(words);
   });
   b.source = { ...b.source, bytes_hashes: [...hashesOf(b), ...hashesOf(a)] };
   sync(dir, b, key);
@@ -132,7 +162,7 @@ export function pair(dir: string, from: string, into: string, key?: Buffer) {
     const c = JSON.parse(readFileSync(join(corr, f), "utf8")) as { status?: string; field?: { record?: string }; target?: string };
     if (c.status === "proposed" && (c.field?.record === from || c.target?.startsWith(`${from}#`))) rmSync(join(corr, f));
   }
-  dropOcr(dir, String(a.source?.input_hash));
+  gone.push(...ocrFilesOf(dir, String(a.source?.input_hash)));
   rmSync(recordFile(dir, from));
   const tomb = join(dir, "meta/tombstones.json");
   const t = JSON.parse(readFileSync(tomb, "utf8")) as unknown[];

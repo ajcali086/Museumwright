@@ -414,4 +414,5 @@ Verification scope: Linux harness only, built public output scanned for a plante
 ## 2026-12-27 (MW-OVS-040, the part that needs no ruling)
 
 - **Merge, retire and undo keep their word about files git doesn't hold.** A write the check refuses deletes nothing. An undo that can't put everything back refuses and touches nothing. The preview says beforehand what can't be undone, in the same words for every record with a photograph. Data in tests: SYNTHETIC.
+- **Pairing two items does the same.** The photographs are copied across, and the originals go only once the pairing is kept. A file no record lists is never written over.
 - **Not decided here.** Whether such files are kept for a while so a merge can be undone in full: how far a deletion reaches is Andrew's.

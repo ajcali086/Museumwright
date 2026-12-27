@@ -1680,8 +1680,9 @@ export function createMuseumServer(opts: ServeOptions) {
                 }
               }
             }
+            let paired: ReturnType<typeof pair> | undefined;
             try {
-              if (path === "pair") pair(dir, str(b.id, "the item"), str(b.into, "the item it joins"), desk.key(token));
+              if (path === "pair") paired = pair(dir, str(b.id, "the item"), str(b.into, "the item it joins"), desk.key(token));
               else {
                 setVisibility(dir, str(b.id, "the item"), str(b.visibility, "private, public or public-no-value"), desk.key(token));
                 const f = join(dir, "src/model/records", `${str(b.id, "the item")}.json`);
@@ -1692,7 +1693,10 @@ export function createMuseumServer(opts: ServeOptions) {
               if (e instanceof DeskError) throw e;
               throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message);
             }
-            return settle(dir, path === "pair" ? `Pair ${b.id} into ${b.into}` : `Show ${b.id} as ${b.visibility}`, who);
+            const done = settle(dir, path === "pair" ? `Pair ${b.id} into ${b.into}` : `Show ${b.id} as ${b.visibility}`, who);
+            if (done.ok) paired?.kept();
+            else paired?.refused();
+            return done;
           }
           case "visibility-many": {
             needMuseum();
