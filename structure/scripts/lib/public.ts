@@ -8,7 +8,7 @@
  */
 import { readFolder, readJson } from "./files.ts";
 import { loadPack, privateFieldNames } from "./pack.ts";
-import { committedHidden, noteIndex, notesCleared, overlaps, rowCleared } from "./notescan.ts";
+import { committedHidden, lessMerges, noteIndex, notesCleared, overlaps, rowCleared } from "./notescan.ts";
 
 export const PUBLIC_FOLDERS = ["src/model/records", "src/model/entities", "src/model/questions", "src/model/both-stand"] as const;
 export const PUBLIC_FILES = ["src/model/museum.json", "src/model/evidence.json", "src/model/links.json"] as const;
@@ -70,7 +70,7 @@ export function publicSlice(base: URL) {
   const records = allRecords
     .filter((r) => !hidden.has(String(r.id)))
     // Words a machine read off a photograph (OCR) are the owner's to check, not the public's: they stay in the repository, never in the slice.
-    .map(({ private: _private, note_override: _override, ...r }): Row => ({ ...r, ...(Array.isArray(r.passages) ? { passages: (r.passages as { machine_read?: boolean }[]).filter((p) => !p.machine_read) } : {}) }))
+    .map(({ private: _private, note_override: _override, ...r }): Row => ({ ...lessMerges(r), ...(Array.isArray(r.passages) ? { passages: (r.passages as { machine_read?: boolean }[]).filter((p) => !p.machine_read) } : {}) }))
     .map((r) => {
       const f = r.fields as Record<string, unknown> | undefined;
       return f ? { ...r, fields: Object.fromEntries(Object.entries(f).filter(([k]) => !secret.has(k))) } : r;

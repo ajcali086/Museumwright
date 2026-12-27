@@ -60,7 +60,7 @@ import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
 import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
+import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
 import { describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature } from "../notegate.ts";
 import { isHandWritten, oddFiles, sayRefused } from "../publicfiles.ts";
 import { checkRoot, clearChecks, commitToSend, pushBreaches } from "../pushcheck.ts";
@@ -408,13 +408,17 @@ export function createMuseumServer(opts: ServeOptions) {
     const keyless = cleared && vaultExists(dir) && !key;
     const ok = (kind: Gated, row: unknown) => !cleared || clearedFor(kind, row as Record<string, unknown>, noteIdx, keyless);
     const hiddenLinks = new Set(readLinks(dir).filter((l) => [l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))).map((l) => l.id));
-    const m0 = !hiddenIds.size ? full : {
+    // MW-OVS-039: a retired record may have been private, and nothing says so once it is gone. A decided proposal still names and quotes it,
+    // so a session that can't open private records isn't given one that rests on a retired record.
+    const live = new Set(full.records.map((r) => r.id));
+    const away = new Set([...hiddenIds, ...(seesPrivate ? [] : full.tombstones.map((t) => t.id).filter((id) => !live.has(id)))]);
+    const m0 = !away.size ? full : {
       ...full,
       records: full.records.filter((r) => !hiddenIds.has(r.id)),
       entities: entitiesShownTo(full, hiddenIds),
       corrections: full.corrections.filter((x) => {
         const c = x as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } };
-        return ![spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record].some((i) => !!i && hiddenIds.has(i));
+        return ![spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record].some((i) => !!i && away.has(i));
       }),
       questions: full.questions.filter((q) => !((q as unknown as { last_known_source?: string[] }).last_known_source ?? []).some((s) => hiddenIds.has(spanRecord(s)))),
       evidence: (full.evidence as unknown as { record: string; claim: { span: string } }[]).filter((e) => !hiddenIds.has(e.record) && !hiddenIds.has(spanRecord(e.claim.span))) as unknown as typeof full.evidence,
@@ -431,7 +435,14 @@ export function createMuseumServer(opts: ServeOptions) {
     };
     const m = !cleared ? m0 : {
       ...m0,
-      records: m0.records.map((r) => (ok("record", r) ? strip(r, "note_override") : strip(r, "notes", "note_override"))),
+      records: m0.records.map((r) => {
+        if (!ok("record", r)) return strip(r, "notes", "note_override");
+        const less = seesPrivate ? r : lessMerges(r as Record<string, unknown>);
+        const { notes: kept } = less as { notes?: unknown };
+        const out = strip(r, "note_override", ...(less === r ? [] : ["notes"]));
+        if (less !== r && kept) (out as { notes?: unknown }).notes = kept;
+        return out;
+      }),
       entities: m0.entities.map((e) => (Array.isArray((e as { notes?: unknown }).notes) ? { ...e, notes: ((e as { notes: { note?: unknown }[] }).notes).filter((n) => !(typeof n?.note === "string" && (keyless || overlaps(n.note, noteIdx())))) } : e)),
       questions: m0.questions.filter((q) => ok("question", q)).map((q) => strip(q, "note_override")),
       evidence: (m0.evidence as Record<string, unknown>[]).filter((e) => ok("evidence", e)).map((e) => strip(e, "note_override")) as unknown as typeof full.evidence,
@@ -499,7 +510,7 @@ export function createMuseumServer(opts: ServeOptions) {
         : { record: m.sequences?.record ? { prefix: m.sequences.record.prefix } : null, correction: m.sequences?.correction ? { prefix: m.sequences.correction.prefix } : null, claims: null, tombstones: [] },
       // A problem that names something withheld from this session is withheld with it (it can quote the words).
       // A problem line can quote a private record, or a link to one (retest finding 3): it is withheld by the same rule as the record, for everyone who can't open it.
-      check: ((problems) => ({ ok: !hiddenIds.size && !limited ? c.ok : problems.length === 0, problems }))(c.problems.filter((p) => !(limited && withheldPairs.some((t) => p.includes(t))) && ![...hiddenIds, ...hiddenLinks].some((id) => new RegExp(`(^|[^\\w-])${id}([^\\w-]|$)`).test(p)))),
+      check: ((problems) => ({ ok: !away.size && !limited ? c.ok : problems.length === 0, problems }))(c.problems.filter((p) => !(limited && withheldPairs.some((t) => p.includes(t))) && ![...away, ...hiddenLinks].some((id) => new RegExp(`(^|[^\\w-])${id}([^\\w-]|$)`).test(p)))),
       git: { log: limited ? G.log(dir).map(({ hash, author, date }) => ({ hash, author, date, subject: "A saved change" })) : G.log(dir), dirty: limited ? [] : G.dirty(dir), ...G.sync(dir), repo: s.remote?.repo ?? null, token: !!s.remote?.token, tokenKind: tokenKind(s.remote?.token) },
       modelUrl: opts.modelUrl ?? process.env.MW_MODEL_URL ?? DEFAULT_MODEL_URL,
     };

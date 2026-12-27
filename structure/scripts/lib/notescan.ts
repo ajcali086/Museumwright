@@ -276,6 +276,19 @@ function printOf(v: unknown): string {
   return `${s.length.toString(16)}-${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
 
+/**
+ * A merge's own note names the record that went, which may have been private; once it is gone, nothing says whether it was (MW-OVS-039).
+ * So the note is the owner's alone: no published page, shared copy or session without the private records is given it.
+ */
+const MERGE_NOTE = /^\s*\S+ merged into this record: the same thing twice \([^)\s]*\)\.?\s*$/;
+export function lessMerges<T extends Record<string, unknown>>(r: T): T {
+  if (!Array.isArray(r.notes)) return r;
+  const notes = (r.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && MERGE_NOTE.test(n.note)));
+  if (notes.length === r.notes.length) return r;
+  const { notes: _notes, ...rest } = r;
+  return (notes.length ? { ...rest, notes } : rest) as T;
+}
+
 /** The kinds of row whose free text is gated, and which of their fields that is (Andrew, 2026-12-21: gated the same way as notes). */
 export type Gated = "record" | "question" | "evidence" | "bothstand";
 export const QUESTION_FIELDS = ["title", "what_we_know", "what_we_dont", "what_might_answer_it", "evidence_needed"] as const;

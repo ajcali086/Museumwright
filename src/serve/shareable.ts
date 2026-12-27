@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { clearedFor, joinHidden, noteIndex, overlaps } from "../notescan.ts";
+import { clearedFor, joinHidden, lessMerges, noteIndex, overlaps } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
 import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
@@ -65,6 +65,11 @@ const walk = (root: string): string[] => walkAll(root).filter((x) => !x.link).ma
  */
 const KEPT_IN = ["src", "meta", "packs", "private", "media", "public/images"];
 const standsInFor = (link: string) => { const l = `${link.toLowerCase()}/`; return KEPT_IN.some((k) => l.startsWith(`${k}/`) || `${k}/`.startsWith(l)); };
+
+/** The IDs retired in this museum. */
+const retiredIn = (root: string): string[] => {
+  try { return (JSON.parse(readFileSync(join(root, "meta/tombstones.json"), "utf8")) as { id?: unknown }[]).map((t) => String(t?.id ?? "")).filter(Boolean); } catch { return []; }
+};
 
 /** Each record's own words (title, caption, credit, alt text, passages), by id, as the check reads them. */
 function shownWords(root: string): Map<string, string> {
@@ -157,6 +162,10 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
         return "";
       }
     }).filter(Boolean));
+    // MW-OVS-039: a retired record may have been private, and nothing says so once it is gone. So whatever still names one (the decided
+    // proposal, which quotes it; the list of retired IDs, with its reasons) stays out of the copy as a private record's would.
+    const live = new Set(walk(at).filter((f) => f.startsWith("src/model/records/")).map((f) => f.slice("src/model/records/".length, -".json".length)));
+    for (const id of retiredIn(at)) if (!live.has(id)) hidden.add(id);
     // The notes gate (Shuck, 2026-12-21; scope, Andrew, 17:23 PT): phones and family get cleared free text only, as visitors do: a record's
     // notes, an entity's notes, a question, an evidence note, a Both Stand entry's history. Judged against what the copy was made from
     // (read here, before the hidden files go) and, when the one asking holds the key, what is sealed.
@@ -170,7 +179,7 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     for (const { f, r } of rows("src/model/records")) {
       if (hidden.has(String(r.id))) continue;
       if (!rowCleared("record", r, notes)) put(f, without(r, "notes", "note_override"));
-      else if (r.note_override) put(f, without(r, "note_override"));
+      else if (r.note_override || lessMerges(r) !== r) put(f, without(lessMerges(r), "note_override"));
     }
     for (const { f, r } of rows("src/model/questions")) {
       if (!rowCleared("question", r, notes)) rmSync(join(at, f), { force: true });
@@ -267,8 +276,7 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
       try {
         const seq = JSON.parse(readFileSync(seqFile, "utf8")) as Record<string, { prefix?: string; next?: number } | unknown>;
         const ids = (rel: string) => { try { return readdirSync(join(at, rel)).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)); } catch { return []; } };
-        let retired: string[] = [];
-        try { retired = (JSON.parse(readFileSync(join(at, "meta/tombstones.json"), "utf8")) as { id?: unknown }[]).map((t) => String(t?.id ?? "")); } catch { /* none */ }
+        const retired = retiredIn(at);
         const after = (prefix: string, have: string[]) => 1 + Math.max(0, ...have.filter((i) => i.startsWith(prefix)).map((i) => Number(i.slice(prefix.length))).filter(Number.isFinite));
         for (const [k, rel] of [["record", "src/model/records"], ["correction", "src/data/corrections"]] as const) {
           const c = seq[k] as { prefix?: string; next?: number } | undefined;
