@@ -124,12 +124,12 @@ export class Desk {
     return !!p && timingSafeEqual(Buffer.from(hashOf(passcode, p.salt), "hex"), Buffer.from(p.hash, "hex"));
   }
 
-  /** The tier a passcode opens: the owner's, or one of the other ways in. */
+  /** The tier a passcode opens: the owner's, or one of the other ways in. An appraiser's, set by an earlier version, is a wrong guess like any other. */
   private tierOf(passcode: string): Tier | undefined {
     const st = this.read();
     const match = (h?: { salt: string; hash: string }) => !!h && timingSafeEqual(Buffer.from(hashOf(passcode, h.salt), "hex"), Buffer.from(h.hash, "hex"));
     if (match(st.passcode)) return "owner";
-    for (const t of ["family", "appraiser", "operator"] as const) if (match(st.tiers?.[t])) return t;
+    for (const t of ["family", "operator"] as const) if (match(st.tiers?.[t])) return t;
     return undefined;
   }
 
@@ -170,8 +170,13 @@ export class Desk {
       throw new DeskError(403, "Wrong passcode.");
     }
     this.misses.delete(client);
-    if (tier === "appraiser") throw new DeskError(403, APPRAISER_OFF); // one set by an earlier version opens nothing
     return this.open(name, tier, museum && vaultExists(museum) ? this.keyFor(museum, tier, passcode) : undefined);
+  }
+
+  /** The key has been changed, so an appraiser's passcode from an earlier version has nothing left to warn about but old copies. */
+  forgetAppraiser() {
+    const { appraiser, ...tiers } = this.read().tiers ?? {};
+    if (appraiser) this.write({ ...this.read(), tiers });
   }
 
   /** Another tier's passcode, set by the owner; it must differ from every other, or it would open the wrong door. */

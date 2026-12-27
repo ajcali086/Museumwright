@@ -47,7 +47,7 @@ describe("rotating the vault key", () => {
     assert.deepEqual(unlockOwner(dir, "owner passcode ok"), next);
     assert.deepEqual(unlockRecovery(dir, recovery), next);
     assert.deepEqual(unlockTier(dir, "family", "family passcode ok"), next);
-    assert.deepEqual(unlockTier(dir, "appraiser", "appraiser passcode ok"), next);
+    assert.throws(() => unlockTier(dir, "appraiser", "appraiser passcode ok"), VaultError, "the appraiser's way in is off, and its wrap is not carried over");
     assert.throws(() => unlockOwner(dir, "wrong passcode"), VaultError);
   });
 

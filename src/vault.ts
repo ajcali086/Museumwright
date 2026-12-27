@@ -127,12 +127,28 @@ const vaultFile = (dir: string) => join(dir, "private/vault.json");
 export const vaultExists = (dir: string) => existsSync(vaultFile(dir));
 export const readVault = (dir: string): VaultFile => {
   recoverRotation(dir);
+  let v: VaultFile;
   try {
-    return JSON.parse(readFileSync(vaultFile(dir), "utf8")) as VaultFile;
+    v = JSON.parse(readFileSync(vaultFile(dir), "utf8")) as VaultFile;
   } catch {
     throw new VaultError("The vault file can't be read.");
   }
+  if (!v.tiers?.appraiser) return v;
+  // The appraiser's way in is off, so its wrap of the key goes too: with it, an old passcode opened everything from a copy of this file.
+  const { appraiser: _gone, ...tiers } = v.tiers;
+  v = { ...v, tiers };
+  try { writeVault(dir, v); } catch { /* a folder that can't be written: gone from what is read and backed up, and tried again next time */ }
+  return v;
 };
+/** The vault file as it goes into a backup. */
+const vaultToKeep = (dir: string) => Buffer.from(JSON.stringify(readVault(dir), null, 2) + "\n");
+/** The vault file out of a backup, without an appraiser's way in that an earlier version put there. */
+function vaultFromBackup(bytes: Buffer): Buffer {
+  const v = JSON.parse(bytes.toString()) as VaultFile;
+  if (!v.tiers?.appraiser) return bytes;
+  const { appraiser: _gone, ...tiers } = v.tiers;
+  return Buffer.from(JSON.stringify({ ...v, tiers }, null, 2) + "\n");
+}
 export const writeAtomic = (path: string, data: string | Uint8Array) => {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
@@ -483,7 +499,7 @@ class BackupSealer {
     this.key = key;
   }
   prefix(): Buffer {
-    const vault = readFileSync(vaultFile(this.dir));
+    const vault = vaultToKeep(this.dir);
     const head = Buffer.from(JSON.stringify({ id: this.id, wrap: seal(this.key, `mw-backup-key|${this.id}`, this.dataKey), chunk: CHUNK }));
     const n = (x: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(x, 0); return b; };
     return Buffer.concat([Buffer.from(MAGIC3), n(vault.length), vault, n(head.length), head]);
@@ -528,7 +544,7 @@ export function makeBackupV2(dir: string, key: Buffer): Buffer {
   const dataKey = randomBytes(32);
   const wrap = seal(key, `mw-backup-key|${id}`, dataKey);
   const data = seal(dataKey, `mw-backup|${id}`, plain);
-  const vault = readFileSync(vaultFile(dir));
+  const vault = vaultToKeep(dir);
   const v = Buffer.alloc(4);
   v.writeUInt32BE(vault.length, 0);
   return Buffer.concat([Buffer.from(MAGIC2), v, vault, Buffer.from(JSON.stringify({ id, wrap, data }))]);
@@ -537,7 +553,7 @@ export function makeBackupV2(dir: string, key: Buffer): Buffer {
 /** The first format: every backup under the vault key itself. Kept so the older files can still be made in tests and opened. */
 export function makeBackupV1(dir: string, key: Buffer): Buffer {
   const parts = backupPlain(dir);
-  const vault = readFileSync(vaultFile(dir));
+  const vault = vaultToKeep(dir);
   const sealed = seal(key, "mw-backup", parts);
   const v = Buffer.alloc(4);
   v.writeUInt32BE(vault.length, 0);
@@ -706,7 +722,7 @@ function restoreWhole(file: Buffer, magic: string, dir: string, secret: { passco
     at += 12 + len + size;
   }
   const files = intoStaging(dir, (put) => {
-    put("private/vault.json", vaultBytes);
+    put("private/vault.json", vaultFromBackup(vaultBytes));
     for (const f of out) put(f.rel, f.bytes);
     return out.length;
   });
@@ -762,7 +778,7 @@ function restoreV3(src: Source, dir: string, secret: { passcode?: string; recove
   };
   const done = (): boolean => { while (pos >= buf.length) if (!more()) return true; return false; };
   const files = intoStaging(dir, (put) => {
-    put("private/vault.json", vaultBytes);
+    put("private/vault.json", vaultFromBackup(vaultBytes));
     const seen = new Set<string>();
     let count = 0;
     while (!done()) {

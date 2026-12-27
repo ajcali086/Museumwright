@@ -36,7 +36,7 @@ import { DEFAULT_MODEL_URL as DEFAULT_MODEL, reach } from "../propose.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
 import { createServer as createHttps } from "node:https";
-import { auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, ensureMediaKeys, backupFailure, writeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { readVault, auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, ensureMediaKeys, backupFailure, writeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
 import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
 import { museumIntake, packFor } from "../pack.ts";
@@ -114,6 +114,7 @@ export function createMuseumServer(opts: ServeOptions) {
   const dir = resolve(opts.museum);
   // A box that was killed mid-commit can leave git's lock behind; nothing of ours is running yet, so an old one goes.
   if (G.isRepo(dir)) G.clearStaleLock(dir);
+  try { if (vaultExists(dir)) readVault(dir); } catch { /* said when it is used; reading it drops an old appraiser's way in */ }
   const desk = new Desk(stateDirFor(dir, opts.state), { idleMs: opts.idleMs });
   // Opaque handles for every session away from the owner's laptop (Shuck, 2026-12-21, 17:36; see handles.ts). The key stays in the
   // box's state folder: never in the museum, a payload, a log or a copy.
@@ -1213,6 +1214,7 @@ export function createMuseumServer(opts: ServeOptions) {
             const next = rotateVault(dir, key);
             desk.setKey(token, next);
             desk.dropOthers(token);
+            desk.forgetAppraiser();
             // a pairing window opened before the key changed would hand out a key that no longer opens anything
             pairing.stop();
             tickets.clear();

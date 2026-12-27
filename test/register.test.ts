@@ -152,7 +152,7 @@ describe("the private register", () => {
     const { file, before } = oldAppraiser("appraiser passcode ok");
     const ap = await as("appraiser passcode ok", "Appraiser");
     assert.equal(ap.r.status, 403);
-    assert.match(String(ap.r.body.refusal), /way in is off/);
+    assert.equal(ap.r.body.refusal, "Wrong passcode.", "nothing says it was ever right");
     for (const p of ["state", "insurance.pdf", `register?id=${ITEM}`, "locations", "audit"]) assert.equal((await ap.x.req(p)).status, 401, `appraiser ${p}`);
     writeFileSync(file, before);
   });
