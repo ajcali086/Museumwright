@@ -16,6 +16,7 @@ import { teach } from "./lexhooks.ts";
 import { slugify } from "../util.ts";
 import { DeskError } from "./auth.ts";
 import { commitAll, discard, dirty, git } from "./git.ts";
+import { FACES, hasScanned } from "../faces.ts";
 import { PATHS, readMuseum, recordText, spanRecord, spans, type Correction, type Entity, type Museum } from "./museum.ts";
 
 /** A file written whole, or (retiring a record) taken away. */
@@ -56,9 +57,12 @@ export function diffOf(dir: string, plan: Plan): Diff[] {
 /** Write a plan, check it, and keep it (rebuild the slice, commit) or take it back. */
 export function apply(dir: string, plan: Plan, who: string) {
   if (dirty(dir).length) throw new DeskError(409, "The museum has changes no commit holds. Commit or discard them on the Sync desk first.");
+  // A refusal is taken back from git, so a file git doesn't hold (a photograph in private/, the faces found in one) can't go until the check has
+  // let the plan through: deleted first, it would be gone from a museum told that nothing was kept (MW-OVS-040).
+  const last = notInGit(dir, plan.writes.filter((w) => w.delete).map((w) => w.path));
   for (const w of plan.writes) {
     if (w.delete) {
-      rmSync(join(dir, w.path), { force: true });
+      if (!last.has(w.path)) rmSync(join(dir, w.path), { force: true });
       continue;
     }
     mkdirSync(dirname(join(dir, w.path)), { recursive: true });
@@ -68,7 +72,47 @@ export function apply(dir: string, plan: Plan, who: string) {
     }
     writeFileSync(join(dir, w.path), w.after);
   }
-  return settle(dir, plan.summary, who);
+  const done = settle(dir, plan.summary, who);
+  if (done.ok) for (const path of last) rmSync(join(dir, path), { force: true });
+  return done;
+}
+
+/** Of these files, the ones git doesn't hold: once deleted, nothing brings them back. */
+function notInGit(dir: string, paths: string[]): Set<string> {
+  if (!paths.length) return new Set();
+  const r = git(dir, ["--literal-pathspecs", "ls-files", "-z", "--", ...paths]);
+  if (!r.ok) throw new DeskError(500, "The museum's history couldn't be read, so nothing was changed.");
+  const held = new Set(r.out.split("\0"));
+  return new Set(paths.filter((p) => !held.has(p)));
+}
+
+/**
+ * What a preview says before a record with a photograph goes. The same words for every such record, whatever the box holds on it: whether faces
+ * were found in a photograph is private, and a preview must not tell.
+ */
+export function cantUndo(dir: string, plan: Plan): string | undefined {
+  const goes = plan.writes.some((w) => {
+    if (!w.delete || !/^src\/model\/records\/[^/]+\.json$/.test(w.path)) return false;
+    try { return ((JSON.parse(readFileSync(join(dir, w.path), "utf8")) as { media?: string[] }).media ?? []).length > 0; } catch { return true; }
+  });
+  return goes ? "This can't be undone in full. The record's photographs go with it, and so does anything private the museum keeps about them, which isn't in its history. A backup made before this still has them." : undefined;
+}
+
+/** Does undoing back to `before` bring back a record whose private files are gone? Those aren't in git, so no revert restores them. */
+function lostSince(dir: string, before: string): boolean {
+  const r = git(dir, ["diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", before, "HEAD", "--", "src/model/records"]);
+  if (!r.ok) return true;
+  return r.out.split("\0").filter(Boolean).some((path) => {
+    try {
+      const was = JSON.parse(git(dir, ["show", `${before}:${path}`]).out) as { media?: string[]; source?: { bytes_hashes?: string[] } };
+      const media = was.media ?? [];
+      if (media.some((f) => !existsSync(join(dir, f)) && !git(dir, ["cat-file", "-e", `${before}:${f}`]).ok)) return true;
+      // Which photographs had been looked at for faces isn't written down anywhere, so where the box looks at all, a missing file counts as lost.
+      return media.length > 0 && existsSync(join(dir, FACES)) && (was.source?.bytes_hashes ?? []).some((h) => !hasScanned(dir, h));
+    } catch {
+      return true;
+    }
+  });
 }
 
 /**
@@ -279,6 +323,7 @@ export function undoDecisions(dir: string, before: string, who: string) {
   // Only decisions about the museum's own content: nothing in the private register, the vault or the program's files can be undone this way.
   const touched = g(["diff", "--name-only", before, "HEAD"]).out.split("\n").filter(Boolean);
   if (touched.some((f) => !/^(src\/(model|data)|public|meta)\//.test(f))) throw new DeskError(409, "Something other than the museum's own content changed since then, so this can't be undone from here.");
+  if (lostSince(dir, before)) throw new DeskError(409, "A record with a photograph was merged away or retired since then, and what the museum kept privately about it is gone, so this can't be put back exactly. Nothing was touched. A backup made before then still has it.");
   const r = g(["-c", "core.editor=true", "revert", "--no-commit", `${before}..HEAD`]);
   const same = r.ok && g(["diff", "--cached", "--quiet", before]).ok;
   if (!same) {

@@ -189,7 +189,7 @@ async function previewThenWrite(slot, path, body, button) {
     if (r.ok !== false) await refresh();
     else slot.append(h("div", { class: "refusal" }, r.refusal));
   } }, "Write it");
-  slot.append(h("p", { class: "meta" }, p.summary), path === "apply" ? h("p", { class: "warn", id: "apply-warning" }, "This changes the record's own text. The old wording stays in the museum's history, and anything pushed to GitHub keeps both.") : null, ...(PLAIN_PREVIEW.has(path) ? plainDiff(p.diff) : diffView(p.diff)), h("div", { class: "actions" }, write, h("button", { type: "button", onclick: () => slot.replaceChildren() }, "Cancel")));
+  slot.append(h("p", { class: "meta" }, p.summary), p.warning ? h("p", { class: "warn", id: "cant-undo" }, p.warning) : null, path === "apply" ? h("p", { class: "warn", id: "apply-warning" }, "This changes the record's own text. The old wording stays in the museum's history, and anything pushed to GitHub keeps both.") : null, ...(PLAIN_PREVIEW.has(path) ? plainDiff(p.diff) : diffView(p.diff)), h("div", { class: "actions" }, write, h("button", { type: "button", onclick: () => slot.replaceChildren() }, "Cancel")));
 }
 
 /* ── the gate ─────────────────────────────────────────────────── */

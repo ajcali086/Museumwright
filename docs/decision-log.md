@@ -410,3 +410,8 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **An appraiser's way in from an earlier version is taken out of the vault file** when the box starts or the file is next read, and is left out of backups, restores and a changed key. That there was one is remembered until the key is changed, so the owner is told after a restore as well. The owner's, the family's and the recovery code are untouched. At sign-in it is a wrong guess like any other: the same words, and it counts.
 - **Limits.** A backup or copy made while it was set still opens with it. The desk tells the owner so, and to change the key and make a new backup, until the key is changed.
 - *Rejected:* changing the key without asking (it signs out every phone and seals every photograph again, so the owner picks the moment).
+
+## 2026-12-27 (MW-OVS-040, the part that needs no ruling)
+
+- **Merge, retire and undo keep their word about files git doesn't hold.** A write the check refuses deletes nothing. An undo that can't put everything back refuses and touches nothing. The preview says beforehand what can't be undone, in the same words for every record with a photograph. Data in tests: SYNTHETIC.
+- **Not decided here.** Whether such files are kept for a while so a merge can be undone in full: how far a deletion reaches is Andrew's.
