@@ -11,6 +11,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFi
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
+import { hashOf } from "../src/serve/auth.ts";
 import { freshMuseum, MW, run, tmp, claimedIds } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
@@ -27,6 +28,13 @@ describe("the private register", () => {
   let b: Box;
   let c: ReturnType<typeof client>;
   let recovery = "";
+  let state = "";
+  /** An appraiser passcode as an earlier version left it in the desk's own file. */
+  const oldAppraiser = (passcode: string) => {
+    const file = join(state, "desk.json"), before = readFileSync(file, "utf8"), was = JSON.parse(before), salt = "ab".repeat(16);
+    writeFileSync(file, JSON.stringify({ ...was, tiers: { ...was.tiers, appraiser: { salt, hash: hashOf(passcode, salt) } } }));
+    return { file, before };
+  };
   const as = async (passcode: string, name = "T") => {
     const x = client(b.url);
     const r = await x.req("login", { passcode, name });
@@ -43,7 +51,8 @@ describe("the private register", () => {
     g("init", "-q");
     g("add", "-A");
     g("commit", "-qm", "a collector museum");
-    b = await box(dir, tmp("register-state"));
+    state = tmp("register-state");
+    b = await box(dir, state);
     c = client(b.url);
     const first = await c.req("setup", { code: b.setupCode, passcode: "owner passcode ok", name: "Owner" });
     recovery = first.body.recovery;
@@ -113,8 +122,8 @@ describe("the private register", () => {
     for (const s of SECRETS) assert.ok(!scrub(raw).includes(s), `the audit log has ${s}`);
   });
 
-  it("tiers: the operator never reaches values; the family reads and never writes, and sees the estate note only once released; the appraiser reaches nothing else", async () => {
-    for (const [tier, pass] of [["family", "family passcode ok"], ["appraiser", "appraiser passcode ok"], ["operator", "operator passcode ok"]]) assert.equal((await c.req("tier-set", { tier, passcode: pass })).status, 200, tier);
+  it("tiers: the operator never reaches values; the family reads and never writes, and sees the estate note only once released; the appraiser's way in is off", async () => {
+    for (const [tier, pass] of [["family", "family passcode ok"], ["operator", "operator passcode ok"]]) assert.equal((await c.req("tier-set", { tier, passcode: pass })).status, 200, tier);
     assert.equal((await c.req("tier-set", { tier: "operator", passcode: "family passcode ok" })).status, 409, "one passcode, one door");
 
     const op = await as("operator passcode ok", "Op");
@@ -138,15 +147,17 @@ describe("the private register", () => {
     assert.equal((await c.req("register-release", { id: ITEM })).status, 200);
     assert.equal((await fam.x.req(`register?id=${ITEM}`)).body.register.fields.estate_note, "Leave it to Anna");
 
+    // The appraiser's way in gave the whole register (S1): none can be set, and one an earlier version set opens nothing.
+    assert.equal((await c.req("tier-set", { tier: "appraiser", passcode: "appraiser passcode ok" })).status, 403);
+    const { file, before } = oldAppraiser("appraiser passcode ok");
     const ap = await as("appraiser passcode ok", "Appraiser");
-    assert.equal(ap.r.status, 200);
-    const st = (await ap.x.req("state")).body;
-    assert.equal(st.records, undefined, "the appraiser's state names no records");
-    for (const p of [`register?id=${ITEM}`, "locations", `media?path=private/media/${ITEM}.jpg`, "audit"]) assert.equal((await ap.x.req(p)).status, 403, `appraiser ${p}`);
-    assert.equal((await ap.x.req("keep-confirmed", {})).status, 403);
+    assert.equal(ap.r.status, 403);
+    assert.match(String(ap.r.body.refusal), /way in is off/);
+    for (const p of ["state", "insurance.pdf", `register?id=${ITEM}`, "locations", "audit"]) assert.equal((await ap.x.req(p)).status, 401, `appraiser ${p}`);
+    writeFileSync(file, before);
   });
 
-  it("the insurance report: the owner and the appraiser get a real PDF with values, and no one else does; estate notes stay out; it is audited", async () => {
+  it("the insurance report: the owner alone gets a real PDF with values; estate notes stay out; it is audited", async () => {
     const pdf = async (x: ReturnType<typeof client>) => x.req("insurance.pdf");
     const mine = await pdf(c);
     assert.equal(mine.status, 200);
@@ -159,12 +170,25 @@ describe("the private register", () => {
     assert.ok(!text.includes("never sell"), "nor is the never-sell flag");
     const info = spawnSync("pdfinfo", ["-"], { input: bytes, encoding: "utf8" });
     if (info.status === 0) assert.match(info.stdout, /Pages:\s+1/);
-    const ap = await as("appraiser passcode ok", "Appraiser");
-    assert.equal((await pdf(ap.x)).status, 200);
     for (const who of ["family passcode ok", "operator passcode ok"]) assert.equal((await pdf((await as(who)).x)).status, 403, who);
     assert.equal((await pdf(client(b.url))).status, 401);
     const log = (await c.req("audit")).body.entries.filter((e: { action: string }) => e.action === "insurance-report");
-    assert.ok(log.length >= 2 && log.some((e: { tier: string }) => e.tier === "appraiser"));
+    assert.ok(log.length >= 1 && log.every((e: { tier: string }) => e.tier === "owner"));
+  });
+
+  it("attack: a report to hand to an appraiser has only the items picked, and no value, place, number, past owner or record ID", async () => {
+    const got = await c.req(`insurance.pdf?items=${ITEM}`);
+    assert.equal(got.status, 200);
+    const text = Buffer.from(got.body as ArrayBuffer).toString("latin1");
+    assert.ok(text.startsWith("%PDF-") && text.includes("Items for appraisal") && text.includes("1 item."), "a real report, of one item");
+    for (const w of [...SECRETS, "Insured for", "Total insured", "Fireproof safe", "Study, left wall", "Bought from Hal", "Corners sharp", "Leave it to Anna", "Kept at", ITEM]) assert.ok(!text.includes(w), `the report to share has ${w}`);
+    assert.doesNotMatch(text, /\([^()\n]*\$\d[^()\n]*\) Tj/, "no sum of money in its words");
+    assert.equal((await c.req("insurance.pdf?items=")).status, 400, "nothing picked is not everything");
+    assert.equal((await c.req("insurance.pdf?items=,")).status, 400);
+    assert.equal((await c.req(`insurance.pdf?items=${ITEM},r-9999`)).status, 404);
+    for (const who of ["family passcode ok", "operator passcode ok"]) assert.equal((await (await as(who)).x.req(`insurance.pdf?items=${ITEM}`)).status, 403, who);
+    const log = (await c.req("audit")).body.entries.filter((e: { action: string }) => e.action === "report-shared");
+    assert.deepEqual(log.map((e: { item: string }) => e.item), [ITEM], "each item shared is noted, once");
   });
 
   it("backup: the sealed file restores into a fresh clone and the collection opens with the passcode; without a way in it reveals nothing", async () => {

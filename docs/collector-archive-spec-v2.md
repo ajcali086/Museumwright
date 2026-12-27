@@ -156,7 +156,8 @@ Changed or added:
    idle lock, 127.0.0.1 bind, locations and provenance through the register,
    owner-only item page, encrypted backup and `mw restore`.
 5. Insurance PDF and `archive.html`. **Done**: the report is built on request
-   for the owner or an appraiser and never stored; `archive.html` is built from
+   for the owner and never stored (an appraiser gets a
+   separate report of the items the owner picks, with nothing private); `archive.html` is built from
    the public slice and removed when nothing is shown.
 
 ## Pricing shape

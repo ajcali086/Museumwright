@@ -44,7 +44,7 @@ describe("every field of what is private is absent from every tier that may not 
     owner = client(b.url);
     await owner.req("setup", { code: b.setupCode, passcode: OWNER, name: "Owner" });
     await owner.req("vault-init", { passcode: OWNER });
-    for (const t of ["family", "appraiser", "operator"]) await owner.req("tier-set", { tier: t, passcode: `${t} passcode ok` });
+    for (const t of ["family", "operator"]) await owner.req("tier-set", { tier: t, passcode: `${t} passcode ok` });
   });
   after(() => b.server.close());
 
@@ -55,7 +55,7 @@ describe("every field of what is private is absent from every tier that may not 
     const t = JSON.stringify((await owner.req("state")).body);
     assert.ok(unrel.every((m) => t.includes(m)), "the owner reads every field of the unreleased pair");
   });
-  for (const tier of ["family", "operator", "appraiser"]) {
+  for (const tier of ["family", "operator"]) {
     it(`${tier}: no field of an unreleased pair, a sealed pair or a private record, in state, in the export, or in a stray read (a field left in)`, async () => {
       const c = await login(`${tier} passcode ok`);
       const st = JSON.stringify((await c.req("state")).body);

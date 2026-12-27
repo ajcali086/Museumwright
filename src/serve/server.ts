@@ -46,7 +46,7 @@ import { pull } from "../pull.ts";
 import { RunLog, bytesHash } from "../util.ts";
 import { migrateOcr } from "../ocrstore.ts";
 import { apply, body, check, diffOf, museumScript, undoDecisions, today, planDecide, planKeep, planKeepGroup, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
-import { Desk, DeskError, stateDirFor } from "./auth.ts";
+import { APPRAISER_OFF, Desk, DeskError, stateDirFor } from "./auth.ts";
 import { Uploads } from "./intake.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
 import { planAddEvidence, planApply, planProposeText, planRetire, planSaveEntity, planSaveQuestion, planSaveRecord } from "./edit.ts";
@@ -773,11 +773,11 @@ export function createMuseumServer(opts: ServeOptions) {
     throw new DeskError(404, "No such thing here.");
   }
 
-  /** Who may reach what. The operator runs the archive but never the register; the family reads; the appraiser gets one report. */
+  /** Who may reach what. The operator runs the archive but never the register; the family reads; the appraiser's way in is off. */
   function allowed(tier: string, method: string, path: string): boolean {
     if (path === "logout" || path === "session" || path === "lock") return true;
     if (tier === "owner") return true;
-    if (tier === "appraiser") return method === "GET" && (path === "state" || path === "insurance.pdf");
+    if (tier === "appraiser") return method === "GET" && path === "state"; // no new one signs in; one signed in before an update sees nothing
     if (tier === "family") return method === "GET" && ["state", "media", "register", "locations", "vault"].includes(path);
     return !/^(vault|register|location|insurance|tier|audit|backup|pair-open|pair-close|device|app-|faces|both-stand-release|both-stand-seal-move|both-stand-migrate|tools-update|uploads-move|both-stand-agenda)/.test(path);
   }
@@ -1104,9 +1104,14 @@ export function createMuseumServer(opts: ServeOptions) {
         return send(res, 200, { ok: true, ...locationsView(dir, keyed(), mayOpenPrivate(req, token, tier) ? new Set() : privateIds()) });
       }
       if (path === "insurance.pdf" && method === "GET") {
-        const bytes = insuranceReport(dir, keyed(), who);
-        logged("insurance-report");
-        res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="insurance-report.pdf"', "cache-control": "no-store", ...SECURITY_HEADERS });
+        if (tier !== "owner") throw new DeskError(403, "Only the owner opens the insurance report.");
+        // `items`: a report to hand to someone, of the items the owner picked and nothing private (S1 stopgap). Each is noted. Without it, the owner's own.
+        const picked = q.has("items") ? [...new Set((q.get("items") ?? "").split(",").filter(Boolean))] : undefined;
+        if (picked && !picked.length) throw new DeskError(400, "Pick at least one item.");
+        const bytes = insuranceReport(dir, keyed(), who, new Date(), picked);
+        if (picked) for (const id of picked) logged("report-shared", id);
+        else logged("insurance-report");
+        res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="' + (picked ? "items-report.pdf" : "insurance-report.pdf") + '"', "cache-control": "no-store", ...SECURITY_HEADERS });
         return void res.end(bytes);
       }
       if (path === "session-key" && method === "POST") {
@@ -1463,7 +1468,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const who = desk.who(token);
     if (!who) throw new DeskError(401, "Sign in at the desk first.");
     const tier = desk.tier(token)!;
-    if (!allowed(tier, method, path)) throw new DeskError(403, tier === "appraiser" ? "This way in opens the insurance report and nothing else." : tier === "family" ? "This way in reads; it doesn't change anything." : "This way in doesn't reach the private register.");
+    if (!allowed(tier, method, path)) throw new DeskError(403, tier === "appraiser" ? APPRAISER_OFF : tier === "family" ? "This way in reads; it doesn't change anything." : "This way in doesn't reach the private register.");
     if (path.startsWith("app-")) return appRoutes(req, res, path, method, token!, who, tier);
     const fcs = faceRoutes(req, res, path, method, token!, who, tier);
     if (fcs) return fcs;

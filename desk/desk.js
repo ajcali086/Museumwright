@@ -1579,8 +1579,8 @@ function registerDesk() {
       } }, "Download a sealed backup")),
     anchorCard());
   const tiers = h("div", { class: "card" }, h("h2", {}, "Who may come in"),
-    h("p", { class: "meta" }, "Each way in has its own passcode. Family or executor can read the register. An appraiser gets the insurance report and nothing else. An operator runs the archive and never sees values."));
-  for (const [tier, label] of [["family", "Family or executor"], ["appraiser", "Appraiser"], ["operator", "Operator"]]) {
+    h("p", { class: "meta" }, "Each way in has its own passcode. Family or executor can read the register. An operator runs the archive and never sees values."));
+  for (const [tier, label] of [["family", "Family or executor"], ["operator", "Operator"]]) {
     const f = h("form", { class: "inline" }, h("span", { class: "tier" }, label, h("span", { class: "chip" }, S.vault?.tiers?.[tier] ?? "")), h("input", { type: "password", name: "passcode", placeholder: "New passcode (8 or more)", autocomplete: "new-password", required: true }), h("button", { type: "submit" }, "Set"));
     f.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -1590,6 +1590,7 @@ function registerDesk() {
     });
     tiers.append(f);
   }
+  out.push(reportsCard());
   const shared = S.privateFor ?? {};
   tiers.append(h("h3", {}, "Records you mark private"), h("p", { class: "meta" }, "By default only you see them. Tick a way in to let it see the records you marked private (their photographs, words and values stay sealed from anyone without the key)."),
     ...[["family", "Family or executor"], ["operator", "Operator"]].map(([tier, label]) => h("label", { class: "check" }, h("input", { type: "checkbox", id: `private-for-${tier}`, checked: shared[tier] === true, onchange: async (e) => { const r = await call("register-private-share", { tier, on: e.target.checked }); say(r.ok === false ? r : { ok: true, summary: `${label} ${e.target.checked ? "can now see" : "no longer sees"} your private records.` }); } }), ` ${label} may see them`)));
@@ -1636,7 +1637,34 @@ function locationsDesk() {
 }
 
 function appraiserDesk() {
-  return [h("h1", {}, "Insurance report"), h("p", {}, "This way in opens the insurance report and nothing else."), h("a", { class: "button primary", href: "/desk/api/insurance.pdf", download: "insurance-report.pdf" }, "Download the insurance report (PDF)")];
+  return [h("h1", {}, "This way in is off"), h("p", {}, "Ask the owner for a report of the items they want you to see.")];
+}
+
+/** Your own insurance report, and one to hand to an appraiser: only the items ticked, and nothing private. */
+function reportsCard() {
+  const items = S.records.filter((r) => Array.isArray(r.source?.bytes_hashes));
+  const form = h("form", { id: "share-report" },
+    h("div", { class: "pick" }, ...items.map((r) => h("label", { class: "check" }, h("input", { type: "checkbox", name: "item", value: r.id }), ` ${r.title || r.id}`))),
+    h("div", { class: "actions" }, h("button", { type: "submit" }, "Download a report of the ticked items")));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const ids = new FormData(form).getAll("item");
+    if (!ids.length) return say({ ok: false, refusal: "Tick at least one item." });
+    const res = await fetch(`/desk/api/insurance.pdf?items=${ids.map(encodeURIComponent).join(",")}`, { credentials: "same-origin" });
+    if (!res.ok) return say({ ok: false, refusal: (await res.json().catch(() => ({}))).refusal ?? "The report wasn't made. Try again." });
+    const url = URL.createObjectURL(await res.blob());
+    const a = h("a", { href: url, download: "items-report.pdf" });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    say({ ok: true, summary: `Report of ${ids.length} item${ids.length === 1 ? "" : "s"} downloaded. Look it over before you send it.` });
+  });
+  return h("div", { class: "card", id: "reports" }, h("h2", {}, "Reports"),
+    h("p", { class: "meta" }, "Your insurance report has every item, with its values and where it is kept. It is for you and your insurer: don't send it to anyone else."),
+    h("a", { class: "button", href: "/desk/api/insurance.pdf", download: "insurance-report.pdf" }, "Download my insurance report (PDF)"),
+    h("h3", {}, "For an appraiser"),
+    h("p", { class: "meta" }, "Tick the items they may see. The report has each one's photograph, title and public details. It leaves out values, places, serial and certificate numbers and past owners. A photograph can still show a number, so check them first."),
+    items.length ? form : h("p", { class: "quiet" }, "No items yet."));
 }
 
 /* ── Both Stand: disagreements standing ───────────────────────── */
