@@ -26,7 +26,7 @@ const PAGES: [string, string][] = [
     `The <span style="direction:rtl;unicode-bidi:bidi-override">${back("Quillfeather")}</span> Letters`, `<span style="direction:rtl;unicode-bidi:bid\\69-override">${back("The Quillfeather Letters")}</span>`,
     `The <input value="Quillfeather"> Letters`, `The <input placeholder="Quillfeather"> Letters`, `The Quill<img src="x.jpg" alt="feather"> Letters`, `The <input type=submit value="Quillfeather"> Letters`, `The <textarea placeholder="Quillfeather"></textarea> Letters`, `The <select><option label="Quillfeather"></select> Letters`,
     `The <select><option disabled>x<option>Quillfeather</select> Letters`, `The <select><optgroup disabled label=g><option>x</optgroup><option>Quillfeather</select> Letters`, `The <input value="Quill\nfeather"> Letters`, `The <input value="Quill&#10;feather"> Letters`,
-    `The <input placeholder="Quill\nfeather"> Letters`, `The <img title="Quillfeather"> Letters`,
+    `The <input placeholder="Quill\nfeather"> Letters`, `The <img title="Quillfeather"> Letters`, `The <input value="Quill&#12feather"> Letters`, `<pre>The Quill&#13feather Letters</pre>`, `The Quill&#11;feather Letters`, `The Quill&#129;feather Letters`,
   ].map((t, i): [string, string] => [`more-${String(i).padStart(2, "0")}.html`, t]),
 ];
 const SEALED = "sealed.html", CLEAN = "clean.html";

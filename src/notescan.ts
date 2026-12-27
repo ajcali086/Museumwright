@@ -413,7 +413,7 @@ const BY_NAME = new RegExp(`&(?:([A-Za-z][A-Za-z0-9]{1,31});|(${LOOSE}))`, "g");
 const SIGNS: Record<string, string> = { amp: "&", AMP: "&", lt: "<", LT: "<", gt: ">", GT: ">", quot: '"', QUOT: '"', apos: "'", num: "#", percnt: "%", bsol: "\\", lpar: "(", colon: ":", comma: ",", semi: ";", sol: "/", equals: "=", NewLine: "\n" };
 /** As a browser reads every spelled character. A name for a sign, or for nothing, is spacing, as signs are. */
 const shownAs = (s: string) =>
-  !s.includes("&") ? s : s.replace(/&#(?:x0*([89][0-9a-f])|0*(1[2-5]\d));?(?![0-9a-f])/gi, (all, hex, dec) => {
+  !s.includes("&") ? s : s.replace(/&#(?:x0*([89][0-9a-f])(?:;|(?![0-9a-f]))|0*(1[2-5]\d)(?:;|(?!\d)))/gi, (all, hex, dec) => {
     const n = hex ? parseInt(hex, 16) : Number(dec);
     return n < 128 || n > 159 ? all : new TextDecoder("windows-1252").decode(Uint8Array.of(n)); // &#146; is an apostrophe, by an old habit every browser keeps
   }).replace(BY_NAME, (_, full, loose) => {
@@ -742,7 +742,7 @@ const letter = (hex: string) => { const n = parseInt(hex, 16); return n > 0 && n
 const percent = (s: string) => s.replace(/(?:%[0-9a-f]{2})+/gi, (x) => new TextDecoder().decode(Uint8Array.from(x.slice(1).split("%"), (h) => parseInt(h, 16))));
 
 /** Only where one could bring the two parts of a word together: beside a letter, a tag, a quote or a spelled character. */
-const FEEDS = /(?<=[\p{L}\p{N}\p{M}\p{Cf}>;"'])(?:\f|&#(?:x0*[cd]|0*1[23])(?:;|(?![0-9a-f;])))+(?=[\p{L}\p{N}\p{M}\p{Cf}<&"'])/giu;
+const FEEDS = /(?<=[\p{L}\p{N}\p{M}\p{Cf}>;"'])(?:[\f\v\u0085]|&#(?:x0*[bcd](?:;|(?![0-9a-f]))|0*1[123](?:;|(?!\d))))+(?=[\p{L}\p{N}\p{M}\p{Cf}<&"'])/giu;
 
 /**
  * Every other way a hand-written file's text may be shown, or read by whoever follows its links. `like` is filled with the readings that are
@@ -753,7 +753,7 @@ export function shownTexts(text: string, depth = 0, like = new Map<string, strin
   const add = (s: string, near?: string) => { if (s !== text && !out.has(s)) { out.add(s); if (near !== undefined) like.set(s, near); } };
   const seen = shownAs(text);
   add(seen);
-  // A form feed, or a return spelled by number, draws nothing at all in a box or in words set as typed: the page is read without them too.
+  // A form feed or a like control character, or a return spelled by number, draws nothing at all in a box or in words set as typed: the page is read without them too.
   const unfed = depth < 3 ? text.replace(FEEDS, "") : text;
   if (unfed !== text) { add(unfed); for (const x of shownTexts(unfed, depth + 1)) add(x); }
   if (text.includes("<")) {
