@@ -5,34 +5,82 @@
  * its export carry them verbatim, so a copy that leaves the owner's hands
  * must be checked (independent privacy attack, 2026-12-18, findings 2 and 4).
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { listedAs } from "../publicfiles.ts";
 
 export type Withheld = { pairs: string[]; records: string[]; heldBack: string[] };
 
+const PAIRS = "src/model/both-stand", RECORDS = "src/model/records";
 const files = (dir: string, folder: string) => (existsSync(join(dir, folder)) ? readdirSync(join(dir, folder)).filter((f) => f.endsWith(".json")).map((f) => `${folder}/${f}`) : []);
 const read = (dir: string, rel: string): Record<string, unknown> | undefined => { try { return JSON.parse(readFileSync(join(dir, rel), "utf8")); } catch { return undefined; } };
 
+type Row = Record<string, unknown> | undefined;
+/** A Both Stand entry the owner has not released, or with a sealed side. One that can't be read counts. */
+function pairKept(row: Row): boolean {
+  const b = row as { released?: boolean; sealed_sides?: string[]; claim_a?: { span?: string }; claim_b?: { span?: string } } | undefined;
+  if (!b) return true; // unreadable: not shared
+  const sealed = (b.sealed_sides?.length ?? 0) > 0 || [b.claim_a, b.claim_b].some((c) => String(c?.span ?? "").startsWith("sealed:"));
+  return !(b.released === true && !sealed);
+}
+// Unverified records with no visibility of their own are held off the visitor view (ruling 2026-12-20); a public repository would publish them all the same (retest of 15c0a7e).
+const heldOff = (r: Row) => !!r && r.visibility === undefined && r.status !== "verified" && r.status !== "not-held";
+
 export function withheld(dir: string): Withheld {
-  const pairs = files(dir, "src/model/both-stand").filter((f) => {
-    const b = read(dir, f) as { released?: boolean; sealed_sides?: string[]; claim_a?: { span?: string }; claim_b?: { span?: string } } | undefined;
-    if (!b) return true; // unreadable: not shared
-    const sealed = (b.sealed_sides?.length ?? 0) > 0 || [b.claim_a, b.claim_b].some((c) => String(c?.span ?? "").startsWith("sealed:"));
-    return !(b.released === true && !sealed);
-  });
-  const records = files(dir, "src/model/records").filter((f) => read(dir, f)?.visibility === "private");
-  // Unverified records with no visibility of their own are held off the visitor view (ruling 2026-12-20); a public repository would publish them all the same (retest of 15c0a7e).
-  const heldBack = files(dir, "src/model/records").filter((f) => { const r = read(dir, f); return !!r && r.visibility === undefined && r.status !== "verified" && r.status !== "not-held"; });
+  const pairs = files(dir, PAIRS).filter((f) => pairKept(read(dir, f)));
+  const records = files(dir, RECORDS).filter((f) => read(dir, f)?.visibility === "private");
+  const heldBack = files(dir, RECORDS).filter((f) => heldOff(read(dir, f)));
   return { pairs, records, heldBack };
 }
 
-export const anyWithheld = (w: Withheld) => w.pairs.length + w.records.length + w.heldBack.length > 0;
+/**
+ * What a push of this commit would carry (MW-OVS-047): what is kept private now, on disk or in the commit, and what was kept private when it
+ * was merged away, retired or deleted. That is gone from the museum, but a push sends the saved history too, and it is all still there.
+ * One the owner had shown by then doesn't count. If the history can't be read this throws, and nothing is sent.
+ */
+export function withheldToSend(dir: string, commit: string): Withheld & { gone: string[] } {
+  const git = (args: string[], input?: string) => execFileSync("git", args, { cwd: dir, input, maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "pipe"] });
+  const ours = (p: string) => p.endsWith(".json") && [PAIRS, RECORDS].includes(p.slice(0, p.lastIndexOf("/")));
+  const now = new Map<string, string>(); // path → blob, in the commit
+  for (const l of git(["ls-tree", "-r", "-z", "--full-tree", commit, "--", PAIRS, RECORDS]).toString().split("\0")) {
+    const m = /^\d+ blob (\S+)\t(.*)$/s.exec(l);
+    if (m && ours(m[2])) now.set(m[2], m[1]);
+  }
+  // Every deletion on the way to this commit, on every side of a merge; the blob is what stood there last.
+  const last: [string, string][] = [];
+  const raw = git(["log", "-m", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=D", commit, "--", PAIRS, RECORDS]).toString().split("\0");
+  for (let i = 0; i + 1 < raw.length; i++) {
+    const m = /^\s*:\d+ \d+ (\S+) \S+ D$/.exec(raw[i]);
+    if (m && ours(raw[++i]) && !now.has(raw[i])) last.push([raw[i], m[1]]);
+  }
+  const blobs = new Map<string, Row>();
+  const wanted = [...new Set([...now.values(), ...last.map((x) => x[1])])];
+  const out = wanted.length ? git(["cat-file", "--batch"], wanted.join("\n") + "\n") : Buffer.alloc(0);
+  let at = 0;
+  for (const h of wanted) {
+    const end = out.indexOf(10, at), size = Number(/ blob (\d+)$/.exec(out.subarray(at, end).toString())?.[1] ?? NaN);
+    if (!Number.isInteger(size)) throw new Error("The museum's saved history can't be read in full.");
+    try { blobs.set(h, JSON.parse(out.subarray(end + 1, end + 1 + size).toString())); } catch { blobs.set(h, undefined); }
+    at = end + size + 2;
+  }
+  const w = withheld(dir);
+  const add = (to: string[], p: string) => { if (!to.includes(p)) to.push(p); };
+  for (const [p, h] of now) {
+    const r = blobs.get(h);
+    if (p.startsWith(PAIRS)) { if (pairKept(r)) add(w.pairs, p); } else if (r?.visibility === "private") add(w.records, p); else if (heldOff(r)) add(w.heldBack, p);
+  }
+  const gone = [...new Set(last.filter(([p, h]) => { const r = blobs.get(h); return p.startsWith(PAIRS) ? pairKept(r) : !r || r.visibility === "private" || heldOff(r); }).map(([p]) => p))];
+  return { ...w, gone };
+}
+
+export const anyWithheld = (w: Withheld & { gone?: string[] }) => w.pairs.length + w.records.length + w.heldBack.length + (w.gone?.length ?? 0) > 0;
 
 /** Plain words for what would be shared. */
-export function describeWithheld(w: Withheld): string {
+export function describeWithheld(w: Withheld & { gone?: string[] }): string {
   const parts = [w.pairs.length ? `${w.pairs.length} Both Stand entr${w.pairs.length === 1 ? "y" : "ies"} you have not released or that ${w.pairs.length === 1 ? "has" : "have"} a sealed side` : "", w.records.length ? `${w.records.length} record${w.records.length === 1 ? "" : "s"} you marked private` : "", w.heldBack.length ? `${w.heldBack.length} unverified record${w.heldBack.length === 1 ? "" : "s"} kept off the visitor view` : ""].filter(Boolean);
-  return parts.join(" and ");
+  if (w.gone?.length) parts.push(`${w.gone.length} private item${w.gone.length === 1 ? "" : "s"} you merged away, retired or deleted, still in its saved history`);
+  return parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ");
 }
 
 export type Visibility = "public" | "private" | "unknown";

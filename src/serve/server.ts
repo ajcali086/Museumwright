@@ -57,7 +57,7 @@ import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields
 import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
-import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
+import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheldToSend } from "./withheld.ts";
 import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { clearUnfinished } from "../unfinished.ts";
 import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
@@ -1870,11 +1870,11 @@ export function createMuseumServer(opts: ServeOptions) {
               if (!commit) throw new DeskError(409, "Nothing is committed on main yet, so there is nothing to send.");
               const odd = oddFiles(dir); // before anything is read: a pipe would hold the desk for ever
               if (odd.length) throw new DeskError(409, sayRefused({ odd }, "so nothing was sent").join(" "));
-              const held = withheld(dir);
+              const held = withheldToSend(dir, commit);
               if (anyWithheld(held)) {
                 const seen = await (opts.repoVisibility ?? repoVisibility)(remote.repo);
                 const what = describeWithheld(held);
-                if (seen === "public") throw new DeskError(409, `${remote.repo} is a public repository, and this museum holds ${what}. Sending would publish them. Make the repository private on GitHub first, or release or delete those.`);
+                if (seen === "public") throw new DeskError(409, `${remote.repo} is a public repository, and this museum holds ${what}. Sending would publish them. Make the repository private on GitHub first. Deleting something doesn't take it out of the saved history.`);
                 if (seen === "unknown" && b.confirmPrivate !== true) return { ok: false, needsConfirm: true, refusal: `Museumwright can't tell whether ${remote.repo} is private, and this museum holds ${what}. Sending puts them on that repository. Only continue if it is private.` };
               }
               // The visitor view shows every record nobody has decided on, unverified ones and ones that may be sensitive included: the owner decides first.
