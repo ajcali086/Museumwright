@@ -712,7 +712,6 @@ function kindActions(q, slot, open) {
 
 /* ── The collector's desk: upload first, items, chips ───────────── */
 
-const HISTORY_WARNING = "Once an item is shown and pushed to GitHub, the repository's history keeps a copy of its photographs and public details. Hiding it removes it from the site, not from history. Show it?";
 const can = () => S.tier === "owner" || S.tier === "operator";
 const isItem = (r) => r.kind === "object" && Array.isArray(r.source?.bytes_hashes);
 const intakeId = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -814,6 +813,7 @@ function itemCard(r, items) {
   const addBtn = h("button", { type: "button", onclick: () => more.click() }, "Add back or detail photo");
   more.addEventListener("change", () => takeIn([...more.files], { attach: r.id, button: addBtn }));
   const others = items.filter((x) => x.id !== r.id);
+  const slot = h("div");
   return h("article", { class: "card item", "data-item": r.id },
     h("div", { class: "photos" }, r.media.map((m) => h("img", { src: m, alt: "", loading: "lazy" }))),
     h("h3", {}, h("a", { href: `#/item/${r.id}` }, r.subtype ? `${r.id} · ${r.subtype}` : r.id), h("span", { class: `chip ${shown ? "good" : ""}` }, shown ? (r.visibility === "public-no-value" ? "shown, no values" : "shown") : "private draft")),
@@ -836,14 +836,73 @@ function itemCard(r, items) {
         say(x);
         await refresh(false);
       } }, h("option", { value: "" }, "Pair as back of…"), others.map((o) => h("option", { value: o.id }, o.id))) : null,
-      h("select", { "aria-label": "Visibility", onchange: (e) => {
-        if (e.target.value !== "private" && !localStorageGet("mw-warned-history") ) {
-          if (!confirm(HISTORY_WARNING)) { e.target.value = r.visibility ?? "private"; return; }
-          localStorageSet("mw-warned-history", "1");
-        }
-        act("visibility", { id: r.id, visibility: e.target.value });
-      } },
-        [["private", "Private (not on the site)"], ["public", "Show on the site"], ["public-no-value", "Show, no values"]].map(([v, label]) => h("option", { value: v, selected: v === (r.visibility ?? "private") }, label)))));
+      ...visibilityButtons(r, act, slot)),
+    slot);
+}
+
+/** Who sees a shown item, and what can't be taken back: said every time something is about to be shown. */
+const whoSees = (many) => `${APP && !APP.phone ? `The site shows ${many ? "them" : "it"} at once, and anyone on this Wi-Fi can see ${many ? "them" : "it"} whenever phone access is on.` : `Anyone on this Wi-Fi can see ${many ? "them" : "it"} as soon as you show ${many ? "them" : "it"}.`} Once you send to GitHub, its history keeps a copy even if you hide ${many ? "them" : "it"} later.`;
+
+/** Showing an item always takes two steps: the button opens what will be public, and only "Show it" there shows it. Hiding is one. */
+function visibilityButtons(r, act, slot) {
+  const now = r.visibility ?? "private";
+  const set = (visibility) => act("visibility", { id: r.id, visibility });
+  const ask = (e) => {
+    const from = e.currentTarget;
+    const type = S.pack?.types?.[r.subtype ?? Object.keys(S.pack?.types ?? {})[0]];
+    const details = [["Title", r.title], ["Caption", r.caption], ["Description of the photograph", r.alt], ["Credit", r.credit], ["Rights holder", r.rights_holder === "unknown" ? "" : r.rights_holder], ...Object.entries(r.fields ?? {}).filter(([k]) => !type?.fields?.[k]?.private)].filter(([, v]) => v !== undefined && v !== null && v !== "");
+    // What the build publishes for a shown item: every field the check lets one have (structure/scripts/lib/validate.ts). An item holds no passages: the words read off its photographs are sealed.
+    const made = ["model", "tool", "extracted_at", "input_hash", "bytes_hashes"]; // said in one line below, not as raw codes
+    for (const n of r.notes ?? []) details.push(["Note", n.note]);
+    for (const [k, v] of Object.entries(r.source ?? {})) if (v !== "" && v !== null && v !== undefined && !made.includes(k)) details.push([`Where it came from, ${k.replaceAll("_", " ")}`, v]);
+    const names = (S.entities ?? []).filter((e) => (e.anchors ?? []).some((a) => String(a).split("#")[0] === r.id)).map((e) => e.label);
+    if (names.length) details.push(["Names linked to it", names.join(", ")]);
+    const photos = (r.media ?? []).length;
+    const close = () => { slot.replaceChildren(); from.focus(); };
+    const panel = h("section", { class: "card", "data-show": r.id, tabindex: "-1", "aria-label": `Show ${r.id} on the site` },
+      h("h4", {}, `Show ${r.id} on the site?`),
+      h("p", {}, "These will be public:"),
+      h("ul", {}, h("li", {}, `${photos} photograph${photos === 1 ? "" : "s"}`), ...details.map(([k, v]) => h("li", {}, `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)),
+        made.some((k) => r.source?.[k]) ? h("li", {}, "When and with what tool it was added, and its file's fingerprint") : null,
+        h("li", {}, "Any claims, links and disagreements that cite it")),
+      h("p", { class: "warn" }, whoSees(false)),
+      h("div", { class: "actions" },
+        h("button", { type: "button", class: "primary", onclick: () => set("public") }, "Show it"),
+        now === "public-no-value" ? null : h("button", { type: "button", onclick: () => set("public-no-value") }, "Show it, no values"),
+        h("button", { type: "button", onclick: close }, "Cancel")));
+    slot.replaceChildren(panel);
+    panel.focus();
+  };
+  return now === "private"
+    ? [h("button", { type: "button", onclick: ask }, "Show on the site…")]
+    : [h("button", { type: "button", onclick: () => set("private") }, "Hide from the site"),
+       now === "public" ? h("button", { type: "button", onclick: () => set("public-no-value") }, "Show no values") : h("button", { type: "button", onclick: ask }, "Show values too…")];
+}
+
+/** Letting a way in see the private records takes the owner's passcode, after saying how many it opens. Taking it back is one click. */
+function privateShare(tier, label, on) {
+  const slot = h("div");
+  const send = async (body) => {
+    const r = await call("register-private-share", { tier, ...body });
+    say(r.ok === false ? r : { ok: true, summary: `${label} ${body.on ? "can now see" : "no longer sees"} your private records.` });
+    return r.ok !== false;
+  };
+  const box = h("input", { type: "checkbox", id: `private-for-${tier}`, checked: on, onchange: async () => {
+    if (!box.checked) { slot.replaceChildren(); if (!(await send({ on: false }))) box.checked = true; return; }
+    box.checked = false; // ticked only once the passcode is in
+    const n = S.records.filter((r) => r.visibility === "private").length;
+    const f = h("form", { class: "card", id: `share-${tier}` },
+      h("p", {}, n ? `Let ${label} see ${n === 1 ? "the 1 record" : `the ${n} records`} you marked private, and any you mark private later?` : `No record is marked private yet. Let ${label} see any you mark private later?`),
+      h("label", { class: "field" }, h("span", {}, "Your passcode, to confirm"), h("input", { type: "password", name: "passcode", required: true, autocomplete: "current-password" })),
+      h("div", { class: "actions" }, h("button", { type: "submit" }, "Let them see"), h("button", { type: "button", onclick: () => { slot.replaceChildren(); box.focus(); } }, "Cancel")));
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (await send({ on: true, passcode: new FormData(f).get("passcode") })) { box.checked = true; slot.replaceChildren(); } else f.reset();
+    });
+    slot.replaceChildren(f);
+    f.querySelector("input").focus();
+  } });
+  return h("div", {}, h("label", { class: "check" }, box, ` ${label} may see them`), slot);
 }
 
 /** The audit log's anchor: one line to keep somewhere this computer can't reach, and a check of the log against one. */
@@ -1594,7 +1653,7 @@ function registerDesk() {
   const shared = S.privateFor ?? {};
   if (S.vault?.tiers?.appraiser === "set") tiers.append(h("p", { class: "warn", id: "old-appraiser" }, "An earlier version let you set an appraiser's passcode. It opens nothing here now, but it still opens any backup or copy made while it was set. Change the key below, make a new backup, and don't give the older ones to anyone."));
   tiers.append(h("h3", {}, "Records you mark private"), h("p", { class: "meta" }, "By default only you see them. Tick a way in to let it see the records you marked private (their photographs, words and values stay sealed from anyone without the key)."),
-    ...[["family", "Family or executor"], ["operator", "Operator"]].map(([tier, label]) => h("label", { class: "check" }, h("input", { type: "checkbox", id: `private-for-${tier}`, checked: shared[tier] === true, onchange: async (e) => { const r = await call("register-private-share", { tier, on: e.target.checked }); say(r.ok === false ? r : { ok: true, summary: `${label} ${e.target.checked ? "can now see" : "no longer sees"} your private records.` }); } }), ` ${label} may see them`)));
+    ...[["family", "Family or executor"], ["operator", "Operator"]].map(([tier, label]) => privateShare(tier, label, shared[tier] === true)));
   out.push(tiers, h("div", { class: "card" }, h("h2", {}, "This desk"), h("p", { class: "meta" }, APP ? (APP.phone ? "Phone access is on, so this desk answers other devices on your Wi-Fi network, and anyone there can reach the sign-in page. You turn it off on the Status page." : "Phone access is off, so this desk answers this computer only. You turn it on from the Status or Phones page.") : "It listens on this computer only. To let a phone in, restart it with  mw desk --host 0.0.0.0  and only on a network you trust.", " It locks itself after 15 minutes idle."),
     h("button", { type: "button", onclick: async () => { await call("lock", {}); S = null; await refresh(); } }, "Lock now"), passcodeForm(), rotateForm()), recoverBox);
   const log = h("div", { class: "card" }, h("h2", {}, "Access log"), h("p", { class: "meta" }, "Who did what, and when. It never records a value."));
@@ -1869,7 +1928,7 @@ function homeDesk() {
     h("h1", {}, S.museum?.title ?? "Home"),
     h("p", { class: "quiet" }, "Where things stand. Nothing here changes anything; each card goes to the screen where you do the work."),
     h("div", { class: "grid2", id: "home-cards" },
-      S.site?.exposure?.undecided?.length ? h("div", { class: "card home-card warn", id: "home-exposure" }, h("h2", {}, "Visitors can see sensitive records nobody has decided on"), h("p", { class: "big-number" }, String(S.site.exposure.undecided.length)), h("p", { class: "meta" }, "verified, may be sensitive, and not marked public or private. Nothing is sent to GitHub until you decide."), h("a", { href: "#/site" }, "Decide on the Site screen")) : null,
+      S.site?.exposure?.undecided?.length ? h("div", { class: "card home-card warn", id: "home-exposure" }, h("h2", {}, "Visitors can see records that may be sensitive"), h("p", { class: "big-number" }, String(S.site.exposure.undecided.length)), h("p", { class: "meta" }, "They are verified and nobody has marked them public or private yet. Nothing is sent to GitHub until you decide."), h("a", { href: "#/site" }, "Decide on the Site screen")) : null,
       card("Waiting for you", waiting, `proposals in the queue${held ? `, and ${held} held back` : ""}`, "#/queue", "Open the queue"),
       card("The check", S.check.ok ? "Passes" : `${S.check.problems.length} problem${S.check.problems.length === 1 ? "" : "s"}`, S.check.ok ? "The files follow the museum's rules. That says nothing about whether the records are true or safe to publish." : "Something in the museum doesn't hold together.", "#/check", "See the check"),
       card("Records", S.records.length, `${S.unanchored.length} name nothing yet`, "#/records", "Open the records"),
@@ -2360,8 +2419,12 @@ function uploadsCard() {
 function exposureCard() {
   const ex = S.site?.exposure;
   if (!ex || (!ex.undecided.length && !ex.heldBack?.length)) return null;
-  const decide = async (ids, visibility, label) => {
-    if (!confirm(`${label} for these ${ids.length} records? They are listed on this screen. You can change any of them later.`)) return;
+  const decide = async (ids, visibility, seen) => {
+    const these = ids.length === 1 ? "this record" : `these ${ids.length} records`, many = ids.length !== 1;
+    const ask = visibility === "private" ? `Keep ${these} off the visitor view? You can show ${many ? "any of them" : "it"} later.`
+      : seen ? `Keep showing ${these} to visitors? ${many ? "They are" : "It is"} on the site now. Once you send to GitHub, its history keeps a copy even if you hide ${many ? "them" : "it"} later.`
+      : `Show ${these} to visitors? ${whoSees(many)}`;
+    if (!confirm(ask)) return;
     const r = await call("visibility-many", { ids, visibility });
     say(r);
     refresh(false);
@@ -2375,14 +2438,14 @@ function exposureCard() {
       h("p", {}, "Visitors see a record only once you verify it or mark it public. Until then it stays out, along with anything that rests only on it."),
       held.filter((x) => x.why.length).length ? h("p", { class: "quiet" }, `${held.filter((x) => x.why.length).length} of them may be sensitive (children, a will, a dog tag, an address, a plate): another reason to look before showing any.`) : null,
       h("details", {}, h("summary", {}, `List all ${held.length}`), h("ul", {}, ...held.map(row))),
-      h("div", { class: "row" }, h("button", { type: "button", onclick: () => decide(heldIds, "private", "Mark private") }, `Mark all ${held.length} private`), h("button", { type: "button", onclick: () => decide(heldIds, "public", "Show") }, "I have looked at all of them: show them"))) : null,
+      h("div", { class: "row" }, h("button", { type: "button", onclick: () => decide(heldIds, "private") }, `Mark all ${held.length} private`), h("button", { type: "button", onclick: () => decide(heldIds, "public") }, "I have looked at all of them: show them"))) : null,
     ids.length ? h("div", { class: "card warn", role: "alert" },
       h("h2", {}, "Verified records that may be sensitive are on the visitor view"),
       h("p", {}, `${ids.length} of the ${ex.publicNow} records visitors can see may be sensitive and none has been marked public or private. Nothing is sent to GitHub until you decide.`),
       h("p", { class: "quiet" }, "“May be sensitive” is only a guess from the words. A record can be sensitive without being listed, so look through the list."),
       h("div", { class: "row" },
-        h("button", { type: "button", class: "primary", onclick: () => decide(ids, "private", "Keep off the visitor view") }, `Keep all ${ids.length} off the visitor view`),
-        h("button", { type: "button", onclick: () => decide(ids, "public", "Show") }, "I have looked at all of them: show them")),
+        h("button", { type: "button", class: "primary", onclick: () => decide(ids, "private") }, `Keep all ${ids.length} off the visitor view`),
+        h("button", { type: "button", onclick: () => decide(ids, "public", true) }, "I have looked at all of them: show them")),
       h("details", { open: true }, h("summary", {}, `${ids.length} that may be sensitive`), h("ul", {}, ...ex.undecided.map(row)))) : null,
   ];
 }

@@ -110,7 +110,7 @@ describe("photographs are sealed at rest", () => {
     // Away from the laptop, IDs go out as handles (Shuck, 2026-12-21): the item is looked for under the one the operator would be sent.
     const H = await handleIn(b, ITEM);
     assert.equal(((await op.req("state")).body.records as { id: string }[]).some((r) => r.id === H || r.id === ITEM), false, "by default the operator doesn't see the owner's private items at all");
-    assert.equal((await c.req("register-private-share", { tier: "operator", on: true })).status, 200);
+    assert.equal((await c.req("register-private-share", { tier: "operator", on: true, passcode: "owner passcode ok" })).status, 200);
     assert.equal((await op.req(`media?path=private/media/${ITEM}.jpg`)).status, 423, "once allowed, the operator still has no key, so no photograph");
     const st = (await op.req("state")).body;
     const item = st.records.find((r: { id: string }) => r.id === H);

@@ -463,3 +463,12 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **An ID run into letters or figures before it** ("xr-0002", "2026r-0002") counts too. Many words end in "r" and take a number, so after two letters or more only a number that starts with nought does. *Accepted cost:* "paper-001" is held until the owner publishes it anyway; "letter-1923" isn't.
 - **A random ID run into a word** ("IMGr" and its eight characters) is found on hand-written pages and in file names as in typed fields, letter for letter (Duet's V2 of this PR). Accepted for 0.1.18, by Duet: a number that doesn't start with nought, run into a word, isn't taken for an ID.
 - **What points at a record that was never given** is left out of the shareable copy too, as on the site (Duet's V2 of #134).
+
+
+- **An ID run into letters before it** ("xr-0002") counts too. Many words end in "r" and take a number, so after two letters or more only a number that starts with nought does. *Accepted cost:* "paper-001" is held until the owner publishes it anyway; "letter-1923" isn't.
+
+## 2026-12-28 (desk review, the privacy fixes)
+
+- **Nothing on the desk opens something private with one click (the designers' review of the desk, sent to Build on Andrew's word: privacy fixes first).** Showing an item was a menu that acted as it changed; it is now a button that lists what will be public and says who sees it at once and what GitHub keeps, every time, and only "Show it" shows it. Hiding stays one click.
+- **Letting the family or the operator see private records takes the owner's passcode,** which the box checks too, after saying how many records it opens. Taking it back takes none.
+- **Showing many at once no longer says they can be changed later without saying what stays:** once sent to GitHub, its history keeps a copy.

@@ -1265,6 +1265,8 @@ export function createMuseumServer(opts: ServeOptions) {
           if (path === "register-private-share") {
             const t = str(b.tier, "the way in");
             if (t !== "family" && t !== "operator") throw new DeskError(400, "Family or operator.");
+            // It opens every private record to that way in, so the owner says so with the passcode; taking it back needs none.
+            if (b.on === true && !desk.isOwnerPasscode(str(b.passcode, "your passcode"))) throw new DeskError(403, "That isn't the owner passcode.");
             desk.write({ ...desk.read(), privateFor: { ...(desk.read().privateFor ?? {}), [t]: b.on === true } });
             logged("private-share", undefined, `${t}:${b.on === true ? "on" : "off"}`);
             return send(res, 200, { ok: true, privateFor: desk.read().privateFor ?? {} });
