@@ -36,7 +36,7 @@ import { DEFAULT_MODEL_URL as DEFAULT_MODEL, reach } from "../propose.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
 import { createServer as createHttps } from "node:https";
-import { auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, ensureMediaKeys, backupFailure, writeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { readVault, olderWayIn, auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, ensureMediaKeys, backupFailure, writeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
 import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
 import { museumIntake, packFor } from "../pack.ts";
@@ -57,7 +57,7 @@ import { planEditField, planKeepContradiction, planKeepDuplicate, planKeepFields
 import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
-import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheld } from "./withheld.ts";
+import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheldToSend } from "./withheld.ts";
 import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { clearUnfinished } from "../unfinished.ts";
 import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
@@ -114,6 +114,7 @@ export function createMuseumServer(opts: ServeOptions) {
   const dir = resolve(opts.museum);
   // A box that was killed mid-commit can leave git's lock behind; nothing of ours is running yet, so an old one goes.
   if (G.isRepo(dir)) G.clearStaleLock(dir);
+  try { if (vaultExists(dir)) readVault(dir); } catch { /* said when it is used; reading it drops an old appraiser's way in */ }
   const desk = new Desk(stateDirFor(dir, opts.state), { idleMs: opts.idleMs });
   // Opaque handles for every session away from the owner's laptop (Shuck, 2026-12-21, 17:36; see handles.ts). The key stays in the
   // box's state folder: never in the museum, a payload, a log or a copy.
@@ -1086,7 +1087,7 @@ export function createMuseumServer(opts: ServeOptions) {
       // A direct id is no way round the owner's choice: a private record's register is as missing to a session that may not open it as an id that was never made.
       if (path === "register" && method === "GET" && hiddenFrom(req, token, tier, q.get("id") ?? "")) throw new DeskError(404, `No item ${q.get("id") ?? ""}.`);
       if (path === "vault" && method === "GET")
-        return send(res, 200, { present: vaultExists(dir), unlocked: !!desk.key(token), tier, tiers: { family: desk.read().tiers?.family ? "set" : "unset", appraiser: desk.read().tiers?.appraiser ? "set" : "unset", operator: desk.read().tiers?.operator ? "set" : "unset" }, bind: bindNote });
+        return send(res, 200, { present: vaultExists(dir), unlocked: !!desk.key(token), tier, tiers: { family: desk.read().tiers?.family ? "set" : "unset", appraiser: desk.read().tiers?.appraiser || olderWayIn(dir) ? "set" : "unset", operator: desk.read().tiers?.operator ? "set" : "unset" }, bind: bindNote });
       if (path === "lock" && method === "POST") {
         pairing.stopFor(token);
         desk.signOut(token);
@@ -1213,6 +1214,7 @@ export function createMuseumServer(opts: ServeOptions) {
             const next = rotateVault(dir, key);
             desk.setKey(token, next);
             desk.dropOthers(token);
+            desk.forgetAppraiser();
             // a pairing window opened before the key changed would hand out a key that no longer opens anything
             pairing.stop();
             tickets.clear();
@@ -1481,7 +1483,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const m = readMuseum(dir);
       return send(res, 200, { ok: true, ...agenda(readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }) });
     }
-    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), !atLaptop(req, token, tier), mayOpenPrivate(req, token, tier), tier === "owner" && !atLaptop(req, token, tier), madeHere.get(token ?? "") ?? new Set(), desk.key(token)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: fromThisComputer(req), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
+    if (path === "state" && method === "GET") return send(res, 200, tier === "appraiser" ? { who, tier, museum: isMuseum(dir) ? { title: readMuseum(dir).museum?.title } : null } : { ...state(who, !!desk.key(token) || !vaultExists(dir), !atLaptop(req, token, tier), mayOpenPrivate(req, token, tier), tier === "owner" && !atLaptop(req, token, tier), madeHere.get(token ?? "") ?? new Set(), desk.key(token)), tier, /* MW-OVS-005: the page can tell a laptop from a phone, and a paired phone from one signed in with the passcode */ device: !!desk.deviceOf(token), here: fromThisComputer(req), pack: packFor(dir), privateFor: tier === "owner" ? desk.read().privateFor ?? {} : undefined, vault: { present: vaultExists(dir), tiers: Object.fromEntries(["family", "appraiser", "operator"].map((t) => [t, desk.read().tiers?.[t as "family"] || (t === "appraiser" && tier === "owner" && olderWayIn(dir)) ? "set" : "not set"])), unlocked: !!desk.key(token), lastBackup: tier === "owner" && vaultExists(dir) ? readAudit(dir).entries.filter((e) => e.action === "backup").at(-1)?.t ?? null : null, ocrHistory: tier === "owner" && vaultExists(dir) && readAudit(dir).entries.some((e) => e.action === "ocr-migrated") } });
     if (path === "media" && method === "GET") {
       // A photograph of an item not shown: sealed on disk, opened here for a session that holds the vault key, and for no one else.
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
@@ -1870,11 +1872,11 @@ export function createMuseumServer(opts: ServeOptions) {
               if (!commit) throw new DeskError(409, "Nothing is committed on main yet, so there is nothing to send.");
               const odd = oddFiles(dir); // before anything is read: a pipe would hold the desk for ever
               if (odd.length) throw new DeskError(409, sayRefused({ odd }, "so nothing was sent").join(" "));
-              const held = withheld(dir);
+              const held = withheldToSend(dir, commit);
               if (anyWithheld(held)) {
                 const seen = await (opts.repoVisibility ?? repoVisibility)(remote.repo);
                 const what = describeWithheld(held);
-                if (seen === "public") throw new DeskError(409, `${remote.repo} is a public repository, and this museum holds ${what}. Sending would publish them. Make the repository private on GitHub first, or release or delete those.`);
+                if (seen === "public") throw new DeskError(409, `${remote.repo} is a public repository, and this museum holds ${what}. Sending would publish them. Make the repository private on GitHub first. Showing or deleting something doesn't take it out of the saved history.`);
                 if (seen === "unknown" && b.confirmPrivate !== true) return { ok: false, needsConfirm: true, refusal: `Museumwright can't tell whether ${remote.repo} is private, and this museum holds ${what}. Sending puts them on that repository. Only continue if it is private.` };
               }
               // The visitor view shows every record nobody has decided on, unverified ones and ones that may be sensitive included: the owner decides first.

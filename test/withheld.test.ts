@@ -92,16 +92,18 @@ describe("what rides the repository and the export", () => {
     assert.ok(git(bare, "rev-parse", "main").trim());
   });
 
-  it("a private repository is sent to without asking, and a museum with nothing private can use a public one", async () => {
+  it("a private repository is sent to without asking, and a public one stays refused once private things are only deleted (MW-OVS-047)", async () => {
     visibility = "private";
     await owner.req("note", { id: "r-0001", note: "one more" });
     assert.equal((await owner.req("sync", { action: "push" })).body.ok, true);
-    // A museum with nothing kept private: remove them, then a public repository is fine.
+    // Deleted is not gone: the saved history a push sends still holds them.
     for (const f of ["unrel", "seal"]) git(dir, "rm", "-q", `src/model/both-stand/${f}.json`);
     git(dir, "rm", "-q", "src/model/records/r-0002.json");
     git(dir, "commit", "-qm", "nothing private");
     visibility = "public";
-    assert.equal((await owner.req("sync", { action: "push" })).body.ok, true, "nothing private, so nothing to protect");
+    const r = await owner.req("sync", { action: "push" });
+    assert.equal(r.status, 409);
+    assert.match(r.body.refusal, /3 items you once kept private, still in its saved history/);
   });
 
   it("the owner's preservation copy is everything; the shareable copy and anyone else's export carry none of it (an export handed on)", async () => {

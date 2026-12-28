@@ -12,7 +12,7 @@
  * The older names stay for scripts: init, batch, serve. Every flag has a
  * default; `mw <command> --help` shows examples first.
  */
-import { anyWithheld, describeWithheld, repoVisibility, withheld } from "./serve/withheld.ts";
+import { anyWithheld, describeWithheld, repoVisibility, withheldToSend } from "./serve/withheld.ts";
 import { describeExposure, exposure } from "./serve/exposure.ts";
 import { ocrAvailable } from "./ocr.ts";
 import { spawnSync } from "node:child_process";
@@ -520,7 +520,7 @@ const COMMANDS: Record<string, Command> = {
         // MW-OVS-007: what the owner keeps private never goes to a public repository.
         const ex = exposure(dir);
         if (ex.undecided.length && !flags["exposure-ok"]) throw new Plain(`${describeExposure(ex)} would reach the visitor view. Nothing was sent.\n  Decide them on the Site screen (keep off, or say you looked), or:  mw sync --exposure-ok`);
-        const w = withheld(dir);
+        const w = withheldToSend(dir, commit);
         if (anyWithheld(w)) await visibility(w);
         // The notes gate beyond the desk (Andrew, 2026-12-21): a hand edit is checked against what is committed and what is sealed before it goes.
         const { describeBreaches } = await import("./notegate.ts");
@@ -534,10 +534,10 @@ const COMMANDS: Record<string, Command> = {
         if (bad.length) throw new Plain(describeBreaches(bad));
         return commit;
       };
-      const visibility = async (w: ReturnType<typeof withheld>) => {
+      const visibility = async (w: ReturnType<typeof withheldToSend>) => {
         const origin = G.git(dir, ["remote", "get-url", "origin"]).out;
         const seen = (process.env.MW_REPO_VISIBILITY_FOR_TESTS as "public" | "private" | "unknown" | undefined) ?? (await repoVisibility(origin));
-        if (seen === "public") throw new Plain(`${origin} is a public repository, and this museum holds ${describeWithheld(w)}. Nothing was sent.\n  Make the repository private, or release or remove those first.`);
+        if (seen === "public") throw new Plain(`${origin} is a public repository, and this museum holds ${describeWithheld(w)}. Nothing was sent.\n  Make the repository private first. Showing or deleting something doesn't take it out of the saved history.`);
         if (seen === "unknown" && !flags["private-ok"]) throw new Plain(`Can't tell whether ${origin} is private, and this museum holds ${describeWithheld(w)}. Nothing was sent.\n  If it is private:  mw sync --private-ok`);
       };
       if (!G.isRepo(dir)) throw new Plain("This museum has no git history yet.\n  Start one:  git init -b main && git add -A && git commit -m \"The museum\"");

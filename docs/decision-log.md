@@ -395,3 +395,18 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **Built, first part (Andrew, 2026-12-26: left out of everything shown; any leak is S1).** A private value kept in a record or the register, and the name and whereabouts of every place, count as a private title does wherever free text and hand-written pages are checked. One with a digit in it is met however it is spaced or punctuated. *Rejected:* a separate check beside the first, which would have to be kept in step on every surface.
 - **Cost, accepted.** A place with an everyday one-word name ("Attic") stops a note that says the word; the owner can publish it anyway, as with a title.
 - **Short numbers too (2026-12-27; Chief's V2 of #130 did not pass at 7beb101; Andrew: fix, then Chief again).** A value with a digit in it is met whatever its length and wherever it is broken up, in both copies of the check. *Cost:* two numbers side by side that happen to spell a private one stop a note as well. *Rejected:* leaving short numbers out to avoid that, as first built; in doubt, it is withheld.
+- **#130 (private places and numbers) merged at cc6a302 as 8fb42a8, tree 58bcbe9, on Andrew's word, which named it.** Head, tree, base and 13 of 13 core checks, macOS included, were verified first; main's tree is the one tested. Andrew relayed the Chief's V2 as passed at that head.
+
+## 2026-12-27 (MW-OVS-047, a public push after a private record is gone)
+
+- **A public repository stays refused once the museum has kept anything private.** A push sends the saved history, which still holds it. Merging it away, retiring, deleting or showing it later lifts nothing, nor does another record taking its file name (Andrew and the Chief, 2026-12-28, after the Chief's V2 of #131 did not pass at ba7b716). The commit that goes is looked at, not only the disk, and so is every version on the way to it. History that can't be read sends nothing.
+- **What counts.** A record marked private in any version, and a Both Stand entry in any version not released or with a sealed side. A record that only waited to be verified counts if it was removed while it waited: nearly every record starts that way.
+- **Changed.** "Release or delete those" was the advice, and a test held that a public repository was fine after deleting. Deleting takes nothing out of the history, so both are corrected.
+- *Rejected:* rewriting the history to take it out (the owner's saved history is never rewritten), and sending only the newest version (the next push would not follow on).
+
+
+## 2026-12-27 (MW-OVS-049 and 050, the appraiser's old passcode)
+
+- **An appraiser's way in from an earlier version is taken out of the vault file** when the box starts or the file is next read, and is left out of backups, restores and a changed key. That there was one is remembered until the key is changed, so the owner is told after a restore as well. The owner's, the family's and the recovery code are untouched. At sign-in it is a wrong guess like any other: the same words, and it counts.
+- **Limits.** A backup or copy made while it was set still opens with it. The desk tells the owner so, and to change the key and make a new backup, until the key is changed.
+- *Rejected:* changing the key without asking (it signs out every phone and seals every photograph again, so the owner picks the moment).
