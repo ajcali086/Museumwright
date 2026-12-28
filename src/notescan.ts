@@ -149,11 +149,11 @@ function newParts(known: string, s: string, words: number): string[] {
  * or punctuation, which ends a word in every reading. A match no longer than `words` that touches an odd character lies inside one of them,
  * so the rest is read once. (The build reads every file of the site; the editor's own is two megabytes with a few hundred such characters.)
  */
-function oddParts(s: string, words: number): string[] {
+function oddParts(s: string, words: number, odd = ODD): string[] {
   const walk = (at: number, step: 1 | -1, stop: number) => wordsAway(s, at, step, stop, words);
   const parts: string[] = [];
   let from = -1, end = 0;
-  for (const m of s.matchAll(ODD)) {
+  for (const m of s.matchAll(odd)) {
     if (from < 0) from = walk(m.index, -1, 0);
     else {
       const reach = walk(end, 1, m.index); // no further than the next odd character, so a text full of them is still walked once
@@ -193,7 +193,7 @@ const distinctive = (w: string, raw: string) => !COMMON.has(w) && (w.length >= 4
 
 /** `shownIds`: every record visitors may see. `hiddenIds`: the ones there are and they may not. `goneIds`: the ones retired. */
 export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[]; goneIds?: string[] };
-export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; shownIds?: Set<string>; hiddenIds?: string[]; random: Set<string> };
+export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; shownIds?: Set<string>; ids: Numbers; random: Set<string> };
 
 const M = 1_000_000_007, B = 131, W = 40;
 let BW = 1;
@@ -217,11 +217,10 @@ function windows(s: string, at: (h: number, i: number) => boolean | void): boole
  * `whole` holds each with nothing between its letters and digits; `starts`, every beginning of one, so a text is read once however many there are.
  */
 type Numbers = { whole: Set<string>; starts: Set<string> };
-function numbersOf(titles: string[]): Numbers {
+const numbersOf = (titles: string[]) => startsOf(titles.map((t) => t.replaceAll(" ", "")).filter((t) => t.length <= 400 && /\d/.test(t)));
+function startsOf(all: string[]): Numbers {
   const whole = new Set<string>(), starts = new Set<string>();
-  for (const t of titles) {
-    const tight = t.replaceAll(" ", "");
-    if (tight.length > 400 || !/\d/.test(tight)) continue;
+  for (const tight of all) {
     whole.add(tight);
     for (let i = 1; i <= tight.length; i++) starts.add(tight.slice(0, i));
   }
@@ -253,59 +252,94 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
     windows(t, (h) => void hashes.add(h));
   }
   const shownIds = hidden.shownIds && new Set(hidden.shownIds.map((x) => x.toLowerCase()));
-  const random = new Set([...(hidden.hiddenIds ?? []), ...(hidden.goneIds ?? [])].map((x) => x.toLowerCase()).filter((x) => /^r-[0-9a-z]{8}$/.test(x) && !shownIds?.has(x)).map((x) => x.replace("-", "")));
+  const kept = [...(hidden.hiddenIds ?? []), ...(hidden.goneIds ?? [])].map((x) => x.toLowerCase()).filter((x) => x && !shownIds?.has(x));
+  const random = new Set(kept.filter((x) => /^r-[0-9a-z]{8}$/.test(x)).map((x) => x.replace("-", "")));
   // Joined with a separator no normalized text holds, so a hash that hits is confirmed within one record's text.
-  return { titles, numbers: numbersOf(titles), runs, hashes, chars: all.join("\u0000"), shownIds, hiddenIds: hidden.hiddenIds, random };
+  return { titles, numbers: numbersOf(titles), runs, hashes, chars: all.join("\u0000"), shownIds, ids: startsOf(kept.map((x) => x.replace(/[^\p{L}\p{N}]/gu, ""))), random };
 }
 
 /**
  * Does a note name a record ID that isn't a shown record's (Andrew, 2026-12-28)? One kept private, one that went and one never given are all
  * held back alike, so nobody learns from the answer which IDs are private. An ID is "r-" and a number of three digits or more, or eight
  * characters of the random alphabet (newid.ts), however it is spaced or punctuated. Two readings (Chief's V2, 2026-12-28):
- *  - What looks like an ID, whoever's it is. A number goes on over the next ones while it is no longer than an ID could be, so "r-0001 2" may be
- *    r-00012; "r-0001, 1912" is a shown ID and a year. Eight characters count after an "r" on its own; run into it, they need a digit, so a
- *    word ("reverends") isn't one. "R. 1912" is somebody's initial, "R. 0002" isn't.
+ *  - What looks like an ID, whoever's it is. Anything that isn't a letter or a digit, however much of it, may stand between the "r" and the
+ *    digits, and between the digits (Chief's V2 of 5171ee6): a list of signs always lacked one. A number goes on over the next ones while it
+ *    is no longer than an ID could be, so "r-0001 2" may be r-00012; "r-0001, 1912" is a shown ID and a year. Eight characters count after an
+ *    "r" on its own; run into it, they need a digit, so a word ("reverends") isn't one. "R. 1912" is somebody's initial, "R. 0002" isn't.
  *  - The random ID of a record kept back or retired, exactly, however it is broken up or run together. Nobody can guess one, so whoever learns
  *    that it is held back had it already.
  */
 const RANDOM = "0-9a-hjkmnp-tv-z", GAP = String.raw`[\p{Pd}\u2212_\s.,:/·•]`;
-const NUMBERED = new RegExp(String.raw`(?<![\p{L}\p{N}])r(?!\.\s+[1-9]\d{0,3}(?!\d))[^\p{L}\p{N}]{0,3}(\d+)((?:${GAP}{1,3}\d+)*)(?![\p{L}\p{N}])`, "gu");
+const NUMBERED = /(\p{N}?)(?<!\p{L})r(?!\.\s+[1-9]\d{0,3}(?!\d))([^\p{L}\p{N}]*)(\d+)((?:[^\p{L}\p{N}]+\d+)*)(?=([\p{L}\p{N}]?))/gu;
 // Looked for from every "r", so one that runs on into the next ID never hides it.
 const RANDOMLY = new RegExp(String.raw`(?<![\p{L}\p{N}])r(?!\.\s)(?=([^\p{L}\p{N}]{0,3})([${RANDOM}](?:${GAP}?[${RANDOM}]){7})(?![\p{L}\p{N}]))`, "gu");
 const DASH = /[\p{Pd}\u2212_]/u;
 /** The longest a number is taken to go on over a gap: records are never counted in the tens of millions, and four digits after an ID are a year. */
 const LONGEST = 7;
-const EXACTLY = /(?<![\p{L}\p{N}])r(?=((?:[^\p{L}\p{N}]{0,3}[0-9a-z]){8})(?![\p{L}\p{N}]))/gu;
-/** Is one of these random IDs in the text, letter for letter? On a page, whose code may hold anything, only where a word begins and ends. */
-function namesRandom(forms: Iterable<string>, random: Set<string>, page: boolean): boolean {
+/** A random ID written as IDs are: a shown one is taken out before numbers are looked for, since it may hold what reads as one ("r-1234abcd"). */
+const WRITTEN = /(?<![\p{L}\p{N}])r[\p{Pd}\u2212_]?([0-9a-z]{8})(?![\p{L}\p{N}])/gu;
+/** Is one of these random IDs in the text, letter for letter, run into other words or not? */
+function namesRandom(forms: Iterable<string>, random: Set<string>): boolean {
   if (!random.size) return false;
   for (const f of forms) {
-    const t = f.toLowerCase();
-    if (page) { for (const [, body] of t.matchAll(EXACTLY)) if (random.has(`r${body.replace(/[^0-9a-z]/g, "")}`)) return true; continue; }
-    const tight = t.replace(/[^\p{L}\p{N}]/gu, "");
+    const tight = f.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
     for (let i = tight.indexOf("r"); i >= 0; i = tight.indexOf("r", i + 1)) if (random.has(tight.slice(i, i + 9))) return true;
   }
   return false;
 }
+/** A sign that is spelled out in letters where signs are read as text (\u2122 is "TM"): to a reader it is a sign, so it may stand between an ID's parts. */
+const signsApart = (s: string) => s.replace(/[^\p{L}\p{N}\0-\u007f]/gu, (c) => (/[\p{L}\p{N}]/u.test(c.normalize("NFKC")) ? " " : c));
+/** Letters without their accents: an ID has none, and one drawn over it changes nothing for a reader. */
+const unmarked = (s: string) => s.normalize("NFKD").replace(/\p{M}+/gu, "");
 /** Every way a text's letters are read for an ID. */
 function idForms(raw: string): Set<string> {
   const s = spelledOut(raw), named = s.replace(/&[a-z][a-z0-9]{1,30};/gi, " "); // a space or a dash spelled by name
   const forms = new Set([bare(s), spaced(s), bare(named)]);
+  // Read these further ways only round what isn't plain ASCII, with more words to each side than an ID has parts.
+  const parts = oddParts(s, 20, /[^\0-\u007f]+/gu).join(" x "), apart = signsApart(parts);
+  if (parts) for (const x of [bare(apart), spaced(apart), bare(parts), spaced(parts)]) forms.add(x).add(unmarked(x));
   for (const x of [...forms]) forms.add(folded(x));
   return forms;
+}
+/**
+ * Does part of a page name a record kept back or retired? A page's code may hold anything ("r-100" is a sum), so there only their own IDs
+ * count, where a word begins and ends. Read from each letter one begins with, no further than the text could still be one of them.
+ */
+function namesKept(raw: string, { ids: { whole, starts } }: NoteIndex): boolean {
+  if (!whole.size) return false;
+  const first = new RegExp(`(?<![\\p{L}\\p{N}])[${[...starts].filter((x) => x.length === 1).join("")}]`, "gu");
+  for (const f of idForms(raw)) {
+    const t = f.toLowerCase();
+    for (const m of t.matchAll(first)) {
+      let run = m[0], i = m.index + 1;
+      for (; i < t.length; i++) {
+        const c = t.charCodeAt(i), own = (c >= 48 && c <= 57) || (c >= 97 && c <= 122);
+        if (!own && (c < 128 || !/[\p{L}\p{N}]/u.test(String.fromCodePoint(t.codePointAt(i)!)))) { if (whole.has(run)) return true; continue; }
+        run += t[i];
+        if (!starts.has(run)) break;
+      }
+      if (i >= t.length && whole.has(run)) return true;
+    }
+  }
+  return false;
 }
 function namesUnshown(raw: string, { shownIds: shown, random }: NoteIndex): boolean {
   if (!shown) return false;
   const forms = idForms(raw);
-  if (namesRandom(forms, random, false)) return true;
+  if (namesRandom(forms, random)) return true;
   for (const f of forms) {
     const t = f.toLowerCase();
-    for (const [, first, rest] of t.matchAll(NUMBERED)) {
+    for (const [, before, gap, first, rest, after] of t.replace(WRITTEN, (all, id) => (shown.has(`r-${id}`) ? "x" : all)).matchAll(NUMBERED)) {
+      // Run into another ID before it, or into letters after it, a dash still makes it an ID.
+      if (before && gap && !DASH.test(gap)) continue;
+      const more = rest.match(/\d+/g) ?? [];
+      if (after && !more.length && !DASH.test(gap)) continue;
       let id = first, met = shown.has(`r-${id}`);
       if (first.length >= 3 && !met) return true;
+      if (after && met) more.pop(); // "r-0001 2nd page"
       // Broken up: read on until it is long enough to be one, and past a shown one while it could still be another.
-      for (const more of rest.match(/\d+/g) ?? []) {
-        id += more;
+      for (const next of more) {
+        id += next;
         if (shown.has(`r-${id}`)) met = true;
         else if (met && id.length <= LONGEST) return true;
       }
@@ -923,7 +957,7 @@ function shownAnyWay(text: string, idx: NoteIndex): boolean {
   const known = spelledOut(text), words = 2 * idx.titles.reduce((n, t) => Math.max(n, t.split(" ").length), W);
   const like = new Map<string, string>();
   // Every reading is looked at where it differs from the text, or from another reading that is itself looked at.
-  return shownTexts(text, 0, like).some((x) => newParts(like.has(x) ? spelledOut(like.get(x)!) : known, spelledOut(x), words).some((part) => mentions(part, idx) || namesRandom(idForms(part), idx.random, true)));
+  return shownTexts(text, 0, like).some((x) => newParts(like.has(x) ? spelledOut(like.get(x)!) : known, spelledOut(x), words).some((part) => mentions(part, idx) || namesKept(part, idx)));
 }
 
 /**
@@ -935,9 +969,7 @@ export function scanFile(name: string, size: number, read: (n?: number) => Uint8
   const start = read(8192);
   if (isMedia(name, start) && (size > SCAN_LIMIT || start.includes(0))) return "clean";
   if (size > SCAN_LIMIT) return "unchecked";
-  // A page is the owner's own, and its code may hold anything ("r-100" is a sum): there, the IDs of the records kept back count, as titles do.
-  const ids = (idx.hiddenIds ?? []).map(normal), all = ids.length ? { ...idx, titles: [...idx.titles, ...ids], numbers: numbersOf([...idx.titles, ...ids]) } : idx;
-  return textsOf(read()).flatMap((t) => [t, ...jsonWords(name, t)]).some((t) => mentions(t, all) || namesRandom(idForms(t), idx.random, true) || shownAnyWay(t, all)) ? "mentions" : "clean";
+  return textsOf(read()).flatMap((t) => [t, ...jsonWords(name, t)]).some((t) => mentions(t, idx) || namesKept(t, idx) || shownAnyWay(t, idx)) ? "mentions" : "clean";
 }
 /** What to say of files too big to check. */
 export const tooBig = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "is" : "are"} over 8 MB, too big to check for something kept private`;

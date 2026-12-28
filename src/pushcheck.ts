@@ -70,7 +70,7 @@ export function pushBreaches(dir: string, commit: string, key?: Buffer, work = c
     if (m) tree.set(m[3], { mode: m[1], hash: m[2] });
   }
   const { links, odd } = committedLinks(dir, tree);
-  const wanted = [...tree].filter(([p, e]) => e.mode.startsWith("100") && (/^(?:src\/model|packs)\//.test(p) || (p.startsWith("public/") && isHandWritten(p.slice(7))))).map(([p]) => p);
+  const wanted = [...tree].filter(([p, e]) => e.mode.startsWith("100") && (/^(?:src\/model|packs)\/|^meta\/tombstones\.json$/.test(p) || (p.startsWith("public/") && isHandWritten(p.slice(7))))).map(([p]) => p);
   mkdirSync(work, { recursive: true, mode: 0o700 });
   const at = mkdtempSync(join(work, "mw-push-"));
   try {

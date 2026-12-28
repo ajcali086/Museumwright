@@ -1,12 +1,14 @@
 /** MW-OVS-048: a note naming any ID that isn't a shown record's is held back, so the answer never says which are private. Data: SYNTHETIC. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { after, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 import { committedHidden, noteIndex, overlaps, rowCleared, scanFile } from "../src/notescan.ts";
-import { committedHiddenIn } from "../src/notegate.ts";
+import { committedHiddenIn, museumIndex } from "../src/notegate.ts";
+import { pushBreaches } from "../src/pushcheck.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
@@ -46,6 +48,69 @@ describe("a record ID in free text", () => {
 
   it("attack: a shown number with the rest of a longer one after it; one never given gets the same answer", () => {
     for (const t of ["r-0001 2", "r-0001-2", "r-0001.2", "r-0001,2", "r-0001/2", "r 0001 2", "r-0001, 2", "r-0001 - 2", "r. 0002", "r. 10002", "r 00 01 2", "r 0 0 0 1 2"]) for (const x of [t, t.replace(/2$/, "3")]) assert.ok(overlaps(says(x), wide), x);
+  });
+
+  // Chief's V2 of 5171ee6 (2026-12-28).
+  it("attack: a number broken up by any punctuation or spacing, however long; one never given gets the same answer", () => {
+    const signs = [" -- ", " \u2014\u2014 ", "    ", ";", "'", "|", " -  ", "\u2019", "\"", "*", "~", "+", "=", "(", ") (", "#", "\\", "\u2026", "\n\n\n\n", " . . . . . . ", "\u3000\u3000\u3000\u3000", "\u2122", " \u24e7 ", "\u0302", "\u0301-", "-".repeat(500)];
+    for (const s of signs) for (const t of [`r${s}0002`, `r-00${s}02`, `r-0${s}002`, `r-0001${s}2`, `r${s}00${s}0${s}2`]) for (const x of [t, t.replace(/2$/, "3")]) assert.ok(overlaps(says(x), wide), JSON.stringify(x.slice(0, 40)));
+    for (const t of ["r-0002a", "r-0002and", "r-00 02a", "0001r-0002", "r-0001r-0002", "r-0001r0002"]) for (const x of [t, t.replace("0002", "0003").replace("02a", "03a")]) assert.ok(overlaps(says(x), wide), x);
+    const digits = [{ ...v, id: "r-1234abcd", title: "One" }, { ...v, id: "r-ab2r1234", title: "Two" }];
+    for (const x of ["r-1234abcd", "r-ab2r1234", "r-1234abcd, r-ab2r1234"]) assert.ok(!overlaps(says(x), noteIndex(committedHidden(digits))), `${x} is a shown one`);
+    const t0 = Date.now();
+    for (const t of ["r".repeat(4e5), "r ".repeat(2e5), `r${"-".repeat(4e5)}`, `r-0${" 0".repeat(2e5)}`, `r-0001${"; 1912".repeat(6e4)}`, "r-1;".repeat(1e5)]) overlaps(t, wide);
+    assert.ok(Date.now() - t0 < 15_000, "read in one pass, however long");
+  });
+
+  it("attack: on a hand-written page, a retired number and a random ID with long gaps", () => {
+    const old = noteIndex(committedHidden(more, { gone: ["r-gegangen", "r-0400", "r-0001"] }));
+    const page = (t: string) => scanFile("a.html", t.length, () => new TextEncoder().encode(t), old);
+    for (const t of ["r-0400", "r 0400", "r -- 04;00", "rgegangen", "r-gega ---- ngen", "r\u21220400", "r\u03020400", "\u0159-0400", "r\u2122gegangen", "r-abcd      efgh"]) assert.equal(page(`<p>See ${t} here.</p>`), "mentions", t);
+    for (const t of ["r-0401", "r-0001"]) assert.equal(page(`<p>See ${t} here.</p>`), "clean", t);
+  });
+
+  it("attack: a retired ID in anything the site publishes is held back by the build and stops a push", () => {
+    const dir = freshMuseum("gone-id"), put = (rel: string, x: unknown) => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), typeof x === "string" ? x : JSON.stringify(x, null, 2) + "\n"); };
+    const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8", stdio: "pipe" });
+    for (const [id, text] of [["r-0001", "Marta Quell was born in 1901."], ["r-0002", "Marta Quell was born in 1902."]]) put(`src/model/records/${id}.json`, { ...v, id, title: `A letter ${id.slice(-1)}`, passages: [{ id: "p1", text }] });
+    put("meta/tombstones.json", [{ id: "r-gegangen", date: "2026-12-28", reason: "twice" }, { id: "r-0400", date: "2026-12-28", reason: "twice" }]);
+    git("init", "-q", "-b", "main");
+    const claim = (n: number) => ({ span: `r-000${n}#p1`, quote: `born in 190${n}`, says: `190${n}` });
+    const rows: Record<string, (t: string) => void> = {
+      record: (t) => put("src/model/records/r-0001.json", { ...v, id: "r-0001", title: "A letter 1", passages: [{ id: "p1", text: "Marta Quell was born in 1901." }], notes: [{ date: "2026-12-28", note: t }] }),
+      entity: (t) => put("src/model/entities/marta-quell.json", { id: "0a1b2c3d", slug: "marta-quell", kind: "person", label: "Marta Quell", aliases: [], anchors: ["r-0001"], notes: [{ date: "2026-12-28", note: t }] }),
+      bothstand: (t) => put("src/model/both-stand/bs-0001.json", { id: "bs-0001", title: "Two years", released: true, claim_a: claim(1), claim_b: claim(2), settled_note: t }),
+      question: (t) => put("src/model/questions/q-0001.json", { id: "q-0001", title: "When?", what_we_know: t }),
+      evidence: (t) => put("src/model/evidence.json", [{ id: "e-0001", record: "r-0001", claim: claim(2), note: t }]),
+    };
+    // The build itself, as a host runs it: the slice it writes, and the pages it finds.
+    const slice = () => execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", `const { publicSlice } = await import(${JSON.stringify(pathToFileURL(join(dir, "scripts/lib/public.ts")).href)}); console.log(JSON.stringify(publicSlice(new URL(${JSON.stringify(pathToFileURL(`${dir}/`).href)}))))`], { encoding: "utf8" });
+    const pushed = () => { git("add", "-A"); git("commit", "-qm", "x", "--allow-empty"); return pushBreaches(dir, git("rev-parse", "HEAD").trim(), undefined, tmp("gone-id-work")); };
+    for (const [kind, write] of Object.entries(rows)) {
+      write("An ordinary remark.");
+      assert.ok(slice().includes("An ordinary remark."), `${kind}: control`);
+      for (const x of ["rgegangen", "r gega ngen", "r-0400"]) {
+        write(`See ${x} here.`);
+        assert.ok(!slice().includes(`See ${x}`), `${kind}: ${x} is not in the site`);
+        assert.ok(pushed().some((p) => p.kind === kind), `${kind}: ${x} stops the push`);
+      }
+      write("An ordinary remark.");
+      assert.deepEqual(pushed(), [], `${kind}: control, a push`);
+    }
+    for (const x of ["rgegangen", "r-0400"]) {
+      put("public/about.html", `<p>See ${x} here.</p>`);
+      const built = run(dir, "scripts/build-public.ts");
+      assert.notEqual(built.code, 0, `a page naming ${x} stops the build`);
+      assert.match(built.out, /public\/about\.html/);
+      assert.ok(pushed().some((p) => p.kind === "page"));
+    }
+    // As it was committed counts too: the list on disk may have lost it since.
+    put("meta/tombstones.json", []);
+    assert.ok(pushBreaches(dir, git("rev-parse", "HEAD").trim(), undefined, tmp("gone-id-work2")).some((p) => p.kind === "page"));
+    // A list that can't be read never counts as an empty one.
+    put("meta/tombstones.json", "{ not a list");
+    assert.throws(() => slice());
+    assert.throws(() => museumIndex(dir));
   });
 
   it("attack: on a hand-written page, a private random ID run together or broken up", () => {

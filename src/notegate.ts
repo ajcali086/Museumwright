@@ -10,7 +10,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { join } from "node:path";
 import { readState } from "./faces.ts";
 import { STRUCTURE } from "./init.ts";
-import { committedHidden, joinHidden, noteIndex, rowCleared, scanFile, SCAN_LIMIT, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
+import { committedHidden, hiddenEntry, joinHidden, noteIndex, overlaps, rowCleared, scanFile, SCAN_LIMIT, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
 import { readOcr } from "./ocrstore.ts";
 import { packFor } from "./pack.ts";
 import { checkPublic, sayRefused } from "./publicfiles.ts";
@@ -58,7 +58,13 @@ export function sealedHidden(dir: string, key: Buffer | undefined): HiddenText {
 }
 
 /** The IDs retired in this museum. */
-const retired = (dir: string) => { const t = json<unknown>(dir, "meta/tombstones.json", []); return Array.isArray(t) ? t.map((x) => String((x as { id?: unknown } | null)?.id ?? "")) : []; };
+function retired(dir: string): string[] {
+  const at = join(dir, "meta/tombstones.json");
+  let list: unknown = [];
+  if (existsSync(at)) try { list = JSON.parse(readFileSync(at, "utf8")); } catch { list = undefined; }
+  if (!Array.isArray(list)) throw new Error("The list of retired IDs (meta/tombstones.json) can't be read, so nothing can be checked against it.");
+  return list.map((x) => String((x as { id?: unknown } | null)?.id ?? ""));
+}
 /** What is committed in a museum-shaped folder, as hidden text. */
 export const committedHiddenIn = (dir: string, shown?: string): HiddenText =>
   committedHidden(folder(dir, "src/model/records").map((r) => (shown !== undefined && String(r.id) === shown ? { ...r, visibility: "public" } : r)), { bothStand: folder(dir, "src/model/both-stand").filter((b) => shown === undefined || String(b.id) !== shown), secret: secretFields(dir), gone: retired(dir) });
@@ -103,13 +109,23 @@ export function scanMuseumFile(root: string, rel: string, idx: NoteIndex): "clea
 }
 
 /** Something that would be published and isn't cleared: named by the owner's own record, question, evidence link or page, never by what it matched. */
-export type Breach = { kind: "record" | "question" | "evidence" | "page"; id: string; unchecked?: true; link?: true; odd?: true; changed?: true; saved?: true };
+export type Breach = { kind: "record" | "question" | "evidence" | "bothstand" | "entity" | "page"; id: string; unchecked?: true; link?: true; odd?: true; changed?: true; saved?: true };
 export function breaches(dir: string, idx: NoteIndex): Breach[] {
   const records = folder(dir, "src/model/records");
   const out: Breach[] = [];
   for (const r of records) if (!visitorHidden(r) && !rowCleared("record", r, idx)) out.push({ kind: "record", id: String(r.id) });
   for (const q of folder(dir, "src/model/questions")) if (!rowCleared("question", q, idx)) out.push({ kind: "question", id: String(q.id) });
   for (const e of json<Record<string, unknown>[]>(dir, "src/model/evidence.json", [])) if (!rowCleared("evidence", e, idx)) out.push({ kind: "evidence", id: String(e.id) });
+  // What the build publishes of these two is judged there without the key, so whoever holds it looks here (Chief's V2, 2026-12-28).
+  const away = new Set(records.filter(visitorHidden).map((r) => String(r.id)));
+  const rests = (span: unknown) => { const s = String(span ?? ""); return away.has(s.startsWith("plate:") ? s.slice(6) : s.split("#")[0]); };
+  for (const b of folder(dir, "src/model/both-stand"))
+    if (!hiddenEntry(b) && ![b.claim_a, b.claim_b].some((x) => rests((x as { span?: unknown } | undefined)?.span)) && typeof b.settled_note === "string" && overlaps(b.settled_note, idx) && !rowCleared("bothstand", b, idx)) out.push({ kind: "bothstand", id: String(b.id) });
+  for (const e of folder(dir, "src/model/entities")) {
+    const anchors = Array.isArray(e.anchors) ? e.anchors : [];
+    if (anchors.length && anchors.every(rests)) continue;
+    if (Array.isArray(e.notes) && e.notes.some((n) => typeof (n as { note?: unknown } | null)?.note === "string" && overlaps((n as { note: string }).note, idx))) out.push({ kind: "entity", id: String(e.slug ?? e.id) });
+  }
   const c = checkPublic(dir, idx, "refused", fromTemplate);
   const page = (ids: string[], why: Partial<Breach> = {}) => out.push(...ids.map((id) => ({ kind: "page" as const, id, ...why })));
   page(c.links, { link: true }); page(c.odd, { odd: true }); page(c.changed, { changed: true }); page(c.big, { unchecked: true }); page(c.mentions);
@@ -118,7 +134,7 @@ export function breaches(dir: string, idx: NoteIndex): Breach[] {
 
 /** The refusal for a push: what is the owner's to fix, never what it matched. */
 const describeMentions = (b: Breach[]) =>
-  `Something that would be published mentions something kept private, or a record that isn't shown, so nothing was sent: ${b.slice(0, 12).map((x) => (x.kind === "page" ? `the page ${x.id}` : `${x.kind === "record" ? "the notes of" : x.kind === "question" ? "the question" : "the evidence link"} ${x.id}`)).join(", ")}${b.length > 12 ? `, and ${b.length - 12} more` : ""}. Edit them, or keep those records private; a note can also be published anyway from its record on the desk, by the owner at the laptop.`;
+  `Something that would be published mentions something kept private, or a record that isn't shown, so nothing was sent: ${b.slice(0, 12).map((x) => (x.kind === "page" ? `the page ${x.id}` : `${x.kind === "record" ? "the notes of" : x.kind === "question" ? "the question" : x.kind === "bothstand" ? "the note that settles" : x.kind === "entity" ? "the notes of the entity" : "the evidence link"} ${x.id}`)).join(", ")}${b.length > 12 ? `, and ${b.length - 12} more` : ""}. Edit them, or keep those records private; a note can also be published anyway from its record on the desk, by the owner at the laptop.`;
 export function describeBreaches(b: Breach[]): string {
   const ids = (k: "link" | "odd" | "changed" | "unchecked") => b.filter((x) => x[k]).map((x) => x.id);
   const rest = b.filter((x) => !x.unchecked && !x.link && !x.odd && !x.changed);

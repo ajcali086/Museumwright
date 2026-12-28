@@ -427,11 +427,12 @@ export const checks: Check[] = [
     name: "the public slice has no path to the queue: it reads only its own folders, and carries no proposal",
     run: (m, base) => {
       const listed = [...PUBLIC_FOLDERS, ...PUBLIC_FILES].join(" ");
+      // The one thing it reads beyond its list is the IDs retired, once, to hold back what names one (Chief's V2, 2026-12-28).
       const source = readFileSync(new URL("scripts/lib/public.ts", base), "utf8");
       const slice = JSON.stringify(publicSlice(base));
       return [
         ...fail(!/corrections|meta\//.test(listed), "scripts/lib/public.ts: lists the queue or meta/"),
-        ...fail(!/src\/data|meta\/|model\.ts|validate\.ts/.test(source.replace(/^\s*(\*|\/\/).*$/gm, "")), "scripts/lib/public.ts: reaches beyond its list"),
+        ...fail(!/src\/data|meta\/|model\.ts|validate\.ts/.test(source.replace(/^\s*(\*|\/\/).*$/gm, "").replace('readJson<unknown>(base, "meta/tombstones.json", [])', "")), "scripts/lib/public.ts: reaches beyond its list"),
         ...m.corrections.flatMap((c) => fail(!slice.includes(`"${c.id}"`), `${c.id}: in the public slice`)),
       ];
     },
