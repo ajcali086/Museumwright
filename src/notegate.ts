@@ -3,7 +3,7 @@
  * key is held, so a hand edit made outside the desk is caught before anything reaches the host. The rule itself is `notescan.ts`.
  *
  * Sealed words, for whoever holds the key: the words read off every item's photographs (OCR), the names of the people in photographs
- * (face matches), the sealed Both Stand entries (face readings among them), and the private register's values. Names and register
+ * (face matches), the places things are kept, the sealed Both Stand entries (face readings among them), and the private register's values. Names and register
  * values count as titles (a distinctive one blocks alone); the rest as text (8 words, 40 characters).
  */
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
@@ -15,7 +15,7 @@ import { readOcr } from "./ocrstore.ts";
 import { packFor } from "./pack.ts";
 import { checkPublic, sayRefused } from "./publicfiles.ts";
 import { readSealedEntries } from "./serve/sealedpairs.ts";
-import { readRegister, registerIds } from "./vault.ts";
+import { readLocations, readRegister, registerIds } from "./vault.ts";
 
 const NONE: HiddenText = { titles: [], texts: [] };
 const folder = (dir: string, rel: string): Record<string, unknown>[] => {
@@ -45,6 +45,8 @@ export function sealedHidden(dir: string, key: Buffer | undefined): HiddenText {
       texts.push(...recordTexts(e as Record<string, unknown>));
     }
   } catch { /* no sealed entries */ }
+  // Where things are kept: each place's name and where exactly, wherever they are written (Andrew, 2026-12-26).
+  try { for (const l of readLocations(dir, key)) titles.push(...[l.name, l.detail ?? ""].filter(Boolean)); } catch { /* not this key's */ }
   for (const id of registerIds(dir)) {
     try {
       const reg = readRegister(dir, key, id);
