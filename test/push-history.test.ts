@@ -1,5 +1,5 @@
 /**
- * MW-OVS-047: a push sends the saved history, so a private record that was merged away, retired or deleted still goes with it. A public
+ * MW-OVS-047: a push sends the saved history, so what was once private still goes with it, whatever became of it. A public
  * repository stays refused. Data: SYNTHETIC.
  */
 import assert from "node:assert/strict";
@@ -37,7 +37,7 @@ function museum(name: string) {
 }
 const commit = (dir: string, m = "a change") => { git(dir, "add", "-A"); git(dir, "commit", "-qm", m); return git(dir, "rev-parse", "HEAD").trim(); };
 
-describe("a public push after a private record is gone (MW-OVS-047)", () => {
+describe("a public push after something was private (MW-OVS-047)", () => {
   for (const [how, body] of [["merge", { id: "c-0001", keep: "r-0001" }], ["retire", { id: "r-0002", reason: `A copy of ${WORDS}` }]] as const)
     it(`attack: ${how} it, then push to a public repository, at the desk and on the command line`, async () => {
       const { dir, bare } = museum(`gone-${how}`);
@@ -53,7 +53,7 @@ describe("a public push after a private record is gone (MW-OVS-047)", () => {
       assert.equal((await o.req(how, body)).body.ok, true);
       const r = await push();
       assert.equal(r.status, 409);
-      assert.match(r.body.refusal, /1 private item you merged away, retired or deleted, still in its saved history/);
+      assert.match(r.body.refusal, /1 item you once kept private, still in its saved history/);
       for (const bad of ["Velloran", WORDS, "r-0002"]) assert.ok(!String(r.body.refusal).includes(bad), "the refusal names nothing");
       const cli = spawnSync(process.execPath, ["--experimental-strip-types", MW, "sync"], { cwd: dir, encoding: "utf8", env: { ...process.env, MW_PASSCODE: OWNER, MW_REPO_VISIBILITY_FOR_TESTS: "public" } });
       assert.notEqual(cli.status, 0);
@@ -71,35 +71,87 @@ describe("a public push after a private record is gone (MW-OVS-047)", () => {
     rmSync(join(hand, KEPT));
     assert.deepEqual(count(hand).records, [KEPT], "deleted on disk, and still in the commit that goes");
     commit(hand);
-    assert.deepEqual(count(hand).gone, [KEPT]);
+    assert.deepEqual(count(hand).past, [KEPT]);
     const side = museum("gone-side").dir;
     git(side, "checkout", "-qb", "side");
     rmSync(join(side, KEPT)); commit(side);
     git(side, "checkout", "-q", "main");
     write(side, "src/data/note.json", { a: 1 }); commit(side);
     git(side, "merge", "-q", "--no-edit", "side");
-    assert.deepEqual(count(side).gone, [KEPT]);
+    assert.deepEqual(count(side).past, [KEPT]);
     const odd = museum("gone-odd").dir;
     writeFileSync(join(odd, KEPT), "{ not json"); commit(odd);
     rmSync(join(odd, KEPT)); commit(odd);
-    assert.deepEqual(count(odd).gone, [KEPT]);
+    assert.deepEqual(count(odd).past, [KEPT]);
     const pair = museum("gone-pair").dir;
     write(pair, PAIR, { id: "b-1", title: "Not released", released: false }); commit(pair);
     rmSync(join(pair, PAIR)); commit(pair);
-    assert.deepEqual(count(pair).gone, [PAIR]);
+    assert.deepEqual(count(pair).past, [PAIR]);
   });
 
-  it("control: a record shown by the time it was retired, or put back, doesn't count, and other commits aren't looked at", () => {
-    const { dir } = museum("gone-shown");
+  it("attack: the file name of a private record that is gone is used again, by a record that is shown", () => {
+    for (const between of [true, false]) {
+      const { dir } = museum("gone-reused");
+      if (between) { rmSync(join(dir, KEPT)); commit(dir); }
+      write(dir, KEPT, { ...v, id: "r-0002", kind: "document", title: "Another thing" });
+      assert.deepEqual(withheldToSend(dir, commit(dir)).past, [KEPT], between ? "deleted first" : "written over");
+      rmSync(join(dir, KEPT));
+      assert.deepEqual(withheldToSend(dir, commit(dir)).past, [KEPT], "and then that one goes too");
+    }
+    const waiting = museum("gone-waiting").dir, at = "src/model/records/r-0003.json";
+    const { status: _s, ...unverified } = { ...v, id: "r-0003", kind: "document", title: "A waiting will" };
+    write(waiting, at, { ...unverified, status: "unverified" }); commit(waiting);
+    rmSync(join(waiting, at)); commit(waiting);
+    write(waiting, at, { ...v, id: "r-0003", kind: "document", title: "Another thing" });
+    assert.deepEqual(withheldToSend(waiting, commit(waiting)).past, [at], "one removed while it waited to be verified");
+  });
+
+  it("attack: shown later, or private for one version only, or on a side that came to nothing", () => {
     const { visibility: _v, ...shown } = kept;
-    const first = git(dir, "rev-parse", "HEAD").trim();
-    write(dir, KEPT, shown); commit(dir);
-    rmSync(join(dir, KEPT));
-    const gone = commit(dir);
-    assert.deepEqual(withheldToSend(dir, gone), { pairs: [], records: [], heldBack: [], gone: [] });
-    assert.deepEqual(withheldToSend(dir, first).gone, []);
-    write(dir, KEPT, shown);
-    assert.deepEqual(withheldToSend(dir, commit(dir)).gone, []);
+    const flip = museum("flip-shown").dir;
+    write(flip, KEPT, shown);
+    assert.deepEqual(withheldToSend(flip, commit(flip)).past, [KEPT], "marked private, then shown");
+    rmSync(join(flip, KEPT));
+    assert.deepEqual(withheldToSend(flip, commit(flip)).past, [KEPT], "and retired after that");
+    const once = museum("flip-once").dir, one = "src/model/records/r-0001.json", was = JSON.parse(readFileSync(join(once, one), "utf8"));
+    write(once, one, { ...was, visibility: "private" }); commit(once);
+    write(once, one, was);
+    assert.deepEqual(withheldToSend(once, commit(once)).past, [one]);
+    const pair = museum("flip-pair").dir;
+    write(pair, PAIR, { id: "b-1", title: "Not yet", released: false }); commit(pair);
+    write(pair, PAIR, { id: "b-1", title: "Not yet", released: true });
+    assert.deepEqual(withheldToSend(pair, commit(pair)).past, [PAIR], "a Both Stand entry released later");
+    const side = museum("flip-side").dir, at = "src/model/records/r-0009.json";
+    git(side, "config", "log.showRoot", "false");
+    git(side, "checkout", "-qb", "side");
+    write(side, at, { ...kept, id: "r-0009" }); commit(side);
+    rmSync(join(side, at)); commit(side);
+    git(side, "checkout", "-q", "main");
+    write(side, "src/data/note.json", { a: 1 }); commit(side);
+    git(side, "merge", "-q", "--no-edit", "side");
+    assert.deepEqual(withheldToSend(side, git(side, "rev-parse", "HEAD").trim()).past, [at], "added and deleted on a side, then merged");
+    const root = museum("flip-root").dir;
+    git(root, "config", "log.showRoot", "false");
+    write(root, KEPT, shown);
+    assert.deepEqual(withheldToSend(root, commit(root)).past, [KEPT], "private in the first commit, whatever git is set to show");
+  });
+
+  it("control: nothing ever private, and a record that waited and was then verified, send as before; later commits aren't looked at", () => {
+    const { dir } = museum("never");
+    const clean = join(tmp("never-clean"), "m");
+    mkdirSync(join(clean, "src/model/records"), { recursive: true });
+    git(clean, "init", "-q", "-b", "main");
+    const at = "src/model/records/r-0001.json", row = { ...v, id: "r-0001", kind: "document", title: "A shown letter" };
+    write(clean, at, { ...row, status: "unverified" }); commit(clean);
+    write(clean, at, row);
+    const good = commit(clean);
+    assert.deepEqual(withheldToSend(clean, good), { pairs: [], records: [], heldBack: [], past: [] });
+    rmSync(join(clean, at));
+    assert.deepEqual(withheldToSend(clean, commit(clean)).past, [], "verified by the time it went");
+    write(clean, at, { ...row, visibility: "private" }); commit(clean);
+    write(clean, at, row); commit(clean);
+    assert.deepEqual(withheldToSend(clean, good).past, []);
+    assert.deepEqual(withheldToSend(dir, git(dir, "rev-parse", "HEAD").trim()).past, [], "private now is counted as that, once");
   });
 
   it("attack: history that can't be read sends nothing", () => {

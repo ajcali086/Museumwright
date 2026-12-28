@@ -46,6 +46,8 @@ export type VaultFile = {
   owner_next?: Wrap;
   recovery: Wrap;
   tiers: Partial<Record<(typeof KEYED_TIERS)[number], Wrap>>;
+  /** An earlier version's appraiser had a way in under this key: copies made then still open with it. */
+  older_way_in?: true;
   /** Photographs are sealed to this public key, so anyone at the desk can add one; only the vault key opens them. */
   media?: { pub: string; priv: Sealed };
 };
@@ -134,20 +136,25 @@ export const readVault = (dir: string): VaultFile => {
     throw new VaultError("The vault file can't be read.");
   }
   if (!v.tiers?.appraiser) return v;
-  // The appraiser's way in is off, so its wrap of the key goes too: with it, an old passcode opened everything from a copy of this file.
-  const { appraiser: _gone, ...tiers } = v.tiers;
-  v = { ...v, tiers };
+  v = withoutAppraiser(v);
   try { writeVault(dir, v); } catch { /* a folder that can't be written: gone from what is read and backed up, and tried again next time */ }
   return v;
 };
+/**
+ * The appraiser's way in is off, so its wrap of the key goes too: with it, an old passcode opened everything from a copy of this file. That
+ * there was one is kept until the key is changed, so the owner can be told that older copies still open, after a restore as well.
+ */
+function withoutAppraiser(v: VaultFile): VaultFile {
+  const { appraiser: _gone, ...tiers } = v.tiers;
+  return { ...v, tiers, older_way_in: true };
+}
 /** The vault file as it goes into a backup. */
 const vaultToKeep = (dir: string) => Buffer.from(JSON.stringify(readVault(dir), null, 2) + "\n");
 /** The vault file out of a backup, without an appraiser's way in that an earlier version put there. */
 function vaultFromBackup(bytes: Buffer): Buffer {
   const v = JSON.parse(bytes.toString()) as VaultFile;
   if (!v.tiers?.appraiser) return bytes;
-  const { appraiser: _gone, ...tiers } = v.tiers;
-  return Buffer.from(JSON.stringify({ ...v, tiers }, null, 2) + "\n");
+  return Buffer.from(JSON.stringify(withoutAppraiser(v), null, 2) + "\n");
 }
 export const writeAtomic = (path: string, data: string | Uint8Array) => {
   mkdirSync(dirname(path), { recursive: true });
@@ -207,6 +214,8 @@ export const unlockTier = (dir: string, tier: (typeof KEYED_TIERS)[number], pass
   const v = readVault(dir);
   return unwrap(`tier:${tier}`, passcode, v.kdf, v.tiers[tier]);
 };
+/** Copies of this vault made earlier may still open with an old appraiser's passcode. */
+export const olderWayIn = (dir: string): boolean => { try { return vaultExists(dir) && !!readVault(dir).older_way_in; } catch { return false; } };
 export const tierHasKey = (dir: string, tier: string) => vaultExists(dir) && !!readVault(dir).tiers[tier as (typeof KEYED_TIERS)[number]];
 
 /** The owner, holding the key, lets another tier in with a passcode of its own. */
@@ -953,6 +962,7 @@ export function rotateVault(dir: string, oldKey: Buffer, opts: { stopAfter?: "st
     tiers: Object.fromEntries(Object.entries(v.tiers).map(([t, w]) => [t, rewrap(`tier:${t}`, v.kdf, w!, key)])),
     media,
   };
+  delete nv.older_way_in;
   if (v.owner_next) nv.owner_next = rewrap("owner", v.kdf, v.owner_next, key);
   put("private/vault.json", JSON.stringify(nv, null, 2) + "\n");
   if (opts.stopAfter === "staged") throw new VaultError("interrupted (test)");

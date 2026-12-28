@@ -103,7 +103,7 @@ describe("what rides the repository and the export", () => {
     visibility = "public";
     const r = await owner.req("sync", { action: "push" });
     assert.equal(r.status, 409);
-    assert.match(r.body.refusal, /3 private items you merged away, retired or deleted, still in its saved history/);
+    assert.match(r.body.refusal, /3 items you once kept private, still in its saved history/);
   });
 
   it("the owner's preservation copy is everything; the shareable copy and anyone else's export carry none of it (an export handed on)", async () => {

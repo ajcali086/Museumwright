@@ -537,7 +537,7 @@ const COMMANDS: Record<string, Command> = {
       const visibility = async (w: ReturnType<typeof withheldToSend>) => {
         const origin = G.git(dir, ["remote", "get-url", "origin"]).out;
         const seen = (process.env.MW_REPO_VISIBILITY_FOR_TESTS as "public" | "private" | "unknown" | undefined) ?? (await repoVisibility(origin));
-        if (seen === "public") throw new Plain(`${origin} is a public repository, and this museum holds ${describeWithheld(w)}. Nothing was sent.\n  Make the repository private first. Deleting something doesn't take it out of the saved history.`);
+        if (seen === "public") throw new Plain(`${origin} is a public repository, and this museum holds ${describeWithheld(w)}. Nothing was sent.\n  Make the repository private first. Showing or deleting something doesn't take it out of the saved history.`);
         if (seen === "unknown" && !flags["private-ok"]) throw new Plain(`Can't tell whether ${origin} is private, and this museum holds ${describeWithheld(w)}. Nothing was sent.\n  If it is private:  mw sync --private-ok`);
       };
       if (!G.isRepo(dir)) throw new Plain("This museum has no git history yet.\n  Start one:  git init -b main && git add -A && git commit -m \"The museum\"");

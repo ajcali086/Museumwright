@@ -35,27 +35,33 @@ export function withheld(dir: string): Withheld {
 }
 
 /**
- * What a push of this commit would carry (MW-OVS-047): what is kept private now, on disk or in the commit, and what was kept private when it
- * was merged away, retired or deleted. That is gone from the museum, but a push sends the saved history too, and it is all still there.
- * One the owner had shown by then doesn't count. If the history can't be read this throws, and nothing is sent.
+ * What a push of this commit would carry (MW-OVS-047): what is kept private now, on disk or in the commit, and what ever was in the saved
+ * history, which goes with it. Showing something later, or deleting it, or giving its file name to something else, takes nothing out of the
+ * history, so none of them lifts this (Andrew, 2026-12-28). A record that only waited to be verified counts if it went while it waited.
+ * If the history can't be read this throws, and nothing is sent.
  */
-export function withheldToSend(dir: string, commit: string): Withheld & { gone: string[] } {
-  const git = (args: string[], input?: string) => execFileSync("git", args, { cwd: dir, input, maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "pipe"] });
+export function withheldToSend(dir: string, commit: string): Withheld & { past: string[] } {
+  // The owner's own git settings, and any replaced commits, must not change what is seen here.
+  const git = (args: string[], input?: string) => execFileSync("git", ["--no-replace-objects", "-c", "log.showRoot=true", "-c", "diff.relative=false", ...args], { cwd: dir, input, maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "pipe"] });
   const ours = (p: string) => p.endsWith(".json") && [PAIRS, RECORDS].includes(p.slice(0, p.lastIndexOf("/")));
   const now = new Map<string, string>(); // path → blob, in the commit
   for (const l of git(["ls-tree", "-r", "-z", "--full-tree", commit, "--", PAIRS, RECORDS]).toString().split("\0")) {
     const m = /^\d+ blob (\S+)\t(.*)$/s.exec(l);
     if (m && ours(m[2])) now.set(m[2], m[1]);
   }
-  // Every deletion on the way to this commit, on every side of a merge; the blob is what stood there last.
-  const last: [string, string][] = [];
-  const raw = git(["log", "-m", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=D", commit, "--", PAIRS, RECORDS]).toString().split("\0");
+  // Every version of every file on the way to this commit, on every side of every merge (without --full-history git leaves out a side that came to nothing).
+  const versions: [path: string, blob: string, deleted: boolean][] = [];
+  const raw = git(["log", "--full-history", "-m", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", commit, "--", PAIRS, RECORDS]).toString().split("\0");
   for (let i = 0; i + 1 < raw.length; i++) {
-    const m = /^\s*:\d+ \d+ (\S+) \S+ D$/.exec(raw[i]);
-    if (m && ours(raw[++i]) && !now.has(raw[i])) last.push([raw[i], m[1]]);
+    const m = /^\s*:(\d+) (\d+) (\S+) (\S+) ([A-Z])\d*$/.exec(raw[i]);
+    if (!m) { if (raw[i].trim()) throw new Error("The museum's saved history can't be read in full."); continue; }
+    const p = raw[++i];
+    if (!ours(p)) continue;
+    if (m[1] !== "000000") versions.push([p, m[3], m[5] === "D"]);
+    if (m[2] !== "000000") versions.push([p, m[4], false]);
   }
   const blobs = new Map<string, Row>();
-  const wanted = [...new Set([...now.values(), ...last.map((x) => x[1])])];
+  const wanted = [...new Set([...now.values(), ...versions.map((x) => x[1])])];
   const out = wanted.length ? git(["cat-file", "--batch"], wanted.join("\n") + "\n") : Buffer.alloc(0);
   let at = 0;
   for (const h of wanted) {
@@ -70,16 +76,20 @@ export function withheldToSend(dir: string, commit: string): Withheld & { gone: 
     const r = blobs.get(h);
     if (p.startsWith(PAIRS)) { if (pairKept(r)) add(w.pairs, p); } else if (r?.visibility === "private") add(w.records, p); else if (heldOff(r)) add(w.heldBack, p);
   }
-  const gone = [...new Set(last.filter(([p, h]) => { const r = blobs.get(h); return p.startsWith(PAIRS) ? pairKept(r) : !r || r.visibility === "private" || heldOff(r); }).map(([p]) => p))];
-  return { ...w, gone };
+  const kept = new Set([...w.pairs, ...w.records]), past = new Set<string>();
+  for (const [p, h, deleted] of versions) {
+    const r = blobs.get(h);
+    if (!kept.has(p) && (p.startsWith(PAIRS) ? pairKept(r) : !r || r.visibility === "private" || (deleted && heldOff(r)))) past.add(p);
+  }
+  return { ...w, past: [...past] };
 }
 
-export const anyWithheld = (w: Withheld & { gone?: string[] }) => w.pairs.length + w.records.length + w.heldBack.length + (w.gone?.length ?? 0) > 0;
+export const anyWithheld = (w: Withheld & { past?: string[] }) => w.pairs.length + w.records.length + w.heldBack.length + (w.past?.length ?? 0) > 0;
 
 /** Plain words for what would be shared. */
-export function describeWithheld(w: Withheld & { gone?: string[] }): string {
+export function describeWithheld(w: Withheld & { past?: string[] }): string {
   const parts = [w.pairs.length ? `${w.pairs.length} Both Stand entr${w.pairs.length === 1 ? "y" : "ies"} you have not released or that ${w.pairs.length === 1 ? "has" : "have"} a sealed side` : "", w.records.length ? `${w.records.length} record${w.records.length === 1 ? "" : "s"} you marked private` : "", w.heldBack.length ? `${w.heldBack.length} unverified record${w.heldBack.length === 1 ? "" : "s"} kept off the visitor view` : ""].filter(Boolean);
-  if (w.gone?.length) parts.push(`${w.gone.length} private item${w.gone.length === 1 ? "" : "s"} you merged away, retired or deleted, still in its saved history`);
+  if (w.past?.length) parts.push(`${w.past.length} item${w.past.length === 1 ? "" : "s"} you once kept private, still in its saved history`);
   return parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ");
 }
 

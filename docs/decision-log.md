@@ -399,13 +399,14 @@ Verification scope: Linux harness only, built public output scanned for a plante
 
 ## 2026-12-27 (MW-OVS-047, a public push after a private record is gone)
 
-- **A public repository stays refused once something private was merged away, retired or deleted.** A push sends the saved history, which still holds it. Records and Both Stand entries count by how they stood when they went: one shown by then doesn't. The commit that goes is looked at, not only the disk. History that can't be read sends nothing.
+- **A public repository stays refused once the museum has kept anything private.** A push sends the saved history, which still holds it. Merging it away, retiring, deleting or showing it later lifts nothing, nor does another record taking its file name (Andrew and the Chief, 2026-12-28, after the Chief's V2 of #131 did not pass at ba7b716). The commit that goes is looked at, not only the disk, and so is every version on the way to it. History that can't be read sends nothing.
+- **What counts.** A record marked private in any version, and a Both Stand entry in any version not released or with a sealed side. A record that only waited to be verified counts if it was removed while it waited: nearly every record starts that way.
 - **Changed.** "Release or delete those" was the advice, and a test held that a public repository was fine after deleting. Deleting takes nothing out of the history, so both are corrected.
 - *Rejected:* rewriting the history to take it out (the owner's saved history is never rewritten), and sending only the newest version (the next push would not follow on).
 
 
 ## 2026-12-27 (MW-OVS-049 and 050, the appraiser's old passcode)
 
-- **An appraiser's way in from an earlier version is taken out of the vault file** when the box starts or the file is next read, and is left out of backups, restores and a changed key. The owner's, the family's and the recovery code are untouched. At sign-in it is a wrong guess like any other: the same words, and it counts.
+- **An appraiser's way in from an earlier version is taken out of the vault file** when the box starts or the file is next read, and is left out of backups, restores and a changed key. That there was one is remembered until the key is changed, so the owner is told after a restore as well. The owner's, the family's and the recovery code are untouched. At sign-in it is a wrong guess like any other: the same words, and it counts.
 - **Limits.** A backup or copy made while it was set still opens with it. The desk tells the owner so, and to change the key and make a new backup, until the key is changed.
 - *Rejected:* changing the key without asking (it signs out every phone and seals every photograph again, so the owner picks the moment).

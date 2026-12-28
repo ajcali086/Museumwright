@@ -66,15 +66,22 @@ describe("an appraiser's way in from an earlier version", () => {
     }
   });
 
-  it("attack: a backup an earlier version made is restored, and its appraiser's way in doesn't come back", () => {
+  it("attack: a backup an earlier version made is restored, and its appraiser's way in doesn't come back, and the owner is told", async () => {
     seed();
     const made = makeBackup(dir, unlockOwner(dir, OWNER)), at = "MWBACKUP3\n".length, n = made.readUInt32BE(at), size = Buffer.alloc(4);
     size.writeUInt32BE(Buffer.byteLength(old));
     const earlier = Buffer.concat([made.subarray(0, at), size, Buffer.from(old), made.subarray(at + 4 + n)]);
-    const into = tmp("appr-restored");
+    const into = freshMuseum("appr-restored");
     restoreBackup(earlier, into, { passcode: OWNER });
     assert.ok(!readFileSync(join(into, "private/vault.json"), "utf8").includes("appraiser"));
     shut(into, "restored");
+    const again = await box(into, tmp("appr-state-3")), o = client(again.url);
+    try {
+      assert.equal((await o.req("setup", { code: again.setupCode, passcode: OWNER, name: "Owner" })).status, 200);
+      assert.equal((await o.req("vault")).body.tiers.appraiser, "set", "on a new box, the owner is still told that older copies open");
+      assert.equal((await o.req("vault-rotate", { passcode: OWNER })).status, 200);
+      assert.equal((await o.req("vault")).body.tiers.appraiser, "unset");
+    } finally { again.server.close(); }
     assert.equal(readRegister(into, unlockOwner(into, OWNER), "r-0001").fields.cert_number, "PSA-CERT-554433");
   });
 
