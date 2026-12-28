@@ -16,7 +16,7 @@
  *
  * The refusal never names or quotes the hidden record, its title or the matched text: `overlaps` answers yes or no and nothing else.
  */
-export const NOTE_REFUSAL = "This note mentions something kept private, so this record can't be published yet. Edit the note, or keep this record private.";
+export const NOTE_REFUSAL = "This note mentions something kept private, or a record that isn't shown, so this record can't be published yet. Edit the note, or keep this record private.";
 export const NOTE_OVERRIDE_LABEL = "Publish anyway — I understand this note may reveal private information";
 
 /**

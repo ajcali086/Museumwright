@@ -58,6 +58,7 @@ describe("a record ID in free text", () => {
     const r = await o.req("note", { id: "r-0001", note });
     assert.notEqual(r.body.ok, true);
     assert.ok(!JSON.stringify(r.body).includes("r-0002"), "the refusal doesn't name it");
+    assert.equal(r.body.refusal, "This note mentions something kept private, or a record that isn't shown, so this record can't be published yet. Edit the note, or keep this record private.");
     const never = await o.req("note", { id: "r-0001", note: note.replace("r-0002", "r-9999") });
     assert.deepEqual([never.status, never.body], [r.status, r.body], "one never given gets the same answer");
     const built = () => { const x = run(dir, "scripts/build-public.ts"); assert.equal(x.code, 0, x.out); return readFileSync(join(dir, "public/data/museum.json"), "utf8"); };

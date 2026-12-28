@@ -116,7 +116,7 @@ export function breaches(dir: string, idx: NoteIndex): Breach[] {
 
 /** The refusal for a push: what is the owner's to fix, never what it matched. */
 const describeMentions = (b: Breach[]) =>
-  `Something that would be published mentions something kept private, so nothing was sent: ${b.slice(0, 12).map((x) => (x.kind === "page" ? `the page ${x.id}` : `${x.kind === "record" ? "the notes of" : x.kind === "question" ? "the question" : "the evidence link"} ${x.id}`)).join(", ")}${b.length > 12 ? `, and ${b.length - 12} more` : ""}. Edit them, or keep those records private; a note can also be published anyway from its record on the desk, by the owner at the laptop.`;
+  `Something that would be published mentions something kept private, or a record that isn't shown, so nothing was sent: ${b.slice(0, 12).map((x) => (x.kind === "page" ? `the page ${x.id}` : `${x.kind === "record" ? "the notes of" : x.kind === "question" ? "the question" : "the evidence link"} ${x.id}`)).join(", ")}${b.length > 12 ? `, and ${b.length - 12} more` : ""}. Edit them, or keep those records private; a note can also be published anyway from its record on the desk, by the owner at the laptop.`;
 export function describeBreaches(b: Breach[]): string {
   const ids = (k: "link" | "odd" | "changed" | "unchecked") => b.filter((x) => x[k]).map((x) => x.id);
   const rest = b.filter((x) => !x.unchecked && !x.link && !x.odd && !x.changed);
