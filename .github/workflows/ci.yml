@@ -114,6 +114,36 @@ jobs:
         include:
           - { runner: ubuntu-latest, artifact: museumwright-linux-x64 }
           - { runner: windows-latest, artifact: museumwright-win-x64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: exe
+      - name: Run the packaged smoke test
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          f=$(ls exe/Museumwright-* | grep -v '\.sha256$' | head -1)
+          chmod +x "$f" || true
+          MW_EXE="$PWD/$f" MW_EXE_REPORT="$PWD/exe-report.json" node --experimental-strip-types --no-warnings=ExperimentalWarning --test --test-force-exit --test-concurrency=1 test/exe.test.ts
+          cat exe-report.json
+
+  # On its own for 0.1.18, which is published without waiting for it: GitHub had no Mac free (Andrew, 2026-12-30: "Skip mac test and release").
+  exe-smoke-mac:
+    name: Start the packaged program on ${{ matrix.runner }}
+    needs: exe-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - { runner: macos-latest, artifact: museumwright-mac-arm64 }
     steps:
       - uses: actions/checkout@v4
@@ -172,7 +202,7 @@ jobs:
           {
             echo "## Museumwright $v"
             echo
-            echo "Built from commit \`${GITHUB_SHA::12}\` and started on Windows, macOS and Linux before this release was made. Double-click the file for your computer; nothing to install."
+            echo "Built from commit \`${GITHUB_SHA::12}\` and started on Windows and Linux before this release was made. **The Mac program is built from the same commit, but this release did not wait for it to be started on a Mac.** Double-click the file for your computer; nothing to install."
             echo
             echo "| File | For | SHA-256 |"
             echo "|---|---|---|"
@@ -196,17 +226,42 @@ jobs:
             echo
             echo "A black window opens and stays open while Museumwright runs. Closing it stops the archive (your collection, under Documents, is saved). Use Status → Stop server to stop cleanly."
             echo
+            echo "### Pre-alpha: use test data only"
+            echo "**Known leak, not fixed in this version.** Private details inside a picture, code or a document embedded in a public page aren't caught yet. The same goes for the hidden details of a picture, and for PDFs, Word files and zips, that you put in public/ yourself. They can go out with a push, and embedded ones with a shareable copy too. A photograph in a shareable copy can, rarely, keep hidden text as well. So use made-up test data, and don't push or share a real museum with this version. The fix is planned for 0.1.19."
+            echo
             echo "### An internal checkpoint, not a cleared release"
             echo "- **Not privacy-green.** The independent privacy screen check is still open."
             echo "- **No third-party sensitive identity.** Until privacy is cleared, don't keep anyone else's sensitive identity material in it (ID documents, service numbers, wills, addresses of living people)."
             echo "- **Ergo is unmeasured.** The Ergo base isn't in this build, and no hardware has been measured for it."
             echo "- **Qwen is docs only.** The local AI control plane and model picker are written down in docs/decision-log.md, not built."
             echo
+            echo "### Do these first"
+            echo "1. **Make a backup** before you open your museum in this version, and keep it. An older Museumwright can't open a backup made by this one, so that is your way back."
+            echo "2. **Update the museum's tools** (in Desk, under Both Stand). A museum keeps its own copies of the checks, so without this the published site keeps the old behaviour, and new records are refused."
+            echo "3. **Sign in once as the owner** before anyone adds photographs, so Desk can check the museum's key file."
+            echo "4. **If an appraiser's passcode was ever set,** change the key on the Register page, then make a new backup. Older backups and copies still open with the old passcode."
+            echo
             echo "### New in this build"
-            echo "**What reaches the visitor view.** Unverified records now stay off the visitor view by default (a museum's own scripts get this with Desk, Update the museum's tools; an older museum keeps its old behaviour until then). The Site screen shows records that are unverified or may be sensitive (a child, a will or estate paper, a service number, an address, an ID or phone number) and still undecided, and a push or \`mw sync\` stops until the owner decides them (or says they looked: \`--exposure-ok\`). A public push never carries records held back. **Fixes from independent retests:** links to private records are filtered out for every view that can't open them; a phone can add a back only to an item it photographed itself; sign-in guesses from the network queue under attack; the sync remote and push are the owner's, at the laptop, and a saved token stays with the repository it was saved for; check messages no longer name hidden records. **Backups:** every backup is sealed under its own fresh key (older backups still open). **The Desk:** Queue search, People pages and search, Records selection notes, duplicate and merge labels, plain previews before tools updates, a home exposure card. **Field test:** \`mw field-test\` reads photographs and reports what would queue and what might match, read-only; the queued count now adds up (new names plus field signals; known names are not queued), a year alone is never a match, and \`--labels\` tunes the match levels on a labelled sample with a hold-out. The levels are provisional."
+            echo "**What stays private.** Notes, questions and hand-written pages are checked for anything kept private: titles, words, values, places, and the IDs of records that aren't shown. So is every other word the site publishes: records, people and places, links, evidence and the museum's own details. Such an ID is met in other scripts' figures and with tags in it too. A private record that is merged away or retired stays private. Links and the editor's settings no longer reach what is hidden. Phones and the family no longer learn how many private records there are. An appraiser gets a report of the items the owner picks, and has no passcode. Showing an item lists what will be public and asks every time, and letting the family or an operator see private records takes your passcode. **Nothing lost.** A refused merge, retire or pairing no longer loses photographs, and an undo that can't put everything back says so and changes nothing. A cut-off upload can't pass for a finished one, and two files of one name are both kept. **Backups.** Large museums can be backed up, with progress shown, and the last-backup date moves only once a backup is complete. **Steadier.** The Desk recovers after a forced stop, and a killed check or copy leaves nothing private behind."
+            echo
+            echo "### What will look different"
+            echo "- **A public repository is refused for good** once the museum has kept anything private, because a push sends the saved history too. That includes a Both Stand entry saved before it was released. Private repositories work as before."
+            echo "- **A shown record can come off the published site** if any of its words mention something private or name a record that isn't shown. Edit them, or publish it anyway from the laptop. Text that looks like an ID (\"R-101\", \"paper-001\") counts."
+            echo "- **A museum whose list of retired IDs is missing or can't be read** (meta/tombstones.json) isn't built, pushed or copied until the list is back."
+            echo "- **A photograph that joins an item on the site asks first,** whether you pair a private item into it or add a photograph to it. Before, it was public at once, without a word."
+            echo "- **\"Show it, no values\" now leaves out more:** the grade, the grader, the condition note, and words that give a sum of money or a grade, everyday wording too, with a linked name that gives one. No list of phrases is complete, so read the item over first. Update the museum's tools first. Photographs are published as they are."
+            echo "- **A damaged private file stops everything from being published** (a push, a shareable copy, notes and hand-written pages) until it is restored from a backup. The Desk still opens, and tells the owner what is damaged. The key file (private/vault.json) counts too, also when it is missing."
+            echo "- **A shareable copy holds only what a visitor may see:** the records shown, the photographs they name (as pictures, without their details), your clean pages in public/, and Museumwright's own tools. Your notes, documents and other files stay out. A backup still has everything."
+            echo "- **No copy is made while your private details are locked.** An operator can take one while you are signed in with your passcode."
+            echo "- **Private sums are met however they are said** (\"48k\", \"forty-eight thousand dollars\"), and so are earlier prices, values, the names of who an item came from or went to, and where it is kept. A sum close to a private one is held back too."
+            echo "- **A private price, serial number, seller's name or place in a shown item's title, caption or details** keeps that item off the site until you edit it."
+            echo "- **The key file is checked.** If another museum's is in place, no photograph is taken in and Desk tells you when you sign in. Changing the key now takes private Both Stand entries with it."
+            echo "- **New records get random IDs.** The ones you have are kept."
+            echo "- **A merge or retire still deletes** the private files of the record that goes. The preview says so beforehand. Make a backup first."
+            echo "- **Restore only backups you made yourself.**"
             echo
             echo "### Not yet cleared: privacy"
-            echo "**The independent privacy screen check of this build is still open. This release is not privacy-cleared.** The fixes above are verified in this project's automated tests (Linux, Windows and macOS runners, a test browser) and in earlier independent retests; the latest changes have not been re-checked independently, and none of this has been tried on the owner's real 158 records and 348-card queue or on a real phone."
+            echo "**This release is not privacy-cleared.** The fixes above are verified in this project's automated tests (Linux and Windows runners, a test browser). None of this has been tried on the owner's real museum or on a real phone."
             echo
             echo "### Not in this release"
             echo "The local AI (Qwen) control plane and model picker, the Ergo base, the SD-card and cloud backups, the graph, Vault, search and rename are **designs and rulings in docs/decision-log.md, not built.** Nothing in this build downloads or runs a model by itself; the optional local model is still one the owner starts."
