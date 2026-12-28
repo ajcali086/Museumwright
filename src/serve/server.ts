@@ -60,8 +60,8 @@ import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheldToSend } from "./withheld.ts";
 import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
-import { describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature } from "../notegate.ts";
+import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, WORDS_OVERRIDE_LABEL, WORDS_REFUSAL, overridden, wordsCleared, wordsPrint, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
+import { describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature, secretFields } from "../notegate.ts";
 import { isHandWritten, oddFiles, sayRefused } from "../publicfiles.ts";
 import { checkRoot, clearChecks, commitToSend, pushBreaches } from "../pushcheck.ts";
 import { describeExposure, exposure } from "./exposure.ts";
@@ -393,7 +393,11 @@ export function createMuseumServer(opts: ServeOptions) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
     const full = readMuseum(dir);
     // Records the owner marked private are the owner's: another way in sees them only when the owner has allowed that tier.
-    const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id));
+    // One whose title, text or public details name a record that isn't shown is held back with them, as on the published site.
+    const cleared = limited || !seesPrivate;
+    let idx: ReturnType<typeof museumIndex> | undefined;
+    const noteIdx = () => (idx ??= museumIndex(dir, key));
+    const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private" || !wordsCleared(r as never, noteIdx())).map((r) => r.id));
     // A phone, or the owner's passcode from another device, is told nothing of the private records: not how many there are, not their ids
     // or kinds (Shuck, 2026-12-19: no private count anywhere; the phone count finding, 2026-12-21). The one exception is what this very
     // session photographed, so it can add a back: it knows those already. Stubs are not records: they are listed apart and counted nowhere.
@@ -401,9 +405,6 @@ export function createMuseumServer(opts: ServeOptions) {
     // The notes gate (Shuck, 2026-12-21; scope, Andrew, 17:23 PT): only cleared free text reaches anyone but the owner at the laptop, as on
     // the published site: a record's notes, an entity's notes, a question, an evidence link, a Both Stand entry's history. Judged against
     // what is committed and, when this session holds the key, what is sealed.
-    const cleared = limited || !seesPrivate;
-    let idx: ReturnType<typeof museumIndex> | undefined;
-    const noteIdx = () => (idx ??= museumIndex(dir, key));
     // With a vault and no key (the operator, a phone signed in without the passcode), the sealed words are out of reach, so the gate
     // can't judge: no free text goes at all, only rows with none, or ones the owner overrode for exactly that text (Andrew, 2026-12-21).
     const keyless = cleared && vaultExists(dir) && !key;
@@ -567,23 +568,24 @@ export function createMuseumServer(opts: ServeOptions) {
   function gateRow(kind: Gated, after: Record<string, unknown>, g: Gate): Record<string, unknown> {
     const r = { ...after };
     const o = r.note_override as { notes?: unknown } | undefined;
-    if ((kind === "record" && g.republish) || (o && o.notes !== rowPrint(kind, r))) delete r.note_override;
+    if ((kind === "record" && g.republish) || (o && !overridden(kind, r, secretFields(dir)))) delete r.note_override;
     if (kind === "record" && visitorHidden(r)) return r;
     if (kind === "bothstand" && hiddenEntry(r)) return r;
     // An entry resting on a record visitors never see isn't shown to them either: not gated.
     if (kind === "bothstand" && [r.claim_a, r.claim_b].some((c) => { const id = String((c as { span?: unknown } | undefined)?.span ?? "").split("#")[0].replace(/^plate:/, ""); try { return visitorHidden(JSON.parse(readFileSync(join(dir, "src/model/records", `${id}.json`), "utf8"))); } catch { return false; } })) return r;
-    if (!freeText(kind, r).length) return r;
+    if (!freeText(kind, r).length && kind !== "record") return r;
     if (kind === "evidence") {
       const shownRec = (id: unknown) => { try { return !visitorHidden(JSON.parse(readFileSync(join(dir, "src/model/records", `${String(id ?? "").split("#")[0]}.json`), "utf8"))); } catch { return false; } };
       if (!shownRec(r.record) || !shownRec((r.claim as { span?: unknown } | undefined)?.span)) return r;
     }
     const idx = museumIndex(dir, g.key, kind === "record" || kind === "bothstand" ? String(r.id) : undefined);
-    if (rowCleared(kind, r, idx)) return r;
-    const refusal = kind === "record" ? NOTE_REFUSAL : NOTE_REFUSAL.replace("This note", kind === "question" ? "This question" : kind === "evidence" ? "This evidence note" : "This history note").replace("this record", kind === "question" ? "this question" : kind === "evidence" ? "this evidence link" : "this entry");
-    if (!g.override) throw new DeskError(409, refusal, { noteGate: true, ...(g.atLaptop ? { [kind]: String(r.id), overrideLabel: NOTE_OVERRIDE_LABEL } : {}) });
+    const words = kind === "record" && !wordsCleared(r, idx);
+    if (!words && rowCleared(kind, r, idx)) return r;
+    const refusal = words ? (rowCleared(kind, r, idx) ? WORDS_REFUSAL : WORDS_REFUSAL.replace("This record's title, text or public details mention", "This record's notes, and its title, text or public details, mention")) : kind === "record" ? NOTE_REFUSAL : NOTE_REFUSAL.replace("This note", kind === "question" ? "This question" : kind === "evidence" ? "This evidence note" : "This history note").replace("this record", kind === "question" ? "this question" : kind === "evidence" ? "this evidence link" : "this entry");
+    if (!g.override) throw new DeskError(409, refusal, { noteGate: true, ...(g.atLaptop ? { [kind]: String(r.id), overrideLabel: words ? WORDS_OVERRIDE_LABEL : NOTE_OVERRIDE_LABEL } : {}) });
     if (!g.atLaptop) throw new DeskError(403, "Only the owner, at the laptop, can publish a note like this anyway.");
     if (!g.preview && vaultExists(dir)) audit(dir, { who: g.who, tier: g.tier, action: "note-override", item: String(r.id) });
-    return { ...r, note_override: { notes: rowPrint(kind, r), at: new Date().toISOString() } };
+    return { ...r, note_override: { notes: words ? wordsPrint(r, idx.secret) : rowPrint(kind, r), at: new Date().toISOString() } };
   }
   const gateRecord = (after: Record<string, unknown>, g: Gate) => gateRow("record", after, g);
   /** The gate over a plan: every record, question, Both Stand entry and evidence link it writes (an evidence row only if it changed). */

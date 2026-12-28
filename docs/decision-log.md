@@ -435,3 +435,13 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **How an ID is known.** "r-" and three digits or more, or the eight characters of a random one, whatever its capitals and in its usual spacings. An initial before a year ("J. R. 1912") isn't one. *Accepted cost:* text that looks like an ID, "R-101" say, is held back too.
 - **On hand-written pages,** the IDs of records kept back count, as their titles do. Any other ID-like text there passes: a page's own code may hold it.
 - **A merge's own note** names the record that went, and is given to nobody but the owner, so it doesn't stop a merge.
+
+## 2026-12-28 (PR 133 merged)
+
+- **PR 133 (MW-OVS-048, record IDs in notes) is on main** as b0a3a5b, tree f61f23a, the tree checked 13 of 13 at 51ad1e0. The Chief's V2 of that version passed, and it was merged on Andrew's word.
+
+## 2026-12-28 (record IDs in a record's own words)
+
+- **They are held back as notes are (Andrew, 2026-12-28, after the Chief's V2 of #133; own PR, before 0.1.18).** Its title, caption, alt text, credit, rights holder, passages and the pack's public fields (titles, credits and fields added by Andrew the same day). A record that names there an ID that isn't a shown record's stays off the site, out of the shareable copy and out of the family's and a phone's view, whole, with what rests on it. The desk refuses the words, and a push says which record it is. The owner at the laptop can publish it anyway, for exactly those words and notes. Words a machine read aren't published, so they don't count.
+- **A record held off the site for what it mentions isn't a shown one,** so a record that names it is held back too, and so on along the line. An override ends it.
+- **Accepted cost.** A title, caption or typed-out page with something like an ID in it ("R-101", or a camera's "R0012345") is held back until the owner publishes it anyway. *Rejected:* leaving out only the words, since what is cited from a passage rests on them.

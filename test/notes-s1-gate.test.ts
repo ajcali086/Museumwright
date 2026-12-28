@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, noteIndex, notesCleared, notesPrint, overlaps } from "../src/notescan.ts";
+import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, noteIndex, recordCleared, notesPrint, overlaps } from "../src/notescan.ts";
 import { box, client, type Box, handleIn } from "./admin/box.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
 
@@ -64,9 +64,9 @@ describe("notes S1: the overlap rule, as ruled", () => {
   it("an override holds for exactly the notes it was made for: any edit voids it", () => {
     const notes = [{ date: "2026-12-21", note: "About the Quillfeather letters." }];
     const r = { id: "r-1", notes, note_override: { notes: notesPrint(notes), at: "2026-12-21T00:00:00Z" } };
-    assert.equal(notesCleared(r, idx), true);
-    assert.equal(notesCleared({ ...r, notes: [...notes, { date: "2026-12-22", note: "more" }] }, idx), false);
-    assert.equal(notesCleared({ ...r, notes: [{ date: "2026-12-21", note: "About the Quillfeather letters!" }] }, idx), false);
+    assert.equal(recordCleared(r, idx), true);
+    assert.equal(recordCleared({ ...r, notes: [...notes, { date: "2026-12-22", note: "more" }] }, idx), false);
+    assert.equal(recordCleared({ ...r, notes: [{ date: "2026-12-21", note: "About the Quillfeather letters!" }] }, idx), false);
   });
   it("the museum's copy of the gate is the program's, byte for byte", () => {
     assert.equal(readFileSync(new URL("../structure/scripts/lib/notescan.ts", import.meta.url), "utf8"), readFileSync(new URL("../src/notescan.ts", import.meta.url), "utf8"));

@@ -10,7 +10,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { join } from "node:path";
 import { readState } from "./faces.ts";
 import { STRUCTURE } from "./init.ts";
-import { committedHidden, hiddenEntry, joinHidden, noteIndex, overlaps, rowCleared, scanFile, SCAN_LIMIT, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
+import { committedHidden, hiddenEntry, joinHidden, noteIndex, heldBack, overlaps, recordCleared, rowCleared, scanFile, SCAN_LIMIT, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
 import { readOcr } from "./ocrstore.ts";
 import { packFor } from "./pack.ts";
 import { checkPublic, sayRefused } from "./publicfiles.ts";
@@ -71,7 +71,8 @@ export const committedHiddenIn = (dir: string, shown?: string): HiddenText =>
 
 /** The whole index: what is committed, plus what the key opens. `shown` is a record or Both Stand entry about to be shown, whose own words don't count against it. */
 export function museumIndex(dir: string, key?: Buffer, shown?: string): NoteIndex {
-  return noteIndex(joinHidden(committedHiddenIn(dir, shown), sealedHidden(dir, key)));
+  // A record that stays off the site for what it mentions isn't shown either.
+  return heldBack(folder(dir, "src/model/records"), noteIndex(joinHidden(committedHiddenIn(dir, shown), sealedHidden(dir, key))), shown).idx;
 }
 
 /**
@@ -109,11 +110,11 @@ export function scanMuseumFile(root: string, rel: string, idx: NoteIndex): "clea
 }
 
 /** Something that would be published and isn't cleared: named by the owner's own record, question, evidence link or page, never by what it matched. */
-export type Breach = { kind: "record" | "question" | "evidence" | "bothstand" | "entity" | "page"; id: string; unchecked?: true; link?: true; odd?: true; changed?: true; saved?: true };
+export type Breach = { kind: "record" | "question" | "evidence" | "bothstand" | "entity" | "page"; id: string; unchecked?: true; link?: true; odd?: true; changed?: true; saved?: true; words?: true };
 export function breaches(dir: string, idx: NoteIndex): Breach[] {
   const records = folder(dir, "src/model/records");
   const out: Breach[] = [];
-  for (const r of records) if (!visitorHidden(r) && !rowCleared("record", r, idx)) out.push({ kind: "record", id: String(r.id) });
+  for (const r of records) if (!visitorHidden(r) && !recordCleared(r, idx)) out.push({ kind: "record", id: String(r.id), ...(rowCleared("record", r, idx) ? { words: true as const } : {}) });
   for (const q of folder(dir, "src/model/questions")) if (!rowCleared("question", q, idx)) out.push({ kind: "question", id: String(q.id) });
   for (const e of json<Record<string, unknown>[]>(dir, "src/model/evidence.json", [])) if (!rowCleared("evidence", e, idx)) out.push({ kind: "evidence", id: String(e.id) });
   // What the build publishes of these two is judged there without the key, so whoever holds it looks here (Chief's V2, 2026-12-28).
@@ -134,7 +135,7 @@ export function breaches(dir: string, idx: NoteIndex): Breach[] {
 
 /** The refusal for a push: what is the owner's to fix, never what it matched. */
 const describeMentions = (b: Breach[]) =>
-  `Something that would be published mentions something kept private, or a record that isn't shown, so nothing was sent: ${b.slice(0, 12).map((x) => (x.kind === "page" ? `the page ${x.id}` : `${x.kind === "record" ? "the notes of" : x.kind === "question" ? "the question" : x.kind === "bothstand" ? "the note that settles" : x.kind === "entity" ? "the notes of the entity" : "the evidence link"} ${x.id}`)).join(", ")}${b.length > 12 ? `, and ${b.length - 12} more` : ""}. Edit them, or keep those records private; a note can also be published anyway from its record on the desk, by the owner at the laptop.`;
+  `Something that would be published mentions something kept private, or a record that isn't shown, so nothing was sent: ${b.slice(0, 12).map((x) => (x.kind === "page" ? `the page ${x.id}` : `${x.kind === "record" ? (x.words ? "the title, text or public details of" : "the notes of") : x.kind === "question" ? "the question" : x.kind === "bothstand" ? "the note that settles" : x.kind === "entity" ? "the notes of the entity" : "the evidence link"} ${x.id}`)).join(", ")}${b.length > 12 ? `, and ${b.length - 12} more` : ""}. Edit them, or keep those records private; a note can also be published anyway from its record on the desk, by the owner at the laptop.`;
 export function describeBreaches(b: Breach[]): string {
   const ids = (k: "link" | "odd" | "changed" | "unchecked") => b.filter((x) => x[k]).map((x) => x.id);
   const rest = b.filter((x) => !x.unchecked && !x.link && !x.odd && !x.changed);

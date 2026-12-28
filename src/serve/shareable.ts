@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { clearedFor, joinHidden, lessMerges, noteIndex, overlaps } from "../notescan.ts";
+import { clearedFor, heldBack, joinHidden, lessMerges, noteIndex, overlaps, wordsCleared, type NoteIndex } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
 import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
@@ -169,14 +169,17 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     // The notes gate (Shuck, 2026-12-21; scope, Andrew, 17:23 PT): phones and family get cleared free text only, as visitors do: a record's
     // notes, an entity's notes, a question, an evidence note, a Both Stand entry's history. Judged against what the copy was made from
     // (read here, before the hidden files go) and, when the one asking holds the key, what is sealed.
-    const notes = noteIndex(joinHidden(committedHiddenIn(at), sealedHidden(dir, key)));
+    const committedIdx = noteIndex(joinHidden(committedHiddenIn(at), sealedHidden(dir, key)));
     // With a vault and no key, the sealed words are out of reach, so no free text goes at all (Andrew, 2026-12-21: fail closed).
     const keyless = vaultExists(dir) && !key;
-    const rowCleared = (kind: Parameters<typeof clearedFor>[0], r: Record<string, unknown>, idx: typeof notes) => clearedFor(kind, r, () => idx, keyless);
+    const rowCleared = (kind: Parameters<typeof clearedFor>[0], r: Record<string, unknown>, idx: NoteIndex) => clearedFor(kind, r, () => idx, keyless);
     const rows = (rel: string) => { try { return readdirSync(join(at, rel)).filter((f) => f.endsWith(".json")).map((f) => ({ f: `${rel}/${f}`, r: JSON.parse(readFileSync(join(at, rel, f), "utf8")) as Record<string, unknown> })); } catch { return []; } };
     const put = (f: string, r: unknown) => writeFileSync(join(at, f), JSON.stringify(r, null, 2) + "\n");
     const without = (r: Record<string, unknown>, ...keys: string[]) => Object.fromEntries(Object.entries(r).filter(([k]) => !keys.includes(k)));
-    for (const { f, r } of rows("src/model/records")) {
+    // A shown record whose title, text or public details name one that isn't shown stays out whole, with all that rests on it, as on the site.
+    const all = rows("src/model/records"), { idx: notes } = heldBack(all.map((x) => x.r), committedIdx);
+    for (const { f, r } of all) if (!hidden.has(String(r.id)) && !wordsCleared(r, notes)) hidden.add(String(r.id)), w.heldBack.push(f);
+    for (const { f, r } of all) {
       if (hidden.has(String(r.id))) continue;
       if (!rowCleared("record", r, notes)) put(f, without(r, "notes", "note_override"));
       else if (r.note_override || lessMerges(r) !== r) put(f, without(lessMerges(r), "note_override"));

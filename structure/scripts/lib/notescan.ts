@@ -17,6 +17,9 @@
  * The refusal never names or quotes the hidden record, its title or the matched text: `overlaps` answers yes or no and nothing else.
  */
 export const NOTE_REFUSAL = "This note mentions something kept private, or a record that isn't shown, so this record can't be published yet. Edit the note, or keep this record private.";
+/** The same for a record's own words: its title, caption, alt text, credit, public details or passages. */
+export const WORDS_REFUSAL = "This record's title, text or public details mention something kept private, or a record that isn't shown, so it can't be published yet. Edit them, or keep this record private.";
+export const WORDS_OVERRIDE_LABEL = "Publish anyway — I understand these words may reveal private information";
 export const NOTE_OVERRIDE_LABEL = "Publish anyway — I understand this note may reveal private information";
 
 /**
@@ -192,8 +195,8 @@ const COMMON = new Set(("a about above after again against all also am an and an
 const distinctive = (w: string, raw: string) => !COMMON.has(w) && (w.length >= 4 || /\d/.test(w) || /\p{Lu}/u.test(raw));
 
 /** `shownIds`: every record visitors may see. `hiddenIds`: the ones there are and they may not. `goneIds`: the ones retired. */
-export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[]; goneIds?: string[] };
-export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; shownIds?: Set<string>; ids: Numbers; random: Set<string> };
+export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[]; goneIds?: string[]; secret?: Set<string> };
+export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; shownIds?: Set<string>; ids: Numbers; random: Set<string>; held?: Set<string>; secret?: Set<string> };
 
 const M = 1_000_000_007, B = 131, W = 40;
 let BW = 1;
@@ -240,6 +243,9 @@ function numberIn(words: string[], { whole, starts }: Numbers): boolean {
   return false;
 }
 
+/** The random IDs among these, each as it reads run together. */
+const tightId = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const randomOf = (ids: string[]) => new Set(ids.filter((x) => /^r-[0-9a-z]{8}$/.test(x)).map((x) => x.replace("-", "")));
 /** Built once from the hidden and sealed records' titles and texts; then `overlaps` checks a note (or a whole file) against it quickly. */
 export function noteIndex(hidden: HiddenText): NoteIndex {
   const titles = [...new Set(hidden.titles.flatMap((raw) => readings(raw).filter((t) => t.includes(" ") || distinctive(t, raw))))];
@@ -253,9 +259,9 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
   }
   const shownIds = hidden.shownIds && new Set(hidden.shownIds.map((x) => x.toLowerCase()));
   const kept = [...(hidden.hiddenIds ?? []), ...(hidden.goneIds ?? [])].map((x) => x.toLowerCase()).filter((x) => x && !shownIds?.has(x));
-  const random = new Set(kept.filter((x) => /^r-[0-9a-z]{8}$/.test(x)).map((x) => x.replace("-", "")));
+  const random = randomOf(kept);
   // Joined with a separator no normalized text holds, so a hash that hits is confirmed within one record's text.
-  return { titles, numbers: numbersOf(titles), runs, hashes, chars: all.join("\u0000"), shownIds, ids: startsOf(kept.map((x) => x.replace(/[^\p{L}\p{N}]/gu, ""))), random };
+  return { titles, numbers: numbersOf(titles), runs, hashes, chars: all.join("\u0000"), shownIds, ids: startsOf(kept.map(tightId)), random, secret: hidden.secret };
 }
 
 /**
@@ -323,10 +329,10 @@ function namesKept(raw: string, { ids: { whole, starts } }: NoteIndex): boolean 
   }
   return false;
 }
-function namesUnshown(raw: string, { shownIds: shown, random }: NoteIndex): boolean {
+function namesUnshown(raw: string, { shownIds: shown, random, held }: NoteIndex): boolean {
   if (!shown) return false;
   const forms = idForms(raw);
-  if (namesRandom(forms, random)) return true;
+  if (namesRandom(forms, random) || (held && namesRandom(forms, held))) return true;
   for (const f of forms) {
     const t = f.toLowerCase();
     for (const [, before, gap, first, rest, after] of t.replace(WRITTEN, (all, id) => (shown.has(`r-${id}`) ? "x" : all)).matchAll(NUMBERED)) {
@@ -441,11 +447,45 @@ export function freeText(kind: Gated, row: Record<string, unknown>): string[] {
 export const rowPrint = (kind: Gated, row: Record<string, unknown>): string => (kind === "record" ? notesPrint(row.notes) : printOf(freeText(kind, row)));
 /** Does any of this row's free text overlap (the override aside)? */
 export const rowOverlaps = (kind: Gated, row: Record<string, unknown>, idx: NoteIndex): boolean => freeText(kind, row).some((t) => overlaps(t, idx));
-/** Cleared for everyone who may see the row: nothing overlaps, or the owner overrode for exactly this free text. */
-export function rowCleared(kind: Gated, row: Record<string, unknown>, idx: NoteIndex): boolean {
-  if (!rowOverlaps(kind, row, idx)) return true;
+/**
+ * The words of its own a record is published with: title, caption, alt text, credit, rights holder, passages (not what a machine read, which
+ * isn't published) and the pack's fields, less the private ones (`secret`, by name), which are never published and never fingerprinted.
+ */
+export function recordWords(r: Record<string, unknown>, secret?: Set<string>): string[] {
+  const passages = Array.isArray(r.passages) ? (r.passages as ({ text?: unknown; machine_read?: unknown } | null)[]).filter((p) => p && !p.machine_read).map((p) => p!.text) : [];
+  const fields = Object.entries((r.fields as Record<string, unknown> | null | undefined) ?? {}).filter(([k]) => !secret?.has(k)).flatMap(([, x]) => privateValues(x));
+  return [r.title, r.caption, r.alt, r.credit, r.rights_holder, ...passages, ...fields].filter((x): x is string => typeof x === "string" && !!x);
+}
+/** The fingerprint of an override that covers a record's words as well as its notes: an edit of either voids it. */
+export const wordsPrint = (r: Record<string, unknown>, secret?: Set<string>): string => `${notesPrint(r.notes)}+${printOf(recordWords(r, secret))}`;
+/** Did the owner publish anyway, for exactly this text? */
+export function overridden(kind: Gated, row: Record<string, unknown>, secret?: Set<string>): boolean {
   const o = row.note_override as { notes?: unknown } | undefined;
-  return !!o && typeof o === "object" && o.notes === rowPrint(kind, row);
+  return !!o && typeof o === "object" && (o.notes === rowPrint(kind, row) || (kind === "record" && o.notes === wordsPrint(row, secret)));
+}
+/** Cleared for everyone who may see the row: nothing overlaps, or the owner overrode for exactly this free text. */
+export const rowCleared = (kind: Gated, row: Record<string, unknown>, idx: NoteIndex): boolean => !rowOverlaps(kind, row, idx) || overridden(kind, row, idx.secret);
+/**
+ * Do a record's own words name an ID that isn't a shown record's (Andrew, 2026-12-28: held back as notes are)? Only an
+ * override that covers the words clears them. It needs no key: which records are shown is committed.
+ */
+export const wordsCleared = (r: Record<string, unknown>, idx: NoteIndex): boolean =>
+  !recordWords(r, idx.secret).some((t) => namesUnshown(t, idx)) || (r.note_override as { notes?: unknown } | null | undefined)?.notes === wordsPrint(r, idx.secret);
+/**
+ * The shown records that stay off the site for what their notes or words mention, and the index with them counted as not shown (Andrew,
+ * 2026-12-28), so one that names such a record stays off too, and so on until nothing changes. `except` is a record about to be shown.
+ */
+export function heldBack(records: Record<string, unknown>[], idx: NoteIndex, except?: string): { held: Set<string>; idx: NoteIndex } {
+  const held = new Set<string>();
+  let now = idx, left = records.filter((r) => String(r.id) !== except && !!idx.shownIds?.has(String(r.id).toLowerCase()));
+  for (;;) {
+    const more = left.filter((r) => !recordCleared(r, now)).map((r) => String(r.id));
+    if (!more.length) return { held, idx: held.size ? { ...now, ids: startsOf([...idx.ids.whole, ...[...held].map(tightId)]) } : now }; // on a page too
+    for (const id of more) held.add(id);
+    left = left.filter((r) => !held.has(String(r.id)));
+    const low = [...held].map((x) => x.toLowerCase());
+    now = { ...idx, shownIds: new Set([...idx.shownIds!].filter((x) => !low.includes(x))), held: randomOf(low) };
+  }
 }
 /**
  * Cleared for a reader the gate can't fully judge for: a session (or a copy it asks for) without the vault's key while a vault exists, so
@@ -454,12 +494,10 @@ export function rowCleared(kind: Gated, row: Record<string, unknown>, idx: NoteI
  */
 export function clearedFor(kind: Gated, row: Record<string, unknown>, idx: () => NoteIndex, keyless: boolean): boolean {
   if (!keyless) return rowCleared(kind, row, idx());
-  if (!freeText(kind, row).length) return true;
-  const o = row.note_override as { notes?: unknown } | undefined;
-  return !!o && typeof o === "object" && o.notes === rowPrint(kind, row);
+  return !freeText(kind, row).length || overridden(kind, row, idx().secret);
 }
-/** Is this record's note cleared for everyone who may see the record: no note overlaps, or the owner overrode for exactly these notes. */
-export const notesCleared = (r: Record<string, unknown>, idx: NoteIndex): boolean => rowCleared("record", r, idx);
+/** Is this record cleared for everyone who may see it: its notes and its words, or the owner overrode for exactly these. */
+export const recordCleared = (r: Record<string, unknown>, idx: NoteIndex): boolean => rowCleared("record", r, idx) && wordsCleared(r, idx);
 
 /** What a visitor may not see: marked private, or unverified with no visibility of its own (as the published site rules it). */
 export const visitorHidden = (r: Record<string, unknown>) => r.visibility === "private" || (r.visibility === undefined && r.status !== "verified" && r.status !== "not-held");
@@ -490,12 +528,13 @@ export function committedHidden(records: Record<string, unknown>[], opts: { both
     shownIds: records.filter((r) => !kept.has(r)).map((r) => String(r.id)),
     hiddenIds: rows.map((r) => String(r.id)),
     goneIds: opts.gone,
+    secret: opts.secret,
   };
 }
 /** Two lists of hidden text as one. A record counts as shown only where every list that knows of records shows it. */
 export function joinHidden(...h: HiddenText[]): HiddenText {
   const known = h.flatMap((x) => (x.shownIds ? [new Set(x.shownIds)] : []));
-  return { titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts), shownIds: known.length ? [...known[0]].filter((id) => known.every((k) => k.has(id))) : undefined, hiddenIds: h.flatMap((x) => x.hiddenIds ?? []), goneIds: h.flatMap((x) => x.goneIds ?? []) };
+  return { titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts), shownIds: known.length ? [...known[0]].filter((id) => known.every((k) => k.has(id))) : undefined, hiddenIds: h.flatMap((x) => x.hiddenIds ?? []), goneIds: h.flatMap((x) => x.goneIds ?? []), secret: new Set(h.flatMap((x) => [...(x.secret ?? [])])) };
 }
 
 /** A hand-written text file bigger than this isn't read: it is refused by name, never passed over. */

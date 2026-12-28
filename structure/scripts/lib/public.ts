@@ -8,7 +8,7 @@
  */
 import { readFolder, readJson } from "./files.ts";
 import { loadPack, privateFieldNames } from "./pack.ts";
-import { committedHidden, lessMerges, noteIndex, notesCleared, overlaps, rowCleared } from "./notescan.ts";
+import { committedHidden, lessMerges, noteIndex, heldBack, overlaps, rowCleared } from "./notescan.ts";
 
 export const PUBLIC_FOLDERS = ["src/model/records", "src/model/entities", "src/model/questions", "src/model/both-stand"] as const;
 export const PUBLIC_FILES = ["src/model/museum.json", "src/model/evidence.json", "src/model/links.json"] as const;
@@ -54,7 +54,7 @@ function retiredIds(base: URL): string[] {
 export function noteGateIndex(base: URL) {
   const [allRecords, , , allBothStand] = PUBLIC_FOLDERS.map((dir) => readFolder(base, dir).map((f) => f.data as Row));
   const [museum] = PUBLIC_FILES.map((path) => readJson<unknown>(base, path, null));
-  return noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret: privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack)), gone: retiredIds(base) }));
+  return heldBack(allRecords, noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret: privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack)), gone: retiredIds(base) }))).idx;
 }
 
 export function publicSlice(base: URL) {
@@ -68,8 +68,8 @@ export function publicSlice(base: URL) {
   // owner edits the note or explicitly publishes anyway (`note_override`, for exactly these notes). It is then hidden like any other, so
   // nothing that rests on it is published either. Sealed text (in private/) is checked by whoever holds the key: the desk when the note is
   // written, and every push (the desk's and `mw sync`), so a hand edit made outside the desk is caught before it reaches the host.
-  const notes = noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret, also: hidden, gone: retiredIds(base) }));
-  const noteHeld = allRecords.filter((r) => !hidden.has(String(r.id)) && !notesCleared(r, notes)).map((r) => String(r.id));
+  // The same for its title, text and public details, and for a record that names one held off this way (Andrew, 2026-12-28).
+  const { held: noteHeld, idx: notes } = heldBack(allRecords, noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret, also: hidden, gone: retiredIds(base) })));
   for (const id of noteHeld) hidden.add(id);
   const out = (id: unknown) => typeof id === "string" && hidden.has(recordOf(id));
   const cites = (c: unknown) => out((c as { span?: string } | undefined)?.span);
