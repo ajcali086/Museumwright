@@ -12,7 +12,7 @@
  * The files are named by the record's input hash (known before its ID is
  * claimed), travel in the encrypted backup, and are re-sealed by key rotation.
  */
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { VaultError, canSealMedia, readMedia, writeAtomic, writeMedia } from "./vault.ts";
 
@@ -55,15 +55,16 @@ export function ocrSpansOf(dir: string, hash: string): string[] {
   return readdirSync(folder).filter((f) => f.startsWith(`${hash}.`) && f.endsWith(".sealed")).map((f) => f.slice(hash.length + 1, -".sealed".length)).filter(isOcrSpan);
 }
 
-/** A photograph moves from one item to another: its sealed words follow it, renamed, never opened. */
-export function moveOcr(dir: string, fromHash: string, fromSpan: string, toHash: string, toSpan: string) {
-  const a = join(dir, rel(fromHash, fromSpan));
-  if (existsSync(a)) renameSync(a, join(dir, rel(toHash, toSpan)));
+/** A photograph moves from one item to another: its sealed words follow it, never opened. Copied, so the caller can still go back; returns the new file. */
+export function copyOcr(dir: string, fromHash: string, fromSpan: string, toHash: string, toSpan: string): string | undefined {
+  const a = join(dir, rel(fromHash, fromSpan)), to = rel(toHash, toSpan);
+  if (!existsSync(a)) return undefined;
+  copyFileSync(a, join(dir, to));
+  return to;
 }
 
-export function dropOcr(dir: string, hash: string) {
-  for (const span of ocrSpansOf(dir, hash)) rmSync(join(dir, rel(hash, span)), { force: true });
-}
+/** The files holding a record's sealed words. */
+export const ocrFilesOf = (dir: string, hash: string): string[] => ocrSpansOf(dir, hash).map((span) => rel(hash, span));
 
 /**
  * Older item records carry their OCR words in the clear, as machine_read

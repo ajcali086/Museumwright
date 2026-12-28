@@ -45,7 +45,7 @@ import { DEFAULT_MODEL_URL } from "../propose.ts";
 import { pull } from "../pull.ts";
 import { RunLog, bytesHash } from "../util.ts";
 import { migrateOcr } from "../ocrstore.ts";
-import { apply, body, check, diffOf, museumScript, undoDecisions, today, planDecide, planKeep, planKeepGroup, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
+import { apply, body, cantUndo, check, diffOf, museumScript, undoDecisions, today, planDecide, planKeep, planKeepGroup, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
 import { APPRAISER_OFF, Desk, DeskError, stateDirFor } from "./auth.ts";
 import { Uploads } from "./intake.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
@@ -544,7 +544,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const plan = g ? gated(plan0, g) : plan0;
     // Private Both Stand entries are sealed, not committed: split the plan, commit the public part, then seal.
     const routed = routePairs(dir, plan);
-    if (preview) return { preview: true, summary: plan.summary, diff: [...diffOf(dir, routed.git), ...describeSealed(routed.sealed)] };
+    if (preview) return { preview: true, summary: plan.summary, warning: cantUndo(dir, routed.git), diff: [...diffOf(dir, routed.git), ...describeSealed(routed.sealed)] };
     if (!routed.git.writes.length) { writeSealed(dir, routed.sealed); return { ok: true as const, commit: undefined, summary: plan.summary }; }
     const r = apply(dir, routed.git, who);
     if (r.ok) writeSealed(dir, routed.sealed);
@@ -1680,8 +1680,9 @@ export function createMuseumServer(opts: ServeOptions) {
                 }
               }
             }
+            let paired: ReturnType<typeof pair> | undefined;
             try {
-              if (path === "pair") pair(dir, str(b.id, "the item"), str(b.into, "the item it joins"), desk.key(token));
+              if (path === "pair") paired = pair(dir, str(b.id, "the item"), str(b.into, "the item it joins"), desk.key(token));
               else {
                 setVisibility(dir, str(b.id, "the item"), str(b.visibility, "private, public or public-no-value"), desk.key(token));
                 const f = join(dir, "src/model/records", `${str(b.id, "the item")}.json`);
@@ -1692,7 +1693,10 @@ export function createMuseumServer(opts: ServeOptions) {
               if (e instanceof DeskError) throw e;
               throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message);
             }
-            return settle(dir, path === "pair" ? `Pair ${b.id} into ${b.into}` : `Show ${b.id} as ${b.visibility}`, who);
+            const done = settle(dir, path === "pair" ? `Pair ${b.id} into ${b.into}` : `Show ${b.id} as ${b.visibility}`, who);
+            if (done.ok) paired?.kept();
+            else paired?.refused();
+            return done;
           }
           case "visibility-many": {
             needMuseum();
