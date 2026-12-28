@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 import { committedHidden, noteIndex, overlaps, rowCleared, scanFile } from "../src/notescan.ts";
+import { committedHiddenIn } from "../src/notegate.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
@@ -25,6 +26,36 @@ describe("a record ID in free text", () => {
     assert.ok(overlaps(says("r-00019"), idx), "a shown ID with more after it is another ID");
     // Whatever the spelling, a private one and one never given get the same answer.
     assert.equal(overlaps(says("r abcdefgh"), idx), overlaps(says("r zyxwvtsr"), idx));
+  });
+
+  // Chief's V2 of 8ff3784 (2026-12-28).
+  const more = [...rows, { ...v, id: "r-abcd3fgh", title: "The Third Quombat", visibility: "private" }, { ...v, id: "r-00012", title: "The Twelfth Quombat", visibility: "private" }];
+  const wide = noteIndex(committedHidden(more, { gone: ["r-gegangen", "r-0001"] }));
+
+  it("attack: a random ID with no digit in it, broken up or run together", () => {
+    for (const p of ["abcdefgh", "gegangen"]) {
+      const [x, y] = [p.slice(0, 4), p.slice(4)];
+      for (const t of [`r ${p}`, `r${p}`, `r.${p}`, `R ${p.toUpperCase()}`, `r-${x} ${y}`, `r-${x}-${y}`, `r\u200b${p}`, `r\n${p}`, `r. ${p}`, `r ${x} ${y}`, `r${x} ${y}`, `r${x}  ${y}`, `r - ${x} / ${y}`, `seer-${p}`, `r-${[...p].join(" ")}`, `r&nbsp;${p}`]) assert.ok(overlaps(says(t), wide), JSON.stringify(t));
+    }
+  });
+
+  it("attack: a random ID with a digit in it, broken up with no dash", () => {
+    for (const t of ["r abcd 3fgh", "r abcd3 fgh", "rabcd 3fgh", "r.abcd.3fgh", "R ABCD 3FGH", "r ab cd 3f gh"]) assert.ok(overlaps(says(t), wide), t);
+    assert.equal(overlaps(says("r zyxw 3tsr"), wide), true, "one never given gets the same answer");
+  });
+
+  it("attack: a shown number with the rest of a longer one after it; one never given gets the same answer", () => {
+    for (const t of ["r-0001 2", "r-0001-2", "r-0001.2", "r-0001,2", "r-0001/2", "r 0001 2", "r-0001, 2", "r-0001 - 2", "r. 0002", "r. 10002", "r 00 01 2", "r 0 0 0 1 2"]) for (const x of [t, t.replace(/2$/, "3")]) assert.ok(overlaps(says(x), wide), x);
+  });
+
+  it("attack: on a hand-written page, a private random ID run together or broken up", () => {
+    const page = (t: string) => scanFile("a.html", t.length, () => new TextEncoder().encode(t), wide);
+    for (const t of ["rabcdefgh", "r abcd efgh", "r-<b>abcd</b>efgh", "r abcd 3fgh", "r-0001 2"]) assert.equal(page(`<p>See ${t} here.</p>`), "mentions", t);
+    assert.equal(page("<p>The reverends represent R Stephens; see r-0001.</p>"), "clean");
+  });
+
+  it("control: a shown record that once had a retired ID, and everyday words, pass", () => {
+    for (const x of ["r-0001", "r-0001, 1912", "r-0001 1912", "r-0001 2nd page", "r-0001#p1", "they represent her", "we remembered", "a red garden", "she reached 25 then", "you're the best", "read 1850s"]) assert.ok(!overlaps(says(x), wide), x);
   });
 
   it("control: a shown record's ID, initials, dates and ordinary words pass", () => {
@@ -61,9 +92,15 @@ describe("a record ID in free text", () => {
     assert.equal(r.body.refusal, "This note mentions something kept private, or a record that isn't shown, so this record can't be published yet. Edit the note, or keep this record private.");
     const never = await o.req("note", { id: "r-0001", note: note.replace("r-0002", "r-9999") });
     assert.deepEqual([never.status, never.body], [r.status, r.body], "one never given gets the same answer");
+    for (const t of ["r 0002", "r-0001 2", "r-0001 3"]) assert.deepEqual((await o.req("note", { id: "r-0001", note: note.replace("r-0002", t) })).body, r.body, t);
+    writeFileSync(join(dir, "meta/tombstones.json"), JSON.stringify([{ id: "r-gegangen", date: "2026-12-28", reason: "twice" }], null, 2) + "\n");
+    assert.ok(overlaps(says("rgegangen"), noteIndex(committedHiddenIn(dir))), "a retired one is known from the museum's own list");
     const built = () => { const x = run(dir, "scripts/build-public.ts"); assert.equal(x.code, 0, x.out); return readFileSync(join(dir, "public/data/museum.json"), "utf8"); };
     write("r-0001", { notes: [{ date: "2026-12-28", note }] });
     assert.ok(!built().includes("r-0002"));
+    write("r-abcdefgh", { visibility: "private" });
+    for (const x of ["rabcdefgh", "r abcd efgh", "r-0001 2"]) { write("r-0001", { notes: [{ date: "2026-12-28", note: `See ${x} here.` }] }); assert.ok(!built().includes(x), x); }
+    write("r-0001", { notes: [{ date: "2026-12-28", note }] });
     write("r-0002", {});
     assert.ok(built().includes(note));
   });

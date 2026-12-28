@@ -57,9 +57,11 @@ export function sealedHidden(dir: string, key: Buffer | undefined): HiddenText {
   return { titles, texts };
 }
 
+/** The IDs retired in this museum. */
+const retired = (dir: string) => { const t = json<unknown>(dir, "meta/tombstones.json", []); return Array.isArray(t) ? t.map((x) => String((x as { id?: unknown } | null)?.id ?? "")) : []; };
 /** What is committed in a museum-shaped folder, as hidden text. */
 export const committedHiddenIn = (dir: string, shown?: string): HiddenText =>
-  committedHidden(folder(dir, "src/model/records").map((r) => (shown !== undefined && String(r.id) === shown ? { ...r, visibility: "public" } : r)), { bothStand: folder(dir, "src/model/both-stand").filter((b) => shown === undefined || String(b.id) !== shown), secret: secretFields(dir) });
+  committedHidden(folder(dir, "src/model/records").map((r) => (shown !== undefined && String(r.id) === shown ? { ...r, visibility: "public" } : r)), { bothStand: folder(dir, "src/model/both-stand").filter((b) => shown === undefined || String(b.id) !== shown), secret: secretFields(dir), gone: retired(dir) });
 
 /** The whole index: what is committed, plus what the key opens. `shown` is a record or Both Stand entry about to be shown, whose own words don't count against it. */
 export function museumIndex(dir: string, key?: Buffer, shown?: string): NoteIndex {
