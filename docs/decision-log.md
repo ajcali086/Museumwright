@@ -411,6 +411,10 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **Limits.** A backup or copy made while it was set still opens with it. The desk tells the owner so, and to change the key and make a new backup, until the key is changed.
 - *Rejected:* changing the key without asking (it signs out every phone and seals every photograph again, so the owner picks the moment).
 
+## 2026-12-28 (PR 131 merged)
+
+- **PR 131 (MW-OVS-047, 049, 050) is on main** as 11ce003, tree feb57fe, the tree checked 13 of 13 at e8f08bb. Merged by the Chief, as Andrew said.
+
 ## 2026-12-27 (MW-OVS-040, the part that needs no ruling)
 
 - **Merge, retire and undo keep their word about files git doesn't hold.** A write the check refuses deletes nothing. An undo that can't put everything back refuses and touches nothing. The preview says beforehand what can't be undone, in the same words for every record with a photograph. Data in tests: SYNTHETIC.
