@@ -420,3 +420,14 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **Merge, retire and undo keep their word about files git doesn't hold.** A write the check refuses deletes nothing. An undo that can't put everything back refuses and touches nothing. The preview says beforehand what can't be undone, in the same words for every record with a photograph. Data in tests: SYNTHETIC.
 - **Pairing two items does the same.** The photographs are copied across, and the originals go only once the pairing is kept. A file no record lists is never written over.
 - **Not decided here.** Whether such files are kept for a while so a merge can be undone in full: how far a deletion reaches is Andrew's.
+
+## 2026-12-28 (PR 132 merged)
+
+- **PR 132 (MW-OVS-040, first part) is on main** as c38ac20, tree b5f647c, the tree checked 13 of 13 at 63d9a69.
+
+## 2026-12-28 (MW-OVS-048, record IDs in notes)
+
+- **A note is held back if it names any record ID that isn't a shown record's (Andrew, 2026-12-28).** A private one, one that went and one never given get the same answer, so the answer never says which are private. The same holds for questions, evidence notes and Both Stand history. The owner at the laptop can still publish it anyway.
+- **How an ID is known.** "r-" and three digits or more, or the eight characters of a random one, whatever its capitals and in its usual spacings. An initial before a year ("J. R. 1912") isn't one. *Accepted cost:* text that looks like an ID, "R-101" say, is held back too.
+- **On hand-written pages,** the IDs of records kept back count, as their titles do. Any other ID-like text there passes: a page's own code may hold it.
+- **A merge's own note** names the record that went, and is given to nobody but the owner, so it doesn't stop a merge.

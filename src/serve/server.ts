@@ -580,7 +580,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const idx = museumIndex(dir, g.key, kind === "record" || kind === "bothstand" ? String(r.id) : undefined);
     if (rowCleared(kind, r, idx)) return r;
     const refusal = kind === "record" ? NOTE_REFUSAL : NOTE_REFUSAL.replace("This note", kind === "question" ? "This question" : kind === "evidence" ? "This evidence note" : "This history note").replace("this record", kind === "question" ? "this question" : kind === "evidence" ? "this evidence link" : "this entry");
-    if (!g.override) throw new DeskError(409, refusal, { noteGate: true, [kind]: String(r.id), ...(g.atLaptop ? { overrideLabel: NOTE_OVERRIDE_LABEL } : {}) });
+    if (!g.override) throw new DeskError(409, refusal, { noteGate: true, ...(g.atLaptop ? { [kind]: String(r.id), overrideLabel: NOTE_OVERRIDE_LABEL } : {}) });
     if (!g.atLaptop) throw new DeskError(403, "Only the owner, at the laptop, can publish a note like this anyway.");
     if (!g.preview && vaultExists(dir)) audit(dir, { who: g.who, tier: g.tier, action: "note-override", item: String(r.id) });
     return { ...r, note_override: { notes: rowPrint(kind, r), at: new Date().toISOString() } };

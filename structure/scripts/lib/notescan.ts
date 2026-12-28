@@ -191,8 +191,9 @@ const COMMON = new Set(("a about above after again against all also am an and an
 /** A single-word title blocks when it is distinctive: not a common word, and four or more letters, or written with a capital or a digit. */
 const distinctive = (w: string, raw: string) => !COMMON.has(w) && (w.length >= 4 || /\d/.test(w) || /\p{Lu}/u.test(raw));
 
-export type HiddenText = { titles: string[]; texts: string[] };
-export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string };
+/** `shownIds`: every record visitors may see. `hiddenIds`: the ones there are and they may not. */
+export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[] };
+export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; shownIds?: Set<string>; hiddenIds?: string[] };
 
 const M = 1_000_000_007, B = 131, W = 40;
 let BW = 1;
@@ -252,10 +253,46 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
     windows(t, (h) => void hashes.add(h));
   }
   // Joined with a separator no normalized text holds, so a hash that hits is confirmed within one record's text.
-  return { titles, numbers: numbersOf(titles), runs, hashes, chars: all.join("\u0000") };
+  return { titles, numbers: numbersOf(titles), runs, hashes, chars: all.join("\u0000"), shownIds: hidden.shownIds && new Set(hidden.shownIds.map((x) => x.toLowerCase())), hiddenIds: hidden.hiddenIds };
 }
 
-export function overlaps(note: string, idx: NoteIndex): boolean {
+/**
+ * Does a note name a record ID that isn't a shown record's (Andrew, 2026-12-28)? One kept private, one that went and one never given are all
+ * held back alike, so nobody learns from the answer which IDs are private. An ID is "r-" and a number of three digits or more, or eight
+ * characters of the random alphabet (newid.ts), however it is spaced or punctuated. Written with no dash, the eight need a digit among them,
+ * so a word ("reverends") isn't one; and "R. 1912" is somebody's initial.
+ */
+const RANDOM = "0-9a-hjkmnp-tv-z", GAP = String.raw`[\p{Pd}\u2212_\s.,:/·•]`;
+const NUMBERED = new RegExp(String.raw`(?<![\p{L}\p{N}])r(?!\.\s)[^\p{L}\p{N}]{0,3}(\d+)((?:${GAP}{1,2}\d+)*)(?![\p{L}\p{N}])`, "gu");
+// Looked for from every "r", so one that runs on into the next ID never hides it.
+const RANDOMLY = new RegExp(String.raw`(?<![\p{L}\p{N}])r(?!\.\s)(?=([^\p{L}\p{N}]{0,3})([${RANDOM}](?:${GAP}?[${RANDOM}]){7})(?![\p{L}\p{N}]))`, "gu");
+const DASH = /[\p{Pd}\u2212_]/u;
+function namesUnshown(raw: string, shown: Set<string> | undefined): boolean {
+  if (!shown) return false;
+  const s = spelledOut(raw), forms = new Set([bare(s), spaced(s)]);
+  for (const x of [...forms]) forms.add(folded(x));
+  for (const f of forms) {
+    const t = f.toLowerCase();
+    for (const [, first, rest] of t.matchAll(NUMBERED)) {
+      if (first.length >= 3) { if (!shown.has(`r-${first}`)) return true; continue; }
+      // Broken up: read on until it is long enough to be one.
+      let id = first, met = false;
+      for (const more of rest.match(/\d+/g) ?? []) { id += more; if (shown.has(`r-${id}`)) met = true; }
+      if (id.length >= 3 && !met) return true;
+    }
+    for (const [, gap, body] of t.matchAll(RANDOMLY)) {
+      const id = body.replace(/[^0-9a-z]/g, "");
+      if (/^\d+$/.test(id) || /^\d{3,}[^0-9a-z]/.test(body) || shown.has(`r-${id}`)) continue; // a number is looked at above
+      const whole = id.length === body.length;
+      if (whole ? DASH.test(gap) || /\d/.test(id) : DASH.test(gap) && /\d/.test(id)) return true;
+    }
+  }
+  return false;
+}
+
+/** Does a note, or other free text of a row, mention something hidden, or name an ID that isn't a shown record's? */
+export const overlaps = (note: string, idx: NoteIndex): boolean => namesUnshown(note, idx.shownIds) || mentions(note, idx);
+function mentions(note: string, idx: NoteIndex): boolean {
   const s = spelledOut(note);
   if (overlapsAs(plain(spaced(s)), idx)) return true;
   // Every part is looked at, however many there are.
@@ -328,7 +365,8 @@ export type Gated = "record" | "question" | "evidence" | "bothstand";
 export const QUESTION_FIELDS = ["title", "what_we_know", "what_we_dont", "what_might_answer_it", "evidence_needed"] as const;
 export function freeText(kind: Gated, row: Record<string, unknown>): string[] {
   const notesOf = (v: unknown) => (Array.isArray(v) ? v.map((n) => (n as { note?: unknown })?.note).filter((x): x is string => typeof x === "string") : []);
-  if (kind === "record") return notesOf(row.notes);
+  // A merge's own note is given to no one but the owner (lessMerges), so it has nothing to clear.
+  if (kind === "record") return notesOf(row.notes).filter((n) => !MERGE_NOTE.test(n));
   // A Both Stand entry's history notes, and its settling note, which is published with it.
   if (kind === "bothstand") return [...notesOf(row.history), ...(typeof row.settled_note === "string" ? [row.settled_note] : [])];
   if (kind === "evidence") return typeof row.note === "string" ? [row.note] : [];
@@ -372,21 +410,27 @@ export function privateValues(v: unknown): string[] {
   return v && typeof v === "object" ? Object.values(v).flatMap(privateValues) : [];
 }
 /**
- * Everything the gate checks free text against, from what is committed: the hidden records' titles and words, every record's private
+ * Everything the gate checks free text against, from what is committed: the hidden records' titles, IDs and words, every record's private
  * values (its `private` key and the pack's private fields, by name), and the unpublished Both Stand entries' titles and words. `also`
  * adds records to treat as hidden. Sealed words (in private/) are added by whoever holds the key.
  */
 export function committedHidden(records: Record<string, unknown>[], opts: { bothStand?: Record<string, unknown>[]; secret?: Set<string>; also?: Set<string> } = {}): HiddenText {
   const rows = records.filter((r) => visitorHidden(r) || !!opts.also?.has(String(r.id)));
+  const kept = new Set(rows);
   const entries = (opts.bothStand ?? []).filter(hiddenEntry);
   const secretOf = (r: Record<string, unknown>) => [r.private, ...Object.entries((r.fields as Record<string, unknown> | undefined) ?? {}).filter(([k]) => opts.secret?.has(k)).map(([, v]) => v)];
   return {
     titles: [...[...rows, ...entries].map((r) => String(r.title ?? "")), ...records.flatMap((r) => privateValues(secretOf(r)))],
     texts: [...rows.flatMap(recordTexts), ...records.flatMap((r) => recordTexts({ x: secretOf(r) })), ...entries.flatMap((b) => recordTexts({ ...b, claim_a: undefined, claim_b: undefined, history: undefined }).concat(freeText("bothstand", b)))],
+    shownIds: records.filter((r) => !kept.has(r)).map((r) => String(r.id)),
+    hiddenIds: rows.map((r) => String(r.id)),
   };
 }
-/** Two lists of hidden text as one. */
-export const joinHidden = (...h: HiddenText[]): HiddenText => ({ titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts) });
+/** Two lists of hidden text as one. A record counts as shown only where every list that knows of records shows it. */
+export function joinHidden(...h: HiddenText[]): HiddenText {
+  const known = h.flatMap((x) => (x.shownIds ? [new Set(x.shownIds)] : []));
+  return { titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts), shownIds: known.length ? [...known[0]].filter((id) => known.every((k) => k.has(id))) : undefined, hiddenIds: h.flatMap((x) => x.hiddenIds ?? []) };
+}
 
 /** A hand-written text file bigger than this isn't read: it is refused by name, never passed over. */
 export const SCAN_LIMIT = 8 << 20;
@@ -847,7 +891,7 @@ function shownAnyWay(text: string, idx: NoteIndex): boolean {
   const known = spelledOut(text), words = 2 * idx.titles.reduce((n, t) => Math.max(n, t.split(" ").length), W);
   const like = new Map<string, string>();
   // Every reading is looked at where it differs from the text, or from another reading that is itself looked at.
-  return shownTexts(text, 0, like).some((x) => newParts(like.has(x) ? spelledOut(like.get(x)!) : known, spelledOut(x), words).some((part) => overlaps(part, idx)));
+  return shownTexts(text, 0, like).some((x) => newParts(like.has(x) ? spelledOut(like.get(x)!) : known, spelledOut(x), words).some((part) => mentions(part, idx)));
 }
 
 /**
@@ -859,7 +903,9 @@ export function scanFile(name: string, size: number, read: (n?: number) => Uint8
   const start = read(8192);
   if (isMedia(name, start) && (size > SCAN_LIMIT || start.includes(0))) return "clean";
   if (size > SCAN_LIMIT) return "unchecked";
-  return textsOf(read()).flatMap((t) => [t, ...jsonWords(name, t)]).some((t) => overlaps(t, idx) || shownAnyWay(t, idx)) ? "mentions" : "clean";
+  // A page is the owner's own, and its code may hold anything ("r-100" is a sum): there, the IDs of the records kept back count, as titles do.
+  const ids = (idx.hiddenIds ?? []).map(normal), all = ids.length ? { ...idx, titles: [...idx.titles, ...ids], numbers: numbersOf([...idx.titles, ...ids]) } : idx;
+  return textsOf(read()).flatMap((t) => [t, ...jsonWords(name, t)]).some((t) => mentions(t, all) || shownAnyWay(t, all)) ? "mentions" : "clean";
 }
 /** What to say of files too big to check. */
 export const tooBig = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "is" : "are"} over 8 MB, too big to check for something kept private`;
