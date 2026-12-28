@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { chromium } from "playwright-core";
 import { box, client, type Box } from "./admin/box.ts";
+import { executablePath, noBrowser } from "./admin/browser.ts";
 import { hashOf } from "../src/serve/auth.ts";
 import { emptyRegister, keyOpensVault, makeBackup, makeBackupV2, readRegister, readVault, restoreBackup, setTier, unlockOwner, unlockTier, writeRegister, VaultError } from "../src/vault.ts";
 import { freshMuseum, tmp } from "./helpers.ts";
@@ -79,10 +81,45 @@ describe("an appraiser's way in from an earlier version", () => {
     try {
       assert.equal((await o.req("setup", { code: again.setupCode, passcode: OWNER, name: "Owner" })).status, 200);
       assert.equal((await o.req("vault")).body.tiers.appraiser, "set", "on a new box, the owner is still told that older copies open");
+      assert.equal((await o.req("state")).body.vault.tiers.appraiser, "set", "and in what the Register page is drawn from");
       assert.equal((await o.req("vault-rotate", { passcode: OWNER })).status, 200);
       assert.equal((await o.req("vault")).body.tiers.appraiser, "unset");
+      assert.equal((await o.req("state")).body.vault.tiers.appraiser, "not set");
     } finally { again.server.close(); }
     assert.equal(readRegister(into, unlockOwner(into, OWNER), "r-0001").fields.cert_number, "PSA-CERT-554433");
+  });
+
+  it("the owner sees it on the Register page after such a restore, on a box that never knew of it, until the key is changed", { skip: noBrowser }, async () => {
+    seed();
+    const made = makeBackup(dir, unlockOwner(dir, OWNER)), at = "MWBACKUP3\n".length, n = made.readUInt32BE(at), size = Buffer.alloc(4);
+    size.writeUInt32BE(Buffer.byteLength(old));
+    const into = freshMuseum("appr-page"), fresh = tmp("appr-state-4");
+    restoreBackup(Buffer.concat([made.subarray(0, at), size, Buffer.from(old), made.subarray(at + 4 + n)]), into, { passcode: OWNER });
+    const again = await box(into, fresh), browser = await chromium.launch({ executablePath });
+    try {
+      assert.equal((await client(again.url).req("setup", { code: again.setupCode, passcode: OWNER, name: "Owner" })).status, 200);
+      assert.ok(!readFileSync(join(fresh, "desk.json"), "utf8").includes("appraiser"), "the box's own file knows nothing of it");
+      const page = await browser.newPage();
+      const open = async () => {
+        await page.goto(`${again.url}/desk/#/register`);
+        const passcode = page.locator("#login input[name=passcode], form input[name=passcode]").first(), title = page.getByRole("heading", { name: "Private register" });
+        await passcode.or(title).first().waitFor();
+        if (await title.count()) return;
+        await passcode.fill(OWNER);
+        if (await page.locator("input[name=name]").count()) await page.locator("input[name=name]").first().fill("Owner");
+        await page.keyboard.press("Enter");
+        await title.waitFor();
+      };
+      await open();
+      await page.locator("#old-appraiser").waitFor({ timeout: 5000 });
+      assert.match(await page.locator("#old-appraiser").innerText(), /still opens any backup or copy made while it was set/);
+      await page.locator("form", { has: page.getByRole("button", { name: "Change the key" }) }).locator("input[name=passcode]").fill(OWNER);
+      await page.getByRole("button", { name: "Change the key" }).click();
+      await page.getByText("The key is changed and everything is sealed again").first().waitFor();
+      await page.reload();
+      await open();
+      assert.equal(await page.locator("#old-appraiser").count(), 0, "gone once the key is changed");
+    } finally { await browser.close(); again.server.close(); }
   });
 
   it("attack: tried at the desk, it is a wrong guess: the same words, and the next guess is no quicker", async () => {
