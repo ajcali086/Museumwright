@@ -5,6 +5,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
+import { describeBreaches } from "../src/notegate.ts";
+import { pushBreaches } from "../src/pushcheck.ts";
 import { shareableArchive } from "../src/serve/shareable.ts";
 import { committedHidden, heldBack, noteIndex, notesPrint, recordCleared, scanFile, wordsPrint, WORDS_REFUSAL } from "../src/notescan.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
@@ -117,6 +119,19 @@ describe("the same on every surface", () => {
     }
     write(rec("r-0003"));
     assert.ok(built().includes("Hangs beside r-0003."), "control");
+  });
+
+  it("attack: a push is refused, naming the record to look at and not what matched", () => {
+    const pushed = () => { git("add", "-A"); git("commit", "-qm", "x", "--allow-empty"); return pushBreaches(dir, git("rev-parse", "HEAD").toString().trim(), undefined, tmp("words-push")); };
+    for (const [what, more] of ways) {
+      write(rec("r-0003", more));
+      const found = pushed();
+      assert.ok(found.some((x) => x.kind === "record" && x.id === "r-0003" && x.words), what);
+      const says = describeBreaches(found);
+      assert.ok(says.includes("the title, text or public details of r-0003") && !says.includes("r-0002"), says);
+    }
+    write(rec("r-0003"));
+    assert.deepEqual(pushed(), [], "control");
   });
 
   it("attack: the shareable copy leaves it out, and what the one that names it says", () => {
