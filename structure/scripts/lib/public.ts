@@ -43,11 +43,18 @@ export const heldOffByDefault = (r: Row) => r.visibility === undefined && r.stat
 const wordsOf = (r: Row) => [r.title, r.caption ?? "", r.credit ?? "", r.alt ?? "", ...((r.passages as { text: string }[] | undefined) ?? []).map((p) => p.text)].join("\n");
 const recordOf = (span: string) => (span.startsWith("plate:") ? span.slice(6) : span.split("#")[0]);
 
+/** The IDs retired, to hold back whatever still names one (Chief's V2, 2026-12-28): matched against, never published. A list that can't be read stops the build. */
+function retiredIds(base: URL): string[] {
+  const list = readJson<unknown>(base, "meta/tombstones.json", []);
+  if (!Array.isArray(list)) throw new Error("The list of retired IDs can't be read, so nothing can be published.");
+  return list.map((t) => String((t as { id?: unknown } | null)?.id ?? ""));
+}
+
 /** The notes gate's index from what is committed (no key: sealed words are the push's to check). The build checks hand-written pages with it. */
 export function noteGateIndex(base: URL) {
   const [allRecords, , , allBothStand] = PUBLIC_FOLDERS.map((dir) => readFolder(base, dir).map((f) => f.data as Row));
   const [museum] = PUBLIC_FILES.map((path) => readJson<unknown>(base, path, null));
-  return noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret: privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack)) }));
+  return noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret: privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack)), gone: retiredIds(base) }));
 }
 
 export function publicSlice(base: URL) {
@@ -61,7 +68,7 @@ export function publicSlice(base: URL) {
   // owner edits the note or explicitly publishes anyway (`note_override`, for exactly these notes). It is then hidden like any other, so
   // nothing that rests on it is published either. Sealed text (in private/) is checked by whoever holds the key: the desk when the note is
   // written, and every push (the desk's and `mw sync`), so a hand edit made outside the desk is caught before it reaches the host.
-  const notes = noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret, also: hidden }));
+  const notes = noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret, also: hidden, gone: retiredIds(base) }));
   const noteHeld = allRecords.filter((r) => !hidden.has(String(r.id)) && !notesCleared(r, notes)).map((r) => String(r.id));
   for (const id of noteHeld) hidden.add(id);
   const out = (id: unknown) => typeof id === "string" && hidden.has(recordOf(id));

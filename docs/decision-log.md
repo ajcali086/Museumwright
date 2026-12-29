@@ -420,3 +420,18 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **Merge, retire and undo keep their word about files git doesn't hold.** A write the check refuses deletes nothing. An undo that can't put everything back refuses and touches nothing. The preview says beforehand what can't be undone, in the same words for every record with a photograph. Data in tests: SYNTHETIC.
 - **Pairing two items does the same.** The photographs are copied across, and the originals go only once the pairing is kept. A file no record lists is never written over.
 - **Not decided here.** Whether such files are kept for a while so a merge can be undone in full: how far a deletion reaches is Andrew's.
+
+## 2026-12-28 (PR 132 merged)
+
+- **PR 132 (MW-OVS-040, first part) is on main** as c38ac20, tree b5f647c, the tree checked 13 of 13 at 63d9a69.
+
+## 2026-12-28 (MW-OVS-048, record IDs in notes)
+
+- **A note is held back if it names any record ID that isn't a shown record's (Andrew, 2026-12-28).** A private one, one that went and one never given get the same answer, so the answer never says which are private. The same holds for questions, evidence notes and Both Stand history. The owner at the laptop can still publish it anyway. The refusal says "something kept private, or a record that isn't shown", whichever it was (Andrew, same day).
+- **Made stricter (Chief's V2 of 8ff3784 did not pass, S1).** What looks like an ID is held back in more spellings, broken-up ones included. The random ID of a record kept back or retired is also met letter for letter, however it is written, on hand-written pages too. Nobody can guess a random ID, so that answer tells nothing to anyone who hadn't one already.
+- **Stricter again (Chief's V2 of 5171ee6 did not pass, S1).** Anything that isn't a letter or a digit may stand between an ID's parts, however much of it: a list of the signs that count always lacked one. An accent drawn over a letter changes nothing.
+- **The build reads the list of retired IDs,** to hold back what names one, and publishes nothing from it. It is the one file beyond its own list that it may read, and the museum's check allows exactly that. A list that can't be read stops the build and the push. A push also looks at the note that settles a Both Stand entry and at an entity's notes, as the build does. A museum gets this when its tools are updated.
+- **Accepted cost, more of it.** "r-0001, 3 May" and "r-0001 (2 pages)" are held back, since they may be a longer number; "r-0001, 1912" isn't. So is an initial with no full stop before a name of eight letters. *Rejected:* checking such numbers against the private ones only, which would tell whoever asked which numbers are private.
+- **How an ID is known.** "r-" and three digits or more, or the eight characters of a random one, whatever its capitals and in its usual spacings. An initial before a year ("J. R. 1912") isn't one. *Accepted cost:* text that looks like an ID, "R-101" say, is held back too.
+- **On hand-written pages,** the IDs of records kept back count, as their titles do. Any other ID-like text there passes: a page's own code may hold it.
+- **A merge's own note** names the record that went, and is given to nobody but the owner, so it doesn't stop a merge.
