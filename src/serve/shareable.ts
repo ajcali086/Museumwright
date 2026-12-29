@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { clearedFor, heldBack, joinHidden, lessMerges, noteIndex, overlaps, wordsCleared, type NoteIndex } from "../notescan.ts";
+import { clearedFor, heldBack, joinHidden, lessMerges, lessNamed, lessSources, noteIndex, overlaps, wordsCleared, type NoteIndex } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
 import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
@@ -178,27 +178,46 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     const without = (r: Record<string, unknown>, ...keys: string[]) => Object.fromEntries(Object.entries(r).filter(([k]) => !keys.includes(k)));
     // A shown record whose title, text or public details name one that isn't shown stays out whole, with all that rests on it, as on the site.
     const all = rows("src/model/records"), { idx: notes } = heldBack(all.map((x) => x.r), committedIdx);
-    for (const { f, r } of all) if (!hidden.has(String(r.id)) && !wordsCleared(r, notes)) hidden.add(String(r.id)), w.heldBack.push(f);
-    for (const { f, r } of all) {
-      if (hidden.has(String(r.id))) continue;
+    for (const { f, r } of all) if (!hidden.has(String(r.id)) && !wordsCleared("record", r, notes)) hidden.add(String(r.id)), w.heldBack.push(f);
+    for (const { f, r: r0 } of all) {
+      if (hidden.has(String(r0.id))) continue;
+      const r = lessSources(r0, notes);
+      if (r !== r0) put(f, r);
       if (!rowCleared("record", r, notes)) put(f, without(r, "notes", "note_override"));
       else if (r.note_override || lessMerges(r) !== r) put(f, without(lessMerges(r), "note_override"));
     }
     for (const { f, r } of rows("src/model/questions")) {
-      if (!rowCleared("question", r, notes)) rmSync(join(at, f), { force: true });
+      if (!rowCleared("question", r, notes) || !wordsCleared("question", r, notes)) rmSync(join(at, f), { force: true });
       else if (r.note_override) put(f, without(r, "note_override"));
     }
     for (const { f, r } of rows("src/model/both-stand")) {
-      if (!rowCleared("bothstand", r, notes)) put(f, without(r, "history", "settled_note", "note_override"));
+      if (!wordsCleared("bothstand", r, notes)) rmSync(join(at, f), { force: true });
+      else if (!rowCleared("bothstand", r, notes)) put(f, without(r, "history", "settled_note", "note_override"));
       else if (r.note_override) put(f, without(r, "note_override"));
     }
     try {
       const ev = JSON.parse(readFileSync(join(at, "src/model/evidence.json"), "utf8")) as Record<string, unknown>[];
-      if (Array.isArray(ev)) put("src/model/evidence.json", ev.filter((e) => rowCleared("evidence", e, notes)).map((e) => without(e, "note_override")));
+      if (Array.isArray(ev)) put("src/model/evidence.json", ev.filter((e) => rowCleared("evidence", e, notes) && wordsCleared("evidence", e, notes)).map((e) => without(e, "note_override")));
     } catch {
       // no evidence file
     }
-    for (const { f, r } of rows("src/model/entities")) {
+    try {
+      const links = JSON.parse(readFileSync(join(at, "src/model/links.json"), "utf8")) as Record<string, unknown>[];
+      if (Array.isArray(links)) put("src/model/links.json", links.filter((l) => wordsCleared("link", l, notes)).map((l) => without(l, "note_override")));
+    } catch {
+      // no links file
+    }
+    try {
+      const own = JSON.parse(readFileSync(join(at, "src/model/museum.json"), "utf8")) as Record<string, unknown>;
+      if (!wordsCleared("museum", own, notes)) put("src/model/museum.json", lessNamed(without(own, "note_override"), notes));
+      else if (own.note_override) put("src/model/museum.json", without(own, "note_override"));
+    } catch {
+      // no museum file
+    }
+    for (const { f, r: r0 } of rows("src/model/entities")) {
+      if (!wordsCleared("entity", r0, notes)) { rmSync(join(at, f), { force: true }); continue; }
+      const r = without(r0, "note_override");
+      if (r0.note_override) put(f, r);
       if (!Array.isArray(r.notes)) continue;
       const kept = (r.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && (keyless || overlaps(n.note, notes))));
       if (kept.length !== r.notes.length) put(f, { ...r, notes: kept });

@@ -60,7 +60,7 @@ import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheldToSend } from "./withheld.ts";
 import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, WORDS_OVERRIDE_LABEL, WORDS_REFUSAL, overridden, wordsCleared, wordsPrint, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
+import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, WORDS_OVERRIDE_LABEL, WORDS_REFUSAL, overridden, wordsCleared, wordsPrint, wordsRefusal, lessNamed, lessSources, publicWords, SOURCES, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
 import { describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature, secretFields } from "../notegate.ts";
 import { isHandWritten, oddFiles, sayRefused } from "../publicfiles.ts";
 import { checkRoot, clearChecks, commitToSend, pushBreaches } from "../pushcheck.ts";
@@ -397,7 +397,7 @@ export function createMuseumServer(opts: ServeOptions) {
     const cleared = limited || !seesPrivate;
     let idx: ReturnType<typeof museumIndex> | undefined;
     const noteIdx = () => (idx ??= museumIndex(dir, key));
-    const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private" || !wordsCleared(r as never, noteIdx())).map((r) => r.id));
+    const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private" || !wordsCleared("record", r as never, noteIdx())).map((r) => r.id));
     // A phone, or the owner's passcode from another device, is told nothing of the private records: not how many there are, not their ids
     // or kinds (Shuck, 2026-12-19: no private count anywhere; the phone count finding, 2026-12-21). The one exception is what this very
     // session photographed, so it can add a back: it knows those already. Stubs are not records: they are listed apart and counted nowhere.
@@ -435,9 +435,19 @@ export function createMuseumServer(opts: ServeOptions) {
       if (sealed) Object.defineProperty(out, "sealedPassages", { value: sealed, enumerable: false });
       return out as T;
     };
+    // Every other word of a row is held to the same (Chief's V2 of #134): the row goes, or, of where a record came from, what names the ID.
+    const said = (kind: Gated, row: unknown) => !cleared || wordsCleared(kind, row as Record<string, unknown>, noteIdx());
+    const pointsAt = <T,>(r: T): T => {
+      const row = r as Record<string, unknown>, less = lessSources(row, noteIdx());
+      const from = row.found_in, gone = from !== undefined && (hiddenIds.has(String(from)) || (!seesPrivate && !live.has(String(from))));
+      const out = strip(r, ...(gone ? ["found_in"] : []), ...(less === row ? [] : SOURCES)) as Record<string, unknown>;
+      if (less !== row) for (const k of SOURCES) if (less[k] !== undefined) out[k] = less[k];
+      return out as T;
+    };
     const m = !cleared ? m0 : {
       ...m0,
-      records: m0.records.map((r) => {
+      records: m0.records.map((r0) => {
+        const r = pointsAt(r0);
         if (!ok("record", r)) return strip(r, "notes", "note_override");
         const less = seesPrivate ? r : lessMerges(r as Record<string, unknown>);
         const { notes: kept } = less as { notes?: unknown };
@@ -445,15 +455,16 @@ export function createMuseumServer(opts: ServeOptions) {
         if (less !== r && kept) (out as { notes?: unknown }).notes = kept;
         return out;
       }),
-      entities: m0.entities.map((e) => (Array.isArray((e as { notes?: unknown }).notes) ? { ...e, notes: ((e as { notes: { note?: unknown }[] }).notes).filter((n) => !(typeof n?.note === "string" && (keyless || overlaps(n.note, noteIdx())))) } : e)),
-      questions: m0.questions.filter((q) => ok("question", q)).map((q) => strip(q, "note_override")),
-      evidence: (m0.evidence as Record<string, unknown>[]).filter((e) => ok("evidence", e)).map((e) => strip(e, "note_override")) as unknown as typeof full.evidence,
+      museum: m0.museum && (said("museum", m0.museum) ? strip(m0.museum, "note_override") : lessNamed(strip(m0.museum, "note_override"), noteIdx())!),
+      entities: m0.entities.filter((e) => said("entity", e)).map((e) => strip(e, "note_override")).map((e) => (Array.isArray((e as { notes?: unknown }).notes) ? { ...e, notes: ((e as { notes: { note?: unknown }[] }).notes).filter((n) => !(typeof n?.note === "string" && (keyless || overlaps(n.note, noteIdx())))) } : e)),
+      questions: m0.questions.filter((q) => ok("question", q) && said("question", q)).map((q) => strip(q, "note_override")),
+      evidence: (m0.evidence as Record<string, unknown>[]).filter((e) => ok("evidence", e) && said("evidence", e)).map((e) => strip(e, "note_override")) as unknown as typeof full.evidence,
     };
     // A pair is withheld from a limited session if it is unreleased, has a sealed side, or rests on a record this session may not see.
     const touchesHidden = (...ids: (string | undefined)[]) => ids.some((i) => !!i && hiddenIds.has(i));
     const withheldPairs = !limited ? [] : [...readBothStand(dir).filter((b) => !(b.released === true && !isSealed(b as unknown as Pair))).map((b) => b.id), ...hiddenIds];
     const pairsOf = () => {
-      const all = readBothStand(dir);
+      const all = readBothStand(dir).filter((b) => said("bothstand", b));
       if (!limited) return all;
       return all.filter((b) => {
         const spans = [(b as { claim_a?: { span: string } }).claim_a?.span, (b as { claim_b?: { span: string } }).claim_b?.span];
@@ -502,7 +513,7 @@ export function createMuseumServer(opts: ServeOptions) {
       sealedMove: limited || !seesPrivate ? undefined : { canSeal: vaultExists(dir), waiting: toMove(dir, readBothStand(dir) as never, readBothStandGit(dir) as never).map((e) => e.id) },
       bothStandNotes: limited ? { weights: {}, toolsCurrent: true, toolFiles: [], waiting: [] } : bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
       // A link to a private record says the record exists and what it is joined to: hidden with it, as the evidence and the queue are.
-      links: readLinks(dir).filter((l) => ![l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))),
+      links: readLinks(dir).filter((l) => ![l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i))) && said("link", l)).map((l) => (cleared ? strip(l, "note_override") : l)),
       evidence: m.evidence,
       site: { ...site(), exposure: limited ? undefined : exposure(dir), uploads: limited ? undefined : uploadsNeedMoving(dir) },
       // The next ID, less the records shown, would be the private count (the phone count finding): a session that can't open private
@@ -573,19 +584,18 @@ export function createMuseumServer(opts: ServeOptions) {
     if (kind === "bothstand" && hiddenEntry(r)) return r;
     // An entry resting on a record visitors never see isn't shown to them either: not gated.
     if (kind === "bothstand" && [r.claim_a, r.claim_b].some((c) => { const id = String((c as { span?: unknown } | undefined)?.span ?? "").split("#")[0].replace(/^plate:/, ""); try { return visitorHidden(JSON.parse(readFileSync(join(dir, "src/model/records", `${id}.json`), "utf8"))); } catch { return false; } })) return r;
-    if (!freeText(kind, r).length && kind !== "record") return r;
-    if (kind === "evidence") {
+    if (kind === "evidence" || kind === "link") {
       const shownRec = (id: unknown) => { try { return !visitorHidden(JSON.parse(readFileSync(join(dir, "src/model/records", `${String(id ?? "").split("#")[0]}.json`), "utf8"))); } catch { return false; } };
-      if (!shownRec(r.record) || !shownRec((r.claim as { span?: unknown } | undefined)?.span)) return r;
+      if (kind === "link" ? !shownRec(r.from) || !shownRec(r.to) : !shownRec(r.record) || !shownRec((r.claim as { span?: unknown } | undefined)?.span)) return r;
     }
     const idx = museumIndex(dir, g.key, kind === "record" || kind === "bothstand" ? String(r.id) : undefined);
-    const words = kind === "record" && !wordsCleared(r, idx);
+    const words = !wordsCleared(kind, r, idx);
     if (!words && rowCleared(kind, r, idx)) return r;
-    const refusal = words ? (rowCleared(kind, r, idx) ? WORDS_REFUSAL : WORDS_REFUSAL.replace("This record's title, text or public details mention", "This record's notes, and its title, text or public details, mention")) : kind === "record" ? NOTE_REFUSAL : NOTE_REFUSAL.replace("This note", kind === "question" ? "This question" : kind === "evidence" ? "This evidence note" : "This history note").replace("this record", kind === "question" ? "this question" : kind === "evidence" ? "this evidence link" : "this entry");
+    const refusal = words ? (kind !== "record" || rowCleared(kind, r, idx) ? wordsRefusal(kind) : WORDS_REFUSAL.replace("This record's title, text or public details mention", "This record's notes, and its title, text or public details, mention")) : kind === "record" ? NOTE_REFUSAL : NOTE_REFUSAL.replace("This note", kind === "question" ? "This question" : kind === "evidence" ? "This evidence note" : "This history note").replace("this record", kind === "question" ? "this question" : kind === "evidence" ? "this evidence link" : "this entry");
     if (!g.override) throw new DeskError(409, refusal, { noteGate: true, ...(g.atLaptop ? { [kind]: String(r.id), overrideLabel: words ? WORDS_OVERRIDE_LABEL : NOTE_OVERRIDE_LABEL } : {}) });
     if (!g.atLaptop) throw new DeskError(403, "Only the owner, at the laptop, can publish a note like this anyway.");
     if (!g.preview && vaultExists(dir)) audit(dir, { who: g.who, tier: g.tier, action: "note-override", item: String(r.id) });
-    return { ...r, note_override: { notes: words ? wordsPrint(r, idx.secret) : rowPrint(kind, r), at: new Date().toISOString() } };
+    return { ...r, note_override: { notes: words ? wordsPrint(kind, r, idx.secret) : rowPrint(kind, r), at: new Date().toISOString() } };
   }
   const gateRecord = (after: Record<string, unknown>, g: Gate) => gateRow("record", after, g);
   /** The gate over a plan: every record, question, Both Stand entry and evidence link it writes (an evidence row only if it changed). */
@@ -594,12 +604,14 @@ export function createMuseumServer(opts: ServeOptions) {
       ...plan,
       writes: plan.writes.map((w) => {
         if (w.delete || w.after === undefined) return w;
-        const kind: Gated | undefined = /^src\/model\/records\/[^/]+\.json$/.test(w.path) ? "record" : /^src\/model\/questions\/[^/]+\.json$/.test(w.path) ? "question" : /^src\/model\/both-stand\/[^/]+\.json$/.test(w.path) ? "bothstand" : undefined;
+        const kind: Gated | undefined = /^src\/model\/records\/[^/]+\.json$/.test(w.path) ? "record" : /^src\/model\/questions\/[^/]+\.json$/.test(w.path) ? "question" : /^src\/model\/both-stand\/[^/]+\.json$/.test(w.path) ? "bothstand" : /^src\/model\/entities\/[^/]+\.json$/.test(w.path) ? "entity" : w.path === "src/model/museum.json" ? "museum" : undefined;
+        // An entity whose words don't change (a record it is anchored to goes, say) isn't stopped for them here: the site and a push are.
+        if (kind === "entity" || kind === "museum") { try { const was = JSON.parse(readFileSync(join(dir, w.path), "utf8")), now = JSON.parse(w.after); if (JSON.stringify([was.note_override, publicWords(kind, was)]) === JSON.stringify([now.note_override, publicWords(kind, now)])) return w; } catch { /* a new one */ } }
         if (kind) return { ...w, after: body(gateRow(kind, JSON.parse(w.after), g)) };
-        if (w.path === "src/model/evidence.json") {
+        if (w.path === "src/model/evidence.json" || w.path === "src/model/links.json") {
           const before = new Map(((): Record<string, unknown>[] => { try { return JSON.parse(readFileSync(join(dir, w.path), "utf8")); } catch { return []; } })().map((e) => [String(e.id), JSON.stringify(e)]));
           const rows = JSON.parse(w.after) as Record<string, unknown>[];
-          return { ...w, after: body(rows.map((e) => (before.get(String(e.id)) === JSON.stringify(e) ? e : gateRow("evidence", e, g)))) };
+          return { ...w, after: body(rows.map((e) => (before.get(String(e.id)) === JSON.stringify(e) ? e : gateRow(w.path.endsWith("links.json") ? "link" : "evidence", e, g)))) };
         }
         return w;
       }),

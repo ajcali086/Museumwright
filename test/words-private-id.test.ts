@@ -38,16 +38,16 @@ describe("a record's own words", () => {
   it("a private field, never published, doesn't stop the record, and no fingerprint is made of it", () => {
     const r = rec("r-0001", { fields: { paid: "r-0002" } }), secret = new Set(["paid"]);
     assert.ok(recordCleared(r, noteIndex(committedHidden([r, hid], { secret }))));
-    assert.equal(wordsPrint(r, secret), wordsPrint({ ...r, fields: { paid: "something else" } }, secret));
+    assert.equal(wordsPrint("record", r, secret), wordsPrint("record", { ...r, fields: { paid: "something else" } }, secret));
   });
 
   it("an override made for the notes doesn't clear the words; one made for both does, until either is edited", () => {
     const notes = [{ date: "2026-12-28", note: said }], i = idx([rec("r-0001"), hid]);
     const r = rec("r-0001", { notes, caption: said }), by = (p: string, x = r) => ({ ...x, note_override: { notes: p, at: "2026-12-28" } });
     assert.ok(!recordCleared(by(notesPrint(notes)), i));
-    assert.ok(recordCleared(by(wordsPrint(r)), i));
-    assert.ok(!recordCleared(by(wordsPrint(r), { ...r, caption: `${said} And more.` }), i));
-    assert.ok(!recordCleared(by(wordsPrint(r), { ...r, notes: [{ date: "2026-12-28", note: `${said} And more.` }] }), i));
+    assert.ok(recordCleared(by(wordsPrint("record", r)), i));
+    assert.ok(!recordCleared(by(wordsPrint("record", r), { ...r, caption: `${said} And more.` }), i));
+    assert.ok(!recordCleared(by(wordsPrint("record", r), { ...r, notes: [{ date: "2026-12-28", note: `${said} And more.` }] }), i));
     assert.ok(recordCleared(by(notesPrint(notes), rec("r-0001", { notes })), i), "one made before this still holds for the notes");
   });
 

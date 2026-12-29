@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ARCHIVE_CSS, archiveHtml } from "./lib/archive.ts";
 import { createCite, type Slice } from "./lib/cite.ts";
+import { namesKept } from "./lib/notescan.ts";
 import { noteGateIndex, publicSlice } from "./lib/public.ts";
 import { checkPublic, listedNames, oddFiles, publicFiles, sayRefused, sinceChecked } from "./lib/publicfiles.ts";
 
@@ -86,7 +87,10 @@ const hidden = (existsSync(recordsDir) ? readdirSync(recordsDir).filter((f) => f
   }
 });
 const namedFor = (name: string, id: string) => !!id && name.toLowerCase().startsWith(id.toLowerCase()) && !/[\p{L}\p{N}]/u.test(name.charAt(id.length));
-const isHidden = (name: string) => hidden.some((h) => h.files.includes(name.toLowerCase()) || namedFor(name, h.id));
+// A file whose name names a record kept back, or one retired, stays back too, unless a shown record lists it (Chief's V2 of #134).
+const listedByShown = new Set(slice.records.flatMap((r) => { const m = (r as { media?: unknown }).media; return (Array.isArray(m) ? m : []).flatMap((x) => listedNames(x).map((n) => n.toLowerCase())); }));
+const ids = noteGateIndex(root);
+const isHidden = (name: string) => hidden.some((h) => h.files.includes(name.toLowerCase()) || namedFor(name, h.id)) || (!listedByShown.has(name.toLowerCase()) && namesKept(name, ids));
 // Joined as paths, never as addresses: in an address, #, ? and % in a file's name mean something else, so it was another file, or none
 // (Chief's re-V2 of #119).
 const held = join(museum, "media/uploads");
