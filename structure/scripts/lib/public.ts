@@ -48,8 +48,9 @@ const recordOf = (span: string) => (span.startsWith("plate:") ? span.slice(6) : 
 /** The IDs retired, to hold back whatever still names one (Chief's V2, 2026-12-28): matched against, never published. Every museum has the list, so one that is missing, or can't be read, stops the build. */
 function retiredIds(base: URL): string[] {
   const list = readJson<unknown>(base, "meta/tombstones.json", null);
-  if (!Array.isArray(list)) throw new Error("The list of retired IDs can't be read, so nothing can be published.");
-  return list.map((t) => String((t as { id?: unknown } | null)?.id ?? ""));
+  const ids = Array.isArray(list) ? list.map((t) => (t as { id?: unknown } | null)?.id) : [undefined];
+  if (!ids.every((id): id is string => typeof id === "string" && !!id)) throw new Error("The list of retired IDs can't be read, so nothing can be published.");
+  return ids;
 }
 
 /** The notes gate's index from what is committed (no key: sealed words are the push's to check). The build checks hand-written pages with it. */

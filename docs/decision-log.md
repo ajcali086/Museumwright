@@ -458,7 +458,8 @@ Verification scope: Linux harness only, built public output scanned for a plante
 ## 2026-12-29 (IDs written so as to pass, and a missing list)
 
 - **Four gaps closed before 0.1.18 (Andrew, 2026-12-29: "yes, add the small PR for the four gaps before 0.1.18").** They are the Chief's queries on #133 and #134; Duet's V2 of #134 asked for the first and the last before the release.
-- **No list of retired IDs, no publishing.** Every museum has the list, so one that is missing, leads nowhere or can't be read stops the build, a push and the shareable copy. It used to read as empty.
+- **No list of retired IDs, no publishing.** Every museum has the list, so one that is missing, leads nowhere, can't be read or has an entry without an ID stops the build, a push and the shareable copy. It used to read as empty.
 - **An ID is read in any script's figures,** and so is a private number. Tags in the middle of one, or written out as text, don't hide it.
 - **An ID run into letters or figures before it** ("xr-0002", "2026r-0002") counts too. Many words end in "r" and take a number, so after two letters or more only a number that starts with nought does. *Accepted cost:* "paper-001" is held until the owner publishes it anyway; "letter-1923" isn't.
+- **A random ID run into a word** ("IMGr" and its eight characters) is found on hand-written pages and in file names as in typed fields, letter for letter (Duet's V2 of this PR). Accepted for 0.1.18, by Duet: a number that doesn't start with nought, run into a word, isn't taken for an ID.
 - **What points at a record that was never given** is left out of the shareable copy too, as on the site (Duet's V2 of #134).

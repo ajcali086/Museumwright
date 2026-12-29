@@ -370,8 +370,9 @@ function idForms(raw: string, address = true): Set<string> {
 /**
  * Does part of a page name a record kept back or retired? A page's code may hold anything ("r-100" is a sum), so there only their own IDs
  * count, where a word begins and ends. Read from each letter one begins with, no further than the text could still be one of them.
+ * A random one counts run into other words too, letter for letter, as in a typed field: no ordinary word spells one (Duet's V2 of #135).
  */
-export function namesKept(raw: string, { ids: { whole, starts } }: NoteIndex): boolean {
+export function namesKept(raw: string, { ids: { whole, starts }, random, held }: NoteIndex): boolean {
   if (!whole.size) return false;
   const first = new RegExp(`(?<![\\p{L}\\p{N}])[${[...starts].filter((x) => x.length === 1).join("")}]`, "gu");
   // A tag written to be read, not obeyed ("&lt;b&gt;"): how a page's own tags are read is the caller's to look at.
@@ -380,6 +381,16 @@ export function namesKept(raw: string, { ids: { whole, starts } }: NoteIndex): b
   for (const f of forms) {
     const t = f.toLowerCase();
     if (runInto(t, (id) => whole.has(`r${id}`))) return true;
+    if (random.size || held?.size) for (let at = t.indexOf("r"); at >= 0; at = t.indexOf("r", at + 1)) {
+      let run = "r";
+      for (let i = at + 1; i < t.length && run.length < 9; i++) {
+        const c = t.charCodeAt(i), own = (c >= 48 && c <= 57) || (c >= 97 && c <= 122);
+        if (!own && (c < 128 || !/[\p{L}\p{N}]/u.test(String.fromCodePoint(t.codePointAt(i)!)))) continue;
+        run += t[i];
+        if (!starts.has(run)) break;
+      }
+      if (run.length === 9 && (random.has(run) || held?.has(run))) return true;
+    }
     for (const m of t.matchAll(first)) {
       let run = m[0], i = m.index + 1;
       for (; i < t.length; i++) {
