@@ -10,7 +10,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { join } from "node:path";
 import { readState } from "./faces.ts";
 import { STRUCTURE } from "./init.ts";
-import { committedHidden, hiddenEntry, joinHidden, noteIndex, overlaps, rowCleared, scanFile, SCAN_LIMIT, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
+import { committedHidden, hiddenEntry, joinHidden, noteIndex, heldBack, overlaps, recordCleared, rowCleared, wordsCleared, scanFile, SCAN_LIMIT, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
 import { readOcr } from "./ocrstore.ts";
 import { packFor } from "./pack.ts";
 import { checkPublic, sayRefused } from "./publicfiles.ts";
@@ -71,7 +71,8 @@ export const committedHiddenIn = (dir: string, shown?: string): HiddenText =>
 
 /** The whole index: what is committed, plus what the key opens. `shown` is a record or Both Stand entry about to be shown, whose own words don't count against it. */
 export function museumIndex(dir: string, key?: Buffer, shown?: string): NoteIndex {
-  return noteIndex(joinHidden(committedHiddenIn(dir, shown), sealedHidden(dir, key)));
+  // A record that stays off the site for what it mentions isn't shown either.
+  return heldBack(folder(dir, "src/model/records"), noteIndex(joinHidden(committedHiddenIn(dir, shown), sealedHidden(dir, key))), shown).idx;
 }
 
 /**
@@ -109,22 +110,31 @@ export function scanMuseumFile(root: string, rel: string, idx: NoteIndex): "clea
 }
 
 /** Something that would be published and isn't cleared: named by the owner's own record, question, evidence link or page, never by what it matched. */
-export type Breach = { kind: "record" | "question" | "evidence" | "bothstand" | "entity" | "page"; id: string; unchecked?: true; link?: true; odd?: true; changed?: true; saved?: true };
+export type Breach = { kind: "record" | "question" | "evidence" | "bothstand" | "entity" | "link" | "museum" | "page"; id: string; unchecked?: true; link?: true; odd?: true; changed?: true; saved?: true; words?: true };
 export function breaches(dir: string, idx: NoteIndex): Breach[] {
   const records = folder(dir, "src/model/records");
   const out: Breach[] = [];
-  for (const r of records) if (!visitorHidden(r) && !rowCleared("record", r, idx)) out.push({ kind: "record", id: String(r.id) });
-  for (const q of folder(dir, "src/model/questions")) if (!rowCleared("question", q, idx)) out.push({ kind: "question", id: String(q.id) });
-  for (const e of json<Record<string, unknown>[]>(dir, "src/model/evidence.json", [])) if (!rowCleared("evidence", e, idx)) out.push({ kind: "evidence", id: String(e.id) });
+  for (const r of records) if (!visitorHidden(r) && !recordCleared(r, idx)) out.push({ kind: "record", id: String(r.id), ...(rowCleared("record", r, idx) ? { words: true as const } : {}) });
+  for (const q of folder(dir, "src/model/questions")) if (!rowCleared("question", q, idx) || !wordsCleared("question", q, idx)) out.push({ kind: "question", id: String(q.id) });
   // What the build publishes of these two is judged there without the key, so whoever holds it looks here (Chief's V2, 2026-12-28).
   const away = new Set(records.filter(visitorHidden).map((r) => String(r.id)));
   const rests = (span: unknown) => { const s = String(span ?? ""); return away.has(s.startsWith("plate:") ? s.slice(6) : s.split("#")[0]); };
-  for (const b of folder(dir, "src/model/both-stand"))
-    if (!hiddenEntry(b) && ![b.claim_a, b.claim_b].some((x) => rests((x as { span?: unknown } | undefined)?.span)) && typeof b.settled_note === "string" && overlaps(b.settled_note, idx) && !rowCleared("bothstand", b, idx)) out.push({ kind: "bothstand", id: String(b.id) });
+  const list = (rel: string) => { const x = json<unknown>(dir, rel, []); return (Array.isArray(x) ? x : []) as Record<string, unknown>[]; };
+  const spanOf = (x: unknown) => (x as { span?: unknown } | undefined)?.span;
+  for (const e of list("src/model/evidence.json")) if (!rowCleared("evidence", e, idx) || (!rests(e.record) && !rests(spanOf(e.claim)) && !wordsCleared("evidence", e, idx))) out.push({ kind: "evidence", id: String(e.id) });
+  for (const l of list("src/model/links.json")) if (!rests(l.from) && !rests(l.to) && !wordsCleared("link", l, idx)) out.push({ kind: "link", id: String(l.id) });
+  const museum = json<Record<string, unknown> | null>(dir, "src/model/museum.json", null);
+  if (museum && !wordsCleared("museum", museum, idx)) out.push({ kind: "museum", id: "museum" });
+  for (const b of folder(dir, "src/model/both-stand")) {
+    if (hiddenEntry(b) || [b.claim_a, b.claim_b].some((x) => rests(spanOf(x)))) continue;
+    if (!wordsCleared("bothstand", b, idx)) out.push({ kind: "bothstand", id: String(b.id), words: true });
+    else if (typeof b.settled_note === "string" && overlaps(b.settled_note, idx) && !rowCleared("bothstand", b, idx)) out.push({ kind: "bothstand", id: String(b.id) });
+  }
   for (const e of folder(dir, "src/model/entities")) {
     const anchors = Array.isArray(e.anchors) ? e.anchors : [];
     if (anchors.length && anchors.every(rests)) continue;
-    if (Array.isArray(e.notes) && e.notes.some((n) => typeof (n as { note?: unknown } | null)?.note === "string" && overlaps((n as { note: string }).note, idx))) out.push({ kind: "entity", id: String(e.slug ?? e.id) });
+    if (!wordsCleared("entity", e, idx)) out.push({ kind: "entity", id: String(e.slug ?? e.id), words: true });
+    else if (Array.isArray(e.notes) && e.notes.some((n) => typeof (n as { note?: unknown } | null)?.note === "string" && overlaps((n as { note: string }).note, idx))) out.push({ kind: "entity", id: String(e.slug ?? e.id) });
   }
   const c = checkPublic(dir, idx, "refused", fromTemplate);
   const page = (ids: string[], why: Partial<Breach> = {}) => out.push(...ids.map((id) => ({ kind: "page" as const, id, ...why })));
@@ -132,9 +142,19 @@ export function breaches(dir: string, idx: NoteIndex): Breach[] {
   return out;
 }
 
+/** What of each kind a push names: its notes, or its other words. */
+const PARTS: Record<Exclude<Breach["kind"], "museum">, [string, string]> = {
+  record: ["the notes of", "the title, text or public details of"],
+  question: ["the question", "the question"],
+  evidence: ["the evidence link", "the evidence link"],
+  bothstand: ["the note that settles", "the title, claims or details of"],
+  entity: ["the notes of the entity", "the name or details of the entity"],
+  link: ["the link", "the link"],
+  page: ["the page", "the page"],
+};
 /** The refusal for a push: what is the owner's to fix, never what it matched. */
 const describeMentions = (b: Breach[]) =>
-  `Something that would be published mentions something kept private, or a record that isn't shown, so nothing was sent: ${b.slice(0, 12).map((x) => (x.kind === "page" ? `the page ${x.id}` : `${x.kind === "record" ? "the notes of" : x.kind === "question" ? "the question" : x.kind === "bothstand" ? "the note that settles" : x.kind === "entity" ? "the notes of the entity" : "the evidence link"} ${x.id}`)).join(", ")}${b.length > 12 ? `, and ${b.length - 12} more` : ""}. Edit them, or keep those records private; a note can also be published anyway from its record on the desk, by the owner at the laptop.`;
+  `Something that would be published mentions something kept private, or a record that isn't shown, so nothing was sent: ${b.slice(0, 12).map((x) => (x.kind === "museum" ? "the museum's own details" : `${PARTS[x.kind][x.words ? 1 : 0]} ${x.id}`)).join(", ")}${b.length > 12 ? `, and ${b.length - 12} more` : ""}. Edit them, or keep those records private; a note can also be published anyway from its record on the desk, by the owner at the laptop.`;
 export function describeBreaches(b: Breach[]): string {
   const ids = (k: "link" | "odd" | "changed" | "unchecked") => b.filter((x) => x[k]).map((x) => x.id);
   const rest = b.filter((x) => !x.unchecked && !x.link && !x.odd && !x.changed);

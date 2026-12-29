@@ -8,18 +8,20 @@
  */
 import { readFolder, readJson } from "./files.ts";
 import { loadPack, privateFieldNames } from "./pack.ts";
-import { committedHidden, lessMerges, noteIndex, notesCleared, overlaps, rowCleared } from "./notescan.ts";
+import { committedHidden, lessMerges, lessNamed, lessSources, noteIndex, heldBack, overlaps, rowCleared, wordsCleared, type Gated } from "./notescan.ts";
 
 export const PUBLIC_FOLDERS = ["src/model/records", "src/model/entities", "src/model/questions", "src/model/both-stand"] as const;
 export const PUBLIC_FILES = ["src/model/museum.json", "src/model/evidence.json", "src/model/links.json"] as const;
 
-/** Where an entry came from in the queue is the desk's business: it is left out, so no proposal's ID reaches a visitor. */
-const unqueued = (rows: unknown[]) =>
-  rows.map((r) => {
-    if (!r || typeof r !== "object") return r;
-    const { from_proposal: _from, ...rest } = r as Record<string, unknown>;
-    return rest;
-  });
+/**
+ * What no row is published with, whatever its kind (Duet's V2 of #134: some kinds had kept it): where it came from in the queue, which is
+ * the desk's business, what is kept `private`, and the owner's override.
+ */
+const bare = <T>(r: T): T => {
+  if (!r || typeof r !== "object") return r;
+  const { from_proposal: _from, private: _private, note_override: _override, ...rest } = r as Record<string, unknown>;
+  return rest as T;
+};
 
 type Row = Record<string, unknown>;
 
@@ -54,7 +56,7 @@ function retiredIds(base: URL): string[] {
 export function noteGateIndex(base: URL) {
   const [allRecords, , , allBothStand] = PUBLIC_FOLDERS.map((dir) => readFolder(base, dir).map((f) => f.data as Row));
   const [museum] = PUBLIC_FILES.map((path) => readJson<unknown>(base, path, null));
-  return noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret: privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack)), gone: retiredIds(base) }));
+  return heldBack(allRecords, noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret: privateFieldNames(loadPack(base, (museum as { pack?: string } | null)?.pack)), gone: retiredIds(base) }))).idx;
 }
 
 export function publicSlice(base: URL) {
@@ -68,11 +70,16 @@ export function publicSlice(base: URL) {
   // owner edits the note or explicitly publishes anyway (`note_override`, for exactly these notes). It is then hidden like any other, so
   // nothing that rests on it is published either. Sealed text (in private/) is checked by whoever holds the key: the desk when the note is
   // written, and every push (the desk's and `mw sync`), so a hand edit made outside the desk is caught before it reaches the host.
-  const notes = noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret, also: hidden, gone: retiredIds(base) }));
-  const noteHeld = allRecords.filter((r) => !hidden.has(String(r.id)) && !notesCleared(r, notes)).map((r) => String(r.id));
+  // The same for its title, text and public details, and for a record that names one held off this way (Andrew, 2026-12-28).
+  const { held: noteHeld, idx: notes } = heldBack(allRecords, noteIndex(committedHidden(allRecords, { bothStand: allBothStand, secret, also: hidden, gone: retiredIds(base) })));
   for (const id of noteHeld) hidden.add(id);
   const out = (id: unknown) => typeof id === "string" && hidden.has(recordOf(id));
-  const cites = (c: unknown) => out((c as { span?: string } | undefined)?.span);
+  // What points at a record is published only if that record is: one retired, or never given, is no more shown than one kept private.
+  const shown = new Set(allRecords.map((r) => String(r.id)).filter((id) => !hidden.has(id)));
+  const away = (id: unknown) => id !== undefined && id !== null && !(typeof id === "string" && shown.has(recordOf(id)));
+  const cites = (c: unknown) => away((c as { span?: string } | undefined)?.span);
+  /** Free text and every other word of a row (Chief's V2 of #134): cleared, or published anyway by the owner. */
+  const cleared = (kind: Gated, r: Row) => rowCleared(kind, r, notes) && wordsCleared(kind, r, notes);
 
   const records = allRecords
     .filter((r) => !hidden.has(String(r.id)))
@@ -82,22 +89,23 @@ export function publicSlice(base: URL) {
       const f = r.fields as Record<string, unknown> | undefined;
       return f ? { ...r, fields: Object.fromEntries(Object.entries(f).filter(([k]) => !secret.has(k))) } : r;
     })
-    .map((r) => (out(r.found_in) || out(r.follows) ? { ...r, found_in: out(r.found_in) ? undefined : r.found_in, follows: out(r.follows) ? undefined : r.follows } : r));
+    .map((r) => (away(r.found_in) ? { ...r, found_in: undefined } : r))
+    .map((r) => lessSources(r, notes));
   // MW-OVS-011: an alias source names the record that spells the alias; a name only a hidden record holds goes with it.
   const aliasesOf = (e: Row) =>
     Array.isArray(e.aliases)
       ? {
           aliases: (e.aliases as { name: string; sources?: string[] }[]).flatMap((a) => {
             if (!Array.isArray(a.sources) || !a.sources.length) return [a];
-            const kept = a.sources.filter((x) => !out(x));
+            const kept = a.sources.filter((x) => !away(x));
             return kept.length ? [{ ...a, sources: kept }] : [];
           }),
         }
       : {};
   const shownText = new Map(records.map((r) => [String(r.id), wordsOf(r)]));
-  const entities = allEntities.flatMap((e) => {
+  const entities = allEntities.filter((e) => wordsCleared("entity", e, notes)).map(({ note_override: _o, ...e }): Row => e).flatMap((e) => {
     const anchors = (e.anchors as string[] | undefined) ?? [];
-    const kept = anchors.filter((a) => !out(a));
+    const kept = anchors.filter((a) => !away(a));
     if (anchors.length && !kept.length) return [];
     const ent: Row = { ...e, ...(anchors.length ? { anchors: kept } : {}), ...aliasesOf(e) };
     if (!anchors.length) return [ent];
@@ -114,27 +122,32 @@ export function publicSlice(base: URL) {
     return next ? [{ ...named, label: next.name, aliases: aliases.filter((a) => a !== next) }] : [];
   });
   // An evidence link whose note mentions something kept private goes, unless the owner published it anyway (Andrew, 2026-12-21: gated the same way).
-  const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !out(e.record) && !cites(e.claim) && rowCleared("evidence", e, notes)).map(({ note_override: _o, ...e }) => e);
+  const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !away(e.record) && !cites(e.claim) && cleared("evidence", e)).map(({ note_override: _o, ...e }) => e);
   // BOTH_STAND_RELEASE_RULE: a pair is public only when the owner released it, never when a side is sealed, never when it rests on a withheld record.
   const sealedPair = (b: Row) => (Array.isArray(b.sealed_sides) && b.sealed_sides.length > 0) || [b.claim_a, b.claim_b].some((c) => String((c as { span?: string } | undefined)?.span ?? "").startsWith("sealed:"));
   const bothStand = allBothStand
     .filter((b) => b.released === true && !sealedPair(b) && !cites(b.claim_a) && !cites(b.claim_b))
     // Its settling note is published with it: one that mentions something kept private keeps the entry off, unless the owner published it anyway.
     .filter((b) => !(typeof b.settled_note === "string" && overlaps(b.settled_note, notes)) || rowCleared("bothstand", b, notes))
+    .filter((b) => wordsCleared("bothstand", b, notes))
     .map(({ history: _h, leaning: _l, sealed_sides: _s, released: _r, believed_a: _ba, believed_b: _bb, note_override: _o, ...b }) => b)
     // MW-OVS-011: closing evidence that quotes a hidden record goes; the pair then reads as the owner's decision, with no citation to it.
     .map((b) => (Array.isArray(b.resolution_cites) && (b.resolution_cites as unknown[]).some(cites) ? (({ resolution_cites: _rc, ...rest }) => ({ ...rest, resolution: "decision" }))(b) : b));
   // MW-OVS-011: a link stays when both its ends are shown, but a citation into a hidden record (the check allows extra ones) is dropped.
   const links = ((allLinks as Row[] | null) ?? [])
-    .filter((l) => !out(l.from) && !out(l.to))
+    .filter((l) => !away(l.from) && !away(l.to) && wordsCleared("link", l, notes))
+    .map(({ note_override: _o, ...l }): Row => l)
     .map((l) => (Array.isArray(l.cites) && (l.cites as unknown[]).some(cites) ? { ...l, cites: (l.cites as unknown[]).filter((c) => !cites(c)) } : l));
   // A question whose words mention something kept private goes, unless the owner published it anyway (gated the same way as notes).
-  const asked = questions.filter((q) => rowCleared("question", q, notes)).map(({ note_override: _o, ...q }) => q).map((q) => ({
+  const asked = questions.filter((q) => cleared("question", q)).map(({ note_override: _o, ...q }) => q).map((q) => ({
     ...q,
-    ...(Array.isArray(q.last_known_source) ? { last_known_source: (q.last_known_source as string[]).filter((x) => !out(x)) } : {}),
+    ...(Array.isArray(q.last_known_source) ? { last_known_source: (q.last_known_source as string[]).filter((x) => !away(x)) } : {}),
     ...(Array.isArray(q.evidence) ? { evidence: (q.evidence as string[]).filter((x) => !out(x)) } : {}),
   }));
   // An entity's note that mentions something kept private is left out (the owner's override is for a record's notes, as ruled).
   const entityNotes = (e: Row): Row => (Array.isArray(e.notes) ? { ...e, notes: (e.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, notes))) } : e);
-  return { museum, records, entities: entities.map(entityNotes), questions: unqueued(asked), evidence, bothStand: unqueued(bothStand), links: unqueued(links) };
+  // The museum's own details, less any that name such an ID, unless the owner published them anyway.
+  const { note_override: _m, ...about } = (museum ?? {}) as Row;
+  const own = museum && !wordsCleared("museum", museum as Row, notes) ? lessNamed(about, notes) : museum ? about : museum;
+  return { museum: bare(own), records: records.map(bare), entities: entities.map(entityNotes).map(bare), questions: asked.map(bare), evidence: evidence.map(bare), bothStand: bothStand.map(bare), links: links.map(bare) };
 }

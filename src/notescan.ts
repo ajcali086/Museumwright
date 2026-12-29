@@ -17,6 +17,20 @@
  * The refusal never names or quotes the hidden record, its title or the matched text: `overlaps` answers yes or no and nothing else.
  */
 export const NOTE_REFUSAL = "This note mentions something kept private, or a record that isn't shown, so this record can't be published yet. Edit the note, or keep this record private.";
+/** The same for a record's own words: its title, caption, alt text, credit, public details or passages. */
+export const WORDS_REFUSAL = "This record's title, text or public details mention something kept private, or a record that isn't shown, so it can't be published yet. Edit them, or keep this record private.";
+/** The same for the other rows a visitor reads: what each is called, and what of it is meant. */
+const WORDS_OF: Record<Exclude<Gated, "record">, [string, string]> = {
+  question: ["This question's details mention", "this question"],
+  evidence: ["This evidence link's quote or details mention", "this evidence link"],
+  bothstand: ["This entry's title, claims or details mention", "this entry"],
+  entity: ["This entity's name or details mention", "this entity"],
+  link: ["This link's quotes or details mention", "this link"],
+  museum: ["The museum's own details mention", "them"],
+};
+export const wordsRefusal = (kind: Gated): string =>
+  kind === "record" ? WORDS_REFUSAL : WORDS_REFUSAL.replace("This record's title, text or public details mention", WORDS_OF[kind][0]).replace("Edit them, or keep this record private.", "Edit them.").replace("so it can't", `so ${WORDS_OF[kind][1] === "them" ? "they" : WORDS_OF[kind][1]} can't`);
+export const WORDS_OVERRIDE_LABEL = "Publish anyway — I understand these words may reveal private information";
 export const NOTE_OVERRIDE_LABEL = "Publish anyway — I understand this note may reveal private information";
 
 /**
@@ -89,7 +103,12 @@ function foldedAlone(s: string): string {
 
 const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\u0001]+/gu, " ").trim();
 /** Characters no reader sees are gone. */
-const bare = (s: string) => s.replace(HIDDEN_CHARS, "").normalize("NFKC").replace(HIDDEN_CHARS, "").replace(OVERLAID, "$1").replaceAll("\u0001", "");
+const bare = (s: string) => {
+  const seen = s.replace(HIDDEN_CHARS, ""), one = seen.normalize("NFKC");
+  const t = one === seen ? one : one.replace(HIDDEN_CHARS, ""); // reading signs as text is all that could bring one back
+  return (MARK.test(t) ? t.replace(OVERLAID, "$1") : t).replaceAll("\u0001", "");
+};
+const MARK = /\p{M}/u;
 /** Characters no reader sees are spacing: how words come apart when one stands where a space would. */
 const spaced = (s: string) => s.replace(HIDDEN_CHARS, " ").normalize("NFKC").replaceAll("\u0001", " ");
 /** Characters no reader sees are kept as one mark, which may stand for nothing or for a space. */
@@ -192,8 +211,8 @@ const COMMON = new Set(("a about above after again against all also am an and an
 const distinctive = (w: string, raw: string) => !COMMON.has(w) && (w.length >= 4 || /\d/.test(w) || /\p{Lu}/u.test(raw));
 
 /** `shownIds`: every record visitors may see. `hiddenIds`: the ones there are and they may not. `goneIds`: the ones retired. */
-export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[]; goneIds?: string[] };
-export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; shownIds?: Set<string>; ids: Numbers; random: Set<string> };
+export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[]; goneIds?: string[]; secret?: Set<string> };
+export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; shownIds?: Set<string>; ids: Numbers; random: Set<string>; held?: Set<string>; secret?: Set<string> };
 
 const M = 1_000_000_007, B = 131, W = 40;
 let BW = 1;
@@ -240,6 +259,9 @@ function numberIn(words: string[], { whole, starts }: Numbers): boolean {
   return false;
 }
 
+/** The random IDs among these, each as it reads run together. */
+const tightId = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const randomOf = (ids: string[]) => new Set(ids.filter((x) => /^r-[0-9a-z]{8}$/.test(x)).map((x) => x.replace("-", "")));
 /** Built once from the hidden and sealed records' titles and texts; then `overlaps` checks a note (or a whole file) against it quickly. */
 export function noteIndex(hidden: HiddenText): NoteIndex {
   const titles = [...new Set(hidden.titles.flatMap((raw) => readings(raw).filter((t) => t.includes(" ") || distinctive(t, raw))))];
@@ -253,9 +275,9 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
   }
   const shownIds = hidden.shownIds && new Set(hidden.shownIds.map((x) => x.toLowerCase()));
   const kept = [...(hidden.hiddenIds ?? []), ...(hidden.goneIds ?? [])].map((x) => x.toLowerCase()).filter((x) => x && !shownIds?.has(x));
-  const random = new Set(kept.filter((x) => /^r-[0-9a-z]{8}$/.test(x)).map((x) => x.replace("-", "")));
+  const random = randomOf(kept);
   // Joined with a separator no normalized text holds, so a hash that hits is confirmed within one record's text.
-  return { titles, numbers: numbersOf(titles), runs, hashes, chars: all.join("\u0000"), shownIds, ids: startsOf(kept.map((x) => x.replace(/[^\p{L}\p{N}]/gu, ""))), random };
+  return { titles, numbers: numbersOf(titles), runs, hashes, chars: all.join("\u0000"), shownIds, ids: startsOf(kept.map(tightId)), random, secret: hidden.secret };
 }
 
 /**
@@ -291,21 +313,35 @@ function namesRandom(forms: Iterable<string>, random: Set<string>): boolean {
 const signsApart = (s: string) => s.replace(/[^\p{L}\p{N}\0-\u007f]/gu, (c) => (/[\p{L}\p{N}]/u.test(c.normalize("NFKC")) ? " " : c));
 /** Letters without their accents: an ID has none, and one drawn over it changes nothing for a reader. */
 const unmarked = (s: string) => s.normalize("NFKD").replace(/\p{M}+/gu, "");
+/** An address spells a sign, or a letter, by number ("%2D" is a dash), and may spell the "%" so too. */
+function lessPercent(s: string): string {
+  for (let i = 0; i < 4 && /%[0-9a-f]{2}/i.test(s); i++) s = s.replace(/(?:%[0-9a-f]{2})+/gi, (x) => { try { return decodeURIComponent(x); } catch { return x.replace(/%([2-7][0-9a-f])/gi, (_, h) => String.fromCharCode(parseInt(h, 16))); } });
+  return s;
+}
+const LONG = 200_000;
+/** Anything but a plain character: other writing, and the control characters no reader sees. */
+const NOT_PLAIN = /(?:[^\0-\u007f]|[\0-\u0008\u000e-\u001f\u007f])+/gu;
 /** Every way a text's letters are read for an ID. */
-function idForms(raw: string): Set<string> {
+function idForms(raw: string, address = true): Set<string> {
   const s = spelledOut(raw), named = s.replace(/&[a-z][a-z0-9]{1,30};/gi, " "); // a space or a dash spelled by name
-  const forms = new Set([bare(s), spaced(s), bare(named)]);
+  // A long file (the editor's own is two megabytes) is read once whole. The other readings part from that only round a character that
+  // isn't plain text, or a sign spelled by name, and are looked at there.
+  const long = s.length > LONG;
+  const forms = new Set(long ? [bare(s), ...(named === s ? [] : [newParts(s, named, 20).map(bare).join(" x ")])] : [bare(s), spaced(s), bare(named)]);
   // Read these further ways only round what isn't plain ASCII, with more words to each side than an ID has parts.
-  const parts = oddParts(s, 20, /[^\0-\u007f]+/gu).join(" x "), apart = signsApart(parts);
+  const parts = oddParts(s, 20, NOT_PLAIN).join(" x "), apart = signsApart(parts);
   if (parts) for (const x of [bare(apart), spaced(apart), bare(parts), spaced(parts)]) forms.add(x).add(unmarked(x));
-  for (const x of [...forms]) forms.add(folded(x));
+  const whole = long ? forms.values().next().value : undefined; // its look-alike letters are in the parts
+  for (const x of [...forms]) if (x !== whole) forms.add(folded(x));
+  const spelt = address ? lessPercent(s) : s; // read both ways: a "%" may only be a sign between an ID's parts
+  if (spelt !== s) for (const x of idForms(newParts(s, spelt, 20).join(" x "), false)) forms.add(x);
   return forms;
 }
 /**
  * Does part of a page name a record kept back or retired? A page's code may hold anything ("r-100" is a sum), so there only their own IDs
  * count, where a word begins and ends. Read from each letter one begins with, no further than the text could still be one of them.
  */
-function namesKept(raw: string, { ids: { whole, starts } }: NoteIndex): boolean {
+export function namesKept(raw: string, { ids: { whole, starts } }: NoteIndex): boolean {
   if (!whole.size) return false;
   const first = new RegExp(`(?<![\\p{L}\\p{N}])[${[...starts].filter((x) => x.length === 1).join("")}]`, "gu");
   for (const f of idForms(raw)) {
@@ -323,10 +359,12 @@ function namesKept(raw: string, { ids: { whole, starts } }: NoteIndex): boolean 
   }
   return false;
 }
-function namesUnshown(raw: string, { shownIds: shown, random }: NoteIndex): boolean {
-  if (!shown) return false;
+/** Plain letters, figures and signs with no "r" among them, and nothing that spells one: no ID can be in it. */
+const NO_R = /^[a-qs-zA-QS-Z0-9 .,:;'"()/_-]*$/;
+function namesUnshown(raw: string, { shownIds: shown, random, held }: NoteIndex): boolean {
+  if (!shown || NO_R.test(raw)) return false;
   const forms = idForms(raw);
-  if (namesRandom(forms, random)) return true;
+  if (namesRandom(forms, random) || (held && namesRandom(forms, held))) return true;
   for (const f of forms) {
     const t = f.toLowerCase();
     for (const [, before, gap, first, rest, after] of t.replace(WRITTEN, (all, id) => (shown.has(`r-${id}`) ? "x" : all)).matchAll(NUMBERED)) {
@@ -426,7 +464,7 @@ export function lessMerges<T extends Record<string, unknown>>(r: T): T {
 }
 
 /** The kinds of row whose free text is gated, and which of their fields that is (Andrew, 2026-12-21: gated the same way as notes). */
-export type Gated = "record" | "question" | "evidence" | "bothstand";
+export type Gated = "record" | "question" | "evidence" | "bothstand" | "entity" | "link" | "museum";
 export const QUESTION_FIELDS = ["title", "what_we_know", "what_we_dont", "what_might_answer_it", "evidence_needed"] as const;
 export function freeText(kind: Gated, row: Record<string, unknown>): string[] {
   const notesOf = (v: unknown) => (Array.isArray(v) ? v.map((n) => (n as { note?: unknown })?.note).filter((x): x is string => typeof x === "string") : []);
@@ -435,17 +473,114 @@ export function freeText(kind: Gated, row: Record<string, unknown>): string[] {
   // A Both Stand entry's history notes, and its settling note, which is published with it.
   if (kind === "bothstand") return [...notesOf(row.history), ...(typeof row.settled_note === "string" ? [row.settled_note] : [])];
   if (kind === "evidence") return typeof row.note === "string" ? [row.note] : [];
+  if (kind !== "question") return []; // an entity's notes are left out one by one, and the others have none
   return QUESTION_FIELDS.map((k) => row[k]).filter((x): x is string => typeof x === "string");
 }
 /** The fingerprint an override is made for: exactly this free text, so any edit voids it. A record's is its notes' (dates and words). */
 export const rowPrint = (kind: Gated, row: Record<string, unknown>): string => (kind === "record" ? notesPrint(row.notes) : printOf(freeText(kind, row)));
 /** Does any of this row's free text overlap (the override aside)? */
 export const rowOverlaps = (kind: Gated, row: Record<string, unknown>, idx: NoteIndex): boolean => freeText(kind, row).some((t) => overlaps(t, idx));
-/** Cleared for everyone who may see the row: nothing overlaps, or the owner overrode for exactly this free text. */
-export function rowCleared(kind: Gated, row: Record<string, unknown>, idx: NoteIndex): boolean {
-  if (!rowOverlaps(kind, row, idx)) return true;
+/** What of each kind of row is nothing but the record it points at, which is judged where it is followed. */
+const POINTERS: Record<Gated, string[]> = { record: ["found_in"], question: ["last_known_source"], evidence: ["record"], bothstand: [], entity: ["anchors"], link: ["from", "to"], museum: [] };
+/** What of each kind of row isn't read as its words: never published, checked as free text above, or read in its own way below. */
+const NOT_WORDS: Record<Gated, string[]> = {
+  record: ["id", "notes", ...POINTERS.record, "follows", "source", "capture_provenance", "media", "passages", "fields"],
+  question: [...QUESTION_FIELDS, ...POINTERS.question],
+  evidence: [...POINTERS.evidence, "note", "claim"],
+  bothstand: ["history", "settled_note", "leaning", "released", "sealed_sides", "believed_a", "believed_b", "claim_a", "claim_b", "resolution_cites"],
+  entity: ["notes", ...POINTERS.entity, "aliases"],
+  link: [...POINTERS.link, "cites"],
+  museum: [],
+};
+/** Never given to a visitor, the family, a phone or a copy, whatever row they are on (`private`: a backstop, since values belong in private/). */
+export const NEVER = ["note_override", "private"];
+/** Every string in a value, however deep, and the name each is kept under. */
+function strings(v: unknown): string[] {
+  if (typeof v === "string") return v ? [v] : [];
+  if (typeof v === "number") return [String(v)];
+  if (Array.isArray(v)) return v.flatMap(strings);
+  return v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => [k, ...strings(x)]) : [];
+}
+/** What is left to read of a pointer: nothing of a record's ID, what comes after its "#", and all of one that is no such thing. */
+const pointed = (v: unknown): string[] =>
+  Array.isArray(v) ? v.flatMap(pointed) : typeof v !== "string" ? strings(v) : /^(?:plate:)?r-[0-9a-z]+(?:#|$)/i.test(v) ? v.split("#").slice(1) : [v];
+/** A list of rows that each point at a record (`key`): the pointer is followed elsewhere, and what comes after its "#" is read with the rest. */
+const pointing = (v: unknown, key: string): string[] =>
+  (Array.isArray(v) ? v : [v]).flatMap((c) => {
+    if (!c || typeof c !== "object" || Array.isArray(c)) return strings(c);
+    const { [key]: to, ...rest } = c as Record<string, unknown>;
+    return [...pointed(to), ...strings(rest)];
+  });
+/** A file's path, less the shown record's ID its name begins with: "r-0001-2.jpg" is that record's second photograph, not r-00012's. */
+export const lessOwnName = (path: string, shown?: Set<string>): string =>
+  path.replace(/(^|\/)(r-[0-9a-z]+)(?=[-.][^/]*$)/i, (all, before, id) => (shown?.has(id.toLowerCase()) ? `${before}x` : all));
+/**
+ * The words a row is published with, beside its free text: every string in it, whatever it is kept under, and those names too (Chief's V2
+ * of #134, 2026-12-29: a list of fields to look at always lacked one). Left out are what is never published (a machine's reading, the
+ * pack's private fields, `secret`, by name), and what points at a record, which is published only if that record is.
+ */
+export function publicWords(kind: Gated, r: Record<string, unknown>, secret?: Set<string>): string[] {
+  const less = new Set([...NEVER, ...NOT_WORDS[kind]]);
+  const out = strings(Object.fromEntries(Object.entries(r).filter(([k]) => !less.has(k))));
+  if (kind === "record") {
+    const passages = Array.isArray(r.passages) ? r.passages.filter((p) => !(p as { machine_read?: unknown } | null)?.machine_read) : r.passages;
+    const fields = r.fields && typeof r.fields === "object" ? Object.fromEntries(Object.entries(r.fields).filter(([k]) => !secret?.has(k))) : r.fields;
+    out.push(...strings(passages), ...strings(fields), ...strings(r.media));
+  }
+  // A note's own words are its free text; what else is kept with it (its date) is read here.
+  if (kind === "record" || kind === "entity") out.push(...(Array.isArray(r.notes) ? r.notes.flatMap((n) => (n && typeof n === "object" ? strings({ ...n, note: undefined }) : strings(n))) : strings(r.notes)));
+  for (const k of POINTERS[kind]) out.push(...pointed(r[k]));
+  if (kind === "evidence") out.push(...pointing(r.claim, "span"));
+  if (kind === "bothstand") out.push(...[r.claim_a, r.claim_b, r.resolution_cites].flatMap((c) => pointing(c, "span")));
+  if (kind === "link") out.push(...pointing(r.cites, "span"));
+  if (kind === "entity") out.push(...pointing(r.aliases, "sources"));
+  return out;
+}
+/** The fingerprint of an override that covers a row's words as well as its free text: an edit of either voids it. */
+export const wordsPrint = (kind: Gated, r: Record<string, unknown>, secret?: Set<string>): string => `${rowPrint(kind, r)}+${printOf(publicWords(kind, r, secret))}`;
+/** Does a file's name name an ID that isn't a shown record's? */
+export const nameNamed = (file: string, idx: NoteIndex): boolean => namesUnshown(lessOwnName(file, idx.shownIds), idx);
+/** What a machine noted of where a record came from, less whatever names an ID that isn't a shown record's: nobody typed it, so it goes and the record stays. */
+export function lessNamed<T>(v: T, idx: NoteIndex): T | undefined {
+  if (typeof v === "string") return namesUnshown(v, idx) ? undefined : v;
+  if (Array.isArray(v)) return v.map((x) => lessNamed(x, idx)).filter((x) => x !== undefined) as T;
+  if (!v || typeof v !== "object") return v;
+  return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => { const y = namesUnshown(k, idx) ? undefined : lessNamed(x, idx); return y === undefined ? [] : [[k, y]]; })) as T;
+}
+/** Written by the machine, not typed: where it came from, and the passage a plate follows on its page. */
+export const SOURCES = ["source", "capture_provenance", "follows"] as const;
+export function lessSources<T extends Record<string, unknown>>(r: T, idx: NoteIndex): T {
+  const less = Object.fromEntries(SOURCES.filter((k) => k in r).map((k) => [k, lessNamed(r[k], idx)]));
+  return Object.keys(less).every((k) => JSON.stringify(less[k]) === JSON.stringify(r[k])) ? r : { ...r, ...less };
+}
+/** Did the owner publish anyway, for exactly this text? */
+export function overridden(kind: Gated, row: Record<string, unknown>, secret?: Set<string>): boolean {
   const o = row.note_override as { notes?: unknown } | undefined;
-  return !!o && typeof o === "object" && o.notes === rowPrint(kind, row);
+  return !!o && typeof o === "object" && (o.notes === rowPrint(kind, row) || o.notes === wordsPrint(kind, row, secret));
+}
+/** Cleared for everyone who may see the row: nothing overlaps, or the owner overrode for exactly this free text. */
+export const rowCleared = (kind: Gated, row: Record<string, unknown>, idx: NoteIndex): boolean => !rowOverlaps(kind, row, idx) || overridden(kind, row, idx.secret);
+/**
+ * Do a row's own words name an ID that isn't a shown record's (Andrew, 2026-12-28: held back as notes are)? Only an
+ * override that covers the words clears them. It needs no key: which records are shown is committed.
+ */
+export const wordsCleared = (kind: Gated, r: Record<string, unknown>, idx: NoteIndex): boolean =>
+  !(publicWords(kind, { ...r, ...(kind === "record" ? { media: undefined } : {}) }, idx.secret).some((t) => namesUnshown(t, idx)) || (kind === "record" && strings(r.media).some((t) => nameNamed(t, idx)))) || (r.note_override as { notes?: unknown } | null | undefined)?.notes === wordsPrint(kind, r, idx.secret);
+/**
+ * The shown records that stay off the site for what their notes or words mention, and the index with them counted as not shown (Andrew,
+ * 2026-12-28), so one that names such a record stays off too, and so on until nothing changes. `except` is a record about to be shown.
+ */
+export function heldBack(records: Record<string, unknown>[], idx: NoteIndex, except?: string): { held: Set<string>; idx: NoteIndex } {
+  const held = new Set<string>();
+  let now = idx, left = records.filter((r) => String(r.id) !== except && !!idx.shownIds?.has(String(r.id).toLowerCase()));
+  for (;;) {
+    const more = left.filter((r) => !recordCleared(r, now)).map((r) => String(r.id));
+    if (!more.length) return { held, idx: held.size ? { ...now, ids: startsOf([...idx.ids.whole, ...[...held].map(tightId)]) } : now }; // on a page too
+    for (const id of more) held.add(id);
+    left = left.filter((r) => !held.has(String(r.id)));
+    const low = [...held].map((x) => x.toLowerCase());
+    now = { ...idx, shownIds: new Set([...idx.shownIds!].filter((x) => !low.includes(x))), held: randomOf(low) };
+  }
 }
 /**
  * Cleared for a reader the gate can't fully judge for: a session (or a copy it asks for) without the vault's key while a vault exists, so
@@ -454,12 +589,10 @@ export function rowCleared(kind: Gated, row: Record<string, unknown>, idx: NoteI
  */
 export function clearedFor(kind: Gated, row: Record<string, unknown>, idx: () => NoteIndex, keyless: boolean): boolean {
   if (!keyless) return rowCleared(kind, row, idx());
-  if (!freeText(kind, row).length) return true;
-  const o = row.note_override as { notes?: unknown } | undefined;
-  return !!o && typeof o === "object" && o.notes === rowPrint(kind, row);
+  return !freeText(kind, row).length || overridden(kind, row, idx().secret);
 }
-/** Is this record's note cleared for everyone who may see the record: no note overlaps, or the owner overrode for exactly these notes. */
-export const notesCleared = (r: Record<string, unknown>, idx: NoteIndex): boolean => rowCleared("record", r, idx);
+/** Is this record cleared for everyone who may see it: its notes and its words, or the owner overrode for exactly these. */
+export const recordCleared = (r: Record<string, unknown>, idx: NoteIndex): boolean => rowCleared("record", r, idx) && wordsCleared("record", r, idx);
 
 /** What a visitor may not see: marked private, or unverified with no visibility of its own (as the published site rules it). */
 export const visitorHidden = (r: Record<string, unknown>) => r.visibility === "private" || (r.visibility === undefined && r.status !== "verified" && r.status !== "not-held");
@@ -490,12 +623,13 @@ export function committedHidden(records: Record<string, unknown>[], opts: { both
     shownIds: records.filter((r) => !kept.has(r)).map((r) => String(r.id)),
     hiddenIds: rows.map((r) => String(r.id)),
     goneIds: opts.gone,
+    secret: opts.secret,
   };
 }
 /** Two lists of hidden text as one. A record counts as shown only where every list that knows of records shows it. */
 export function joinHidden(...h: HiddenText[]): HiddenText {
   const known = h.flatMap((x) => (x.shownIds ? [new Set(x.shownIds)] : []));
-  return { titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts), shownIds: known.length ? [...known[0]].filter((id) => known.every((k) => k.has(id))) : undefined, hiddenIds: h.flatMap((x) => x.hiddenIds ?? []), goneIds: h.flatMap((x) => x.goneIds ?? []) };
+  return { titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts), shownIds: known.length ? [...known[0]].filter((id) => known.every((k) => k.has(id))) : undefined, hiddenIds: h.flatMap((x) => x.hiddenIds ?? []), goneIds: h.flatMap((x) => x.goneIds ?? []), secret: new Set(h.flatMap((x) => [...(x.secret ?? [])])) };
 }
 
 /** A hand-written text file bigger than this isn't read: it is refused by name, never passed over. */

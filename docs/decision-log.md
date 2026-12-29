@@ -435,3 +435,18 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **How an ID is known.** "r-" and three digits or more, or the eight characters of a random one, whatever its capitals and in its usual spacings. An initial before a year ("J. R. 1912") isn't one. *Accepted cost:* text that looks like an ID, "R-101" say, is held back too.
 - **On hand-written pages,** the IDs of records kept back count, as their titles do. Any other ID-like text there passes: a page's own code may hold it.
 - **A merge's own note** names the record that went, and is given to nobody but the owner, so it doesn't stop a merge.
+
+## 2026-12-28 (PR 133 merged)
+
+- **PR 133 (MW-OVS-048, record IDs in notes) is on main** as b0a3a5b, tree f61f23a, the tree checked 13 of 13 at 51ad1e0. The Chief's V2 of that version passed, and it was merged on Andrew's word.
+
+## 2026-12-28 (record IDs in a record's own words)
+
+- **They are held back as notes are (Andrew, 2026-12-28, after the Chief's V2 of #133; own PR, before 0.1.18).** Its title, caption, alt text, credit, rights holder, passages and the pack's public fields (titles, credits and fields added by Andrew the same day). A record that names there an ID that isn't a shown record's stays off the site, out of the shareable copy and out of the family's and a phone's view, whole, with what rests on it. The desk refuses the words, and a push says which record it is. The owner at the laptop can publish it anyway, for exactly those words and notes. Words a machine read aren't published, so they don't count.
+- **A record held off the site for what it mentions isn't a shown one,** so a record that names it is held back too, and so on along the line. An override ends it.
+- **Every word the site publishes, not a list of fields (the Chief's V2 of #134, 2026-12-29).** The rule now reads every value of every published row, and the name each is kept under: records, entities, Both Stand entries, evidence, links, questions and the museum's own details. The build, the push check, the desk, the shareable copy, and the family's and a phone's view share it. What points at a record is published only if that record is shown. *Rejected:* a longer list of fields, since a list always lacked one.
+- **The machine's own note of where a record came from** (its source, its camera) loses only what names such an ID, and the record stays: nobody typed it, and a camera's file names can look like IDs. A push isn't stopped for it, since it isn't published.
+- **A file named for a shown record** ("r-0001-2.jpg") is that record's. A held file named for a private or retired record isn't copied to the site, unless a shown record lists it.
+- **Publishing anyway** now works for these rows too, at the laptop, for exactly those words. The museum's own details have no such button at the desk: what names an ID is left out, and a push says so.
+- **No key is passed over by name any more (Duet's V2 of #134, 2026-12-29).** Where a row came from in the queue (`from_proposal`) is read like any other word, on every kind of row, and never published; what is kept `private` on a row of any kind reaches no visitor, family member, phone or copy. A pointer to a record is read past its "#", and one that isn't a record's ID is read whole. An ID spelled as a web address spells it ("%2D" for the dash) counts.
+- **Accepted cost.** A title, caption or typed-out page with something like an ID in it ("R-101", or a camera's "R0012345") is held back until the owner publishes it anyway. *Rejected:* leaving out only the words, since what is cited from a passage rests on them.

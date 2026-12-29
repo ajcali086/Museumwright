@@ -8,7 +8,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync, type Stats } from "node:fs";
 import { join, sep } from "node:path";
-import { scanFile, tooBig, type NoteIndex } from "./notescan.ts";
+import { namesKept, scanFile, tooBig, type NoteIndex } from "./notescan.ts";
 
 /** Files in public/ the build writes itself, from the slice the notes gate has already run over. */
 const GENERATED = new Set(["data/museum.json", "data/cite.json", "archive.html", "archive.css"]);
@@ -132,7 +132,7 @@ export function checkPublic(museum: string, idx: NoteIndex, uploads: "refused" |
   const out = { links, odd, mentions: [] as string[], big: [] as string[], changed: [] as string[], pins: new Map<string, string>() };
   for (const r of pages) {
     const path = `public/${r}`;
-    const seen = withFile(join(museum, "public"), r, (st, read) => (own && st.size <= 8 << 20 && own(path, read()) ? "clean" : scanFile(r, st.size, read, idx)));
+    const seen = withFile(join(museum, "public"), r, (st, read) => (own && st.size <= 8 << 20 && own(path, read()) ? "clean" : namesKept(r, idx) ? "mentions" : scanFile(r, st.size, read, idx))); // its name is its address
     if (!seen) { if (stat(join(museum, path))) out.changed.push(path); continue; } // one that is gone is not published
     out.pins.set(path, seen.pin);
     if (seen.value !== "clean") (seen.value === "mentions" ? out.mentions : out.big).push(path);
