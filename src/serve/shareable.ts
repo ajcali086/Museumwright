@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { clearedFor, heldBack, joinHidden, lessMerges, lessNamed, lessSources, noteIndex, overlaps, wordsCleared, type NoteIndex } from "../notescan.ts";
+import { clearedFor, heldBack, joinHidden, lessMerges, lessNamed, lessSources, NEVER, noteIndex, overlaps, wordsCleared, type NoteIndex } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
 import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
@@ -176,6 +176,7 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     const rows = (rel: string) => { try { return readdirSync(join(at, rel)).filter((f) => f.endsWith(".json")).map((f) => ({ f: `${rel}/${f}`, r: JSON.parse(readFileSync(join(at, rel, f), "utf8")) as Record<string, unknown> })); } catch { return []; } };
     const put = (f: string, r: unknown) => writeFileSync(join(at, f), JSON.stringify(r, null, 2) + "\n");
     const without = (r: Record<string, unknown>, ...keys: string[]) => Object.fromEntries(Object.entries(r).filter(([k]) => !keys.includes(k)));
+    const held = (r: Record<string, unknown>) => NEVER.some((k) => k in r);
     // A shown record whose title, text or public details name one that isn't shown stays out whole, with all that rests on it, as on the site.
     const all = rows("src/model/records"), { idx: notes } = heldBack(all.map((x) => x.r), committedIdx);
     for (const { f, r } of all) if (!hidden.has(String(r.id)) && !wordsCleared("record", r, notes)) hidden.add(String(r.id)), w.heldBack.push(f);
@@ -183,41 +184,41 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
       if (hidden.has(String(r0.id))) continue;
       const r = lessSources(r0, notes);
       if (r !== r0) put(f, r);
-      if (!rowCleared("record", r, notes)) put(f, without(r, "notes", "note_override"));
-      else if (r.note_override || lessMerges(r) !== r) put(f, without(lessMerges(r), "note_override"));
+      if (!rowCleared("record", r, notes)) put(f, without(r, "notes", ...NEVER));
+      else if (held(r) || lessMerges(r) !== r) put(f, without(lessMerges(r), ...NEVER));
     }
     for (const { f, r } of rows("src/model/questions")) {
       if (!rowCleared("question", r, notes) || !wordsCleared("question", r, notes)) rmSync(join(at, f), { force: true });
-      else if (r.note_override) put(f, without(r, "note_override"));
+      else if (held(r)) put(f, without(r, ...NEVER));
     }
     for (const { f, r } of rows("src/model/both-stand")) {
       if (!wordsCleared("bothstand", r, notes)) rmSync(join(at, f), { force: true });
-      else if (!rowCleared("bothstand", r, notes)) put(f, without(r, "history", "settled_note", "note_override"));
-      else if (r.note_override) put(f, without(r, "note_override"));
+      else if (!rowCleared("bothstand", r, notes)) put(f, without(r, "history", "settled_note", ...NEVER));
+      else if (held(r)) put(f, without(r, ...NEVER));
     }
     try {
       const ev = JSON.parse(readFileSync(join(at, "src/model/evidence.json"), "utf8")) as Record<string, unknown>[];
-      if (Array.isArray(ev)) put("src/model/evidence.json", ev.filter((e) => rowCleared("evidence", e, notes) && wordsCleared("evidence", e, notes)).map((e) => without(e, "note_override")));
+      if (Array.isArray(ev)) put("src/model/evidence.json", ev.filter((e) => rowCleared("evidence", e, notes) && wordsCleared("evidence", e, notes)).map((e) => without(e, ...NEVER)));
     } catch {
       // no evidence file
     }
     try {
       const links = JSON.parse(readFileSync(join(at, "src/model/links.json"), "utf8")) as Record<string, unknown>[];
-      if (Array.isArray(links)) put("src/model/links.json", links.filter((l) => wordsCleared("link", l, notes)).map((l) => without(l, "note_override")));
+      if (Array.isArray(links)) put("src/model/links.json", links.filter((l) => wordsCleared("link", l, notes)).map((l) => without(l, ...NEVER)));
     } catch {
       // no links file
     }
     try {
       const own = JSON.parse(readFileSync(join(at, "src/model/museum.json"), "utf8")) as Record<string, unknown>;
-      if (!wordsCleared("museum", own, notes)) put("src/model/museum.json", lessNamed(without(own, "note_override"), notes));
-      else if (own.note_override) put("src/model/museum.json", without(own, "note_override"));
+      if (!wordsCleared("museum", own, notes)) put("src/model/museum.json", lessNamed(without(own, ...NEVER), notes));
+      else if (held(own)) put("src/model/museum.json", without(own, ...NEVER));
     } catch {
       // no museum file
     }
     for (const { f, r: r0 } of rows("src/model/entities")) {
       if (!wordsCleared("entity", r0, notes)) { rmSync(join(at, f), { force: true }); continue; }
-      const r = without(r0, "note_override");
-      if (r0.note_override) put(f, r);
+      const r = without(r0, ...NEVER);
+      if (held(r0)) put(f, r);
       if (!Array.isArray(r.notes)) continue;
       const kept = (r.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && (keyless || overlaps(n.note, notes))));
       if (kept.length !== r.notes.length) put(f, { ...r, notes: kept });

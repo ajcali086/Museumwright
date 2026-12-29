@@ -103,7 +103,12 @@ function foldedAlone(s: string): string {
 
 const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\u0001]+/gu, " ").trim();
 /** Characters no reader sees are gone. */
-const bare = (s: string) => s.replace(HIDDEN_CHARS, "").normalize("NFKC").replace(HIDDEN_CHARS, "").replace(OVERLAID, "$1").replaceAll("\u0001", "");
+const bare = (s: string) => {
+  const seen = s.replace(HIDDEN_CHARS, ""), one = seen.normalize("NFKC");
+  const t = one === seen ? one : one.replace(HIDDEN_CHARS, ""); // reading signs as text is all that could bring one back
+  return (MARK.test(t) ? t.replace(OVERLAID, "$1") : t).replaceAll("\u0001", "");
+};
+const MARK = /\p{M}/u;
 /** Characters no reader sees are spacing: how words come apart when one stands where a space would. */
 const spaced = (s: string) => s.replace(HIDDEN_CHARS, " ").normalize("NFKC").replaceAll("\u0001", " ");
 /** Characters no reader sees are kept as one mark, which may stand for nothing or for a space. */
@@ -308,14 +313,28 @@ function namesRandom(forms: Iterable<string>, random: Set<string>): boolean {
 const signsApart = (s: string) => s.replace(/[^\p{L}\p{N}\0-\u007f]/gu, (c) => (/[\p{L}\p{N}]/u.test(c.normalize("NFKC")) ? " " : c));
 /** Letters without their accents: an ID has none, and one drawn over it changes nothing for a reader. */
 const unmarked = (s: string) => s.normalize("NFKD").replace(/\p{M}+/gu, "");
+/** An address spells a sign, or a letter, by number ("%2D" is a dash), and may spell the "%" so too. */
+function lessPercent(s: string): string {
+  for (let i = 0; i < 4 && /%[0-9a-f]{2}/i.test(s); i++) s = s.replace(/(?:%[0-9a-f]{2})+/gi, (x) => { try { return decodeURIComponent(x); } catch { return x.replace(/%([2-7][0-9a-f])/gi, (_, h) => String.fromCharCode(parseInt(h, 16))); } });
+  return s;
+}
+const LONG = 200_000;
+/** Anything but a plain character: other writing, and the control characters no reader sees. */
+const NOT_PLAIN = /(?:[^\0-\u007f]|[\0-\u0008\u000e-\u001f\u007f])+/gu;
 /** Every way a text's letters are read for an ID. */
-function idForms(raw: string): Set<string> {
+function idForms(raw: string, address = true): Set<string> {
   const s = spelledOut(raw), named = s.replace(/&[a-z][a-z0-9]{1,30};/gi, " "); // a space or a dash spelled by name
-  const forms = new Set([bare(s), spaced(s), bare(named)]);
+  // A long file (the editor's own is two megabytes) is read once whole. The other readings part from that only round a character that
+  // isn't plain text, or a sign spelled by name, and are looked at there.
+  const long = s.length > LONG;
+  const forms = new Set(long ? [bare(s), ...(named === s ? [] : [newParts(s, named, 20).map(bare).join(" x ")])] : [bare(s), spaced(s), bare(named)]);
   // Read these further ways only round what isn't plain ASCII, with more words to each side than an ID has parts.
-  const parts = oddParts(s, 20, /[^\0-\u007f]+/gu).join(" x "), apart = signsApart(parts);
+  const parts = oddParts(s, 20, NOT_PLAIN).join(" x "), apart = signsApart(parts);
   if (parts) for (const x of [bare(apart), spaced(apart), bare(parts), spaced(parts)]) forms.add(x).add(unmarked(x));
-  for (const x of [...forms]) forms.add(folded(x));
+  const whole = long ? forms.values().next().value : undefined; // its look-alike letters are in the parts
+  for (const x of [...forms]) if (x !== whole) forms.add(folded(x));
+  const spelt = address ? lessPercent(s) : s; // read both ways: a "%" may only be a sign between an ID's parts
+  if (spelt !== s) for (const x of idForms(newParts(s, spelt, 20).join(" x "), false)) forms.add(x);
   return forms;
 }
 /**
@@ -461,17 +480,20 @@ export function freeText(kind: Gated, row: Record<string, unknown>): string[] {
 export const rowPrint = (kind: Gated, row: Record<string, unknown>): string => (kind === "record" ? notesPrint(row.notes) : printOf(freeText(kind, row)));
 /** Does any of this row's free text overlap (the override aside)? */
 export const rowOverlaps = (kind: Gated, row: Record<string, unknown>, idx: NoteIndex): boolean => freeText(kind, row).some((t) => overlaps(t, idx));
+/** What of each kind of row is nothing but the record it points at, which is judged where it is followed. */
+const POINTERS: Record<Gated, string[]> = { record: ["found_in"], question: ["last_known_source"], evidence: ["record"], bothstand: [], entity: ["anchors"], link: ["from", "to"], museum: [] };
 /** What of each kind of row isn't read as its words: never published, checked as free text above, or read in its own way below. */
 const NOT_WORDS: Record<Gated, string[]> = {
-  record: ["id", "notes", "found_in", "follows", "source", "capture_provenance", "media", "passages", "fields"],
-  question: [...QUESTION_FIELDS, "last_known_source"],
-  evidence: ["record", "note", "claim"],
+  record: ["id", "notes", ...POINTERS.record, "follows", "source", "capture_provenance", "media", "passages", "fields"],
+  question: [...QUESTION_FIELDS, ...POINTERS.question],
+  evidence: [...POINTERS.evidence, "note", "claim"],
   bothstand: ["history", "settled_note", "leaning", "released", "sealed_sides", "believed_a", "believed_b", "claim_a", "claim_b", "resolution_cites"],
-  entity: ["notes", "anchors", "aliases"],
-  link: ["from", "to", "cites"],
+  entity: ["notes", ...POINTERS.entity, "aliases"],
+  link: [...POINTERS.link, "cites"],
   museum: [],
 };
-const NEVER = ["note_override", "private", "from_proposal"];
+/** Never given to a visitor, the family, a phone or a copy, whatever row they are on (`private`: a backstop, since values belong in private/). */
+export const NEVER = ["note_override", "private"];
 /** Every string in a value, however deep, and the name each is kept under. */
 function strings(v: unknown): string[] {
   if (typeof v === "string") return v ? [v] : [];
@@ -479,12 +501,15 @@ function strings(v: unknown): string[] {
   if (Array.isArray(v)) return v.flatMap(strings);
   return v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => [k, ...strings(x)]) : [];
 }
+/** What is left to read of a pointer: nothing of a record's ID, what comes after its "#", and all of one that is no such thing. */
+const pointed = (v: unknown): string[] =>
+  Array.isArray(v) ? v.flatMap(pointed) : typeof v !== "string" ? strings(v) : /^(?:plate:)?r-[0-9a-z]+(?:#|$)/i.test(v) ? v.split("#").slice(1) : [v];
 /** A list of rows that each point at a record (`key`): the pointer is followed elsewhere, and what comes after its "#" is read with the rest. */
 const pointing = (v: unknown, key: string): string[] =>
   (Array.isArray(v) ? v : [v]).flatMap((c) => {
     if (!c || typeof c !== "object" || Array.isArray(c)) return strings(c);
     const { [key]: to, ...rest } = c as Record<string, unknown>;
-    return [...(Array.isArray(to) ? to : [to]).flatMap((x) => (typeof x === "string" ? x.split("#").slice(1) : strings(x))), ...strings(rest)];
+    return [...pointed(to), ...strings(rest)];
   });
 /** A file's path, less the shown record's ID its name begins with: "r-0001-2.jpg" is that record's second photograph, not r-00012's. */
 export const lessOwnName = (path: string, shown?: Set<string>): string =>
@@ -504,6 +529,7 @@ export function publicWords(kind: Gated, r: Record<string, unknown>, secret?: Se
   }
   // A note's own words are its free text; what else is kept with it (its date) is read here.
   if (kind === "record" || kind === "entity") out.push(...(Array.isArray(r.notes) ? r.notes.flatMap((n) => (n && typeof n === "object" ? strings({ ...n, note: undefined }) : strings(n))) : strings(r.notes)));
+  for (const k of POINTERS[kind]) out.push(...pointed(r[k]));
   if (kind === "evidence") out.push(...pointing(r.claim, "span"));
   if (kind === "bothstand") out.push(...[r.claim_a, r.claim_b, r.resolution_cites].flatMap((c) => pointing(c, "span")));
   if (kind === "link") out.push(...pointing(r.cites, "span"));

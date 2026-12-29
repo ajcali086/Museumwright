@@ -10,7 +10,7 @@ import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { box, client, type Box } from "./admin/box.ts";
 import { describeBreaches } from "../src/notegate.ts";
-import { committedHidden, noteIndex, wordsCleared, wordsPrint } from "../src/notescan.ts";
+import { committedHidden, noteIndex, scanFile, wordsCleared, wordsPrint } from "../src/notescan.ts";
 import { pushBreaches } from "../src/pushcheck.ts";
 import { shareableArchive } from "../src/serve/shareable.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
@@ -39,7 +39,7 @@ function places(x: unknown, path: (string | number)[] = []): (string | number)[]
   if (typeof x === "string") return [path];
   if (!x || typeof x !== "object") return [];
   const inside = Object.keys(x).flatMap((k) => places((x as Row)[k], [...path, Array.isArray(x) ? Number(k) : k]));
-  return Array.isArray(x) ? inside : [...inside, [...path, "never_heard_of"], [...path, `${MARK} r-0002`]];
+  return Array.isArray(x) ? inside : [...inside, [...path, "never_heard_of"], [...path, "from_proposal"], [...path, "private"], [...path, `${MARK} r-0002`]];
 }
 /** What each surface does with some places isn't the ID's doing: a record's own ID, and what decides who sees a row. */
 const FIXED = /^(?:id|visibility|status|released|note_override)$/;
@@ -99,7 +99,7 @@ describe("everything the site publishes", () => {
 
   it("control: everyday words in the same places are", () => {
     let kept = 0, all = 0;
-    for (const [, , path] of spoiled(`${MARK} plain`)) if (!String(path.at(-1)).startsWith(MARK)) { all++; if (slice().includes(MARK)) kept++; }
+    for (const [, , path] of spoiled(`${MARK} plain`)) if (!String(path.at(-1)).startsWith(MARK) && !/^(?:from_proposal|private)$/.test(String(path.at(-1)))) { all++; if (slice().includes(MARK)) kept++; }
     assert.ok(kept > all * 0.7, `${kept} of ${all}`);
   });
 
@@ -141,6 +141,61 @@ describe("everything the site publishes", () => {
       assert.ok(!kept.includes(MARK), `copy: ${rel} ${path.join(".")}`);
       put(rel, was);
     }
+  });
+
+  /** The row itself, in a file that holds one or a list of them. */
+  const rowAt: [string, (string | number)[]][] = [[P.r3, []], [P.entity, []], [P.question, []], [P.pair, []], [P.evidence, [0]], [P.links, [0]], ["src/model/museum.json", []]];
+  const pointers: [string, (string | number)[]][] = [[P.r3, ["found_in"]], [P.entity, ["anchors", 1]], [P.entity, ["aliases", 0, "sources", 0]], [P.question, ["last_known_source", 0]], [P.evidence, [0, "record"]], [P.evidence, [0, "claim", "span"]], [P.links, [0, "from"]], [P.links, [0, "to"]], [P.links, [0, "cites", 0, "span"]], [P.pair, ["claim_a", "span"]], [P.pair, ["resolution_cites", 0, "span"]]];
+  /** What each reader but the owner at the laptop is given. */
+  const surfaces = async (): Promise<[string, string][]> => {
+    const out: [string, string][] = [["site", slice()]];
+    for (const [who, st] of [["family", await fam.req("state")], ["phone", await o.req("state", undefined, { "x-test-away": "1" })]] as const) { const { check: _c, ...body } = st.body as Row; out.push([who, JSON.stringify(body)]); }
+    const tar = shareableArchive(dir, (to) => { execFileSync("cp", ["-r", ...["src", "meta", "packs", "scripts", "public"].map((x) => join(dir, x)), to]); });
+    const into = tmp("public-words-all"); writeFileSync(join(into, "c.tgz"), tar); mkdirSync(join(into, "x")); execFileSync("tar", ["-xzf", join(into, "c.tgz"), "-C", join(into, "x")]);
+    out.push(["copy", readdirSync(join(into, "x"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".json")).map((f) => readFileSync(join(into, "x", f), "utf8")).join("\n")]);
+    for (const [who, t] of out) assert.ok(t.includes("Shown 0001"), `control: ${who}`);
+    return out;
+  };
+  const spoil = (rel: string, path: (string | number)[], x: unknown) => { const now = JSON.parse(JSON.stringify(original(rel))); (at(now, path.slice(0, -1)) as Row)[path.at(-1) as string] = x; put(rel, now); };
+
+  it("attack: where a row came from in the queue, on any kind of row, reaches no one with such an ID in it, and a push says so", async () => {
+    for (const [rel, path] of rowAt) for (const say of [`${MARK} see r-0002`, "r-0400"]) {
+      spoil(rel, [...path, "from_proposal"], say);
+      for (const [who, t] of await surfaces()) assert.ok(!t.includes(say), `${who}: ${rel}`);
+      assert.equal(pushed().length, 1, rel);
+      spoil(rel, [...path, "from_proposal"], "c-0002");
+      assert.deepEqual(pushed(), [], "control: a proposal's own ID");
+      assert.ok(!slice().includes("c-0002"));
+      put(rel, original(rel));
+    }
+  });
+
+  it("attack: what is kept `private` on a row of any kind reaches no one", async () => {
+    for (const [rel, path] of rowAt) {
+      spoil(rel, [...path, "private"], { value: MARK });
+      for (const [who, t] of await surfaces()) assert.ok(!t.includes(MARK), `${who}: ${rel}`);
+      put(rel, original(rel));
+    }
+  });
+
+  it("attack: nor what is written after the # of a record another points at", async () => {
+    for (const [rel, path] of pointers) for (const say of [`r-0001#${MARK} r-0002`, `r-0001#p1#${MARK} r-0400`, `${MARK} r-0002`]) {
+      spoil(rel, path, say);
+      for (const [who, t] of await surfaces()) assert.ok(!t.includes(MARK), `${who}: ${rel} ${path.join(".")} ${say}`);
+      assert.ok(pushed().length, `push: ${rel} ${path.join(".")} ${say}`);
+      put(rel, original(rel));
+    }
+    assert.deepEqual(pushed(), [], "control");
+  });
+
+  it("attack: nor an ID spelled as an address spells it", () => {
+    const idx = noteIndex(committedHidden([rec("r-0001"), rec("r-0002", { visibility: "private" })], { gone: ["r-0400"] }));
+    for (const w of ["r%2D0002", "r%2d0400", "%72-0002", "r%252D0002", "r%E2%80%930400", "https://example.org/r%2D0002.jpg", "%zz r%2D0002 %ff", "r%0002", "r-%04%00"]) {
+      assert.ok(!wordsCleared("record", rec("r-0001", { caption: w }), idx), w);
+      const page = new TextEncoder().encode(`<a href="${w}">x</a>`);
+      assert.equal(scanFile("a.html", page.length, () => page, idx), "mentions", w);
+    }
+    for (const w of ["r%2D0001", "100% r-0001", "50%20off", "%"]) assert.ok(wordsCleared("record", rec("r-0001", { caption: w }), idx), w);
   });
 
   it("a record keeps its place when only the machine's note of where it came from names one", () => {

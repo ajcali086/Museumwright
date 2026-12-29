@@ -60,7 +60,7 @@ import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheldToSend } from "./withheld.ts";
 import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, WORDS_OVERRIDE_LABEL, WORDS_REFUSAL, overridden, wordsCleared, wordsPrint, wordsRefusal, lessNamed, lessSources, publicWords, SOURCES, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
+import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, WORDS_OVERRIDE_LABEL, WORDS_REFUSAL, overridden, wordsCleared, wordsPrint, wordsRefusal, lessNamed, lessSources, publicWords, NEVER, SOURCES, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
 import { describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature, secretFields } from "../notegate.ts";
 import { isHandWritten, oddFiles, sayRefused } from "../publicfiles.ts";
 import { checkRoot, clearChecks, commitToSend, pushBreaches } from "../pushcheck.ts";
@@ -409,21 +409,21 @@ export function createMuseumServer(opts: ServeOptions) {
     // can't judge: no free text goes at all, only rows with none, or ones the owner overrode for exactly that text (Andrew, 2026-12-21).
     const keyless = cleared && vaultExists(dir) && !key;
     const ok = (kind: Gated, row: unknown) => !cleared || clearedFor(kind, row as Record<string, unknown>, noteIdx, keyless);
-    const hiddenLinks = new Set(readLinks(dir).filter((l) => [l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i)))).map((l) => l.id));
     // MW-OVS-039: a retired record may have been private, and nothing says so once it is gone. A decided proposal still names and quotes it,
     // so a session that can't open private records isn't given one that rests on a retired record.
     const live = new Set(full.records.map((r) => r.id));
     const away = new Set([...hiddenIds, ...(seesPrivate ? [] : full.tombstones.map((t) => t.id).filter((id) => !live.has(id)))]);
+    const hiddenLinks = new Set(readLinks(dir).filter((l) => [l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && away.has(String(i)))).map((l) => l.id));
     const m0 = !away.size ? full : {
       ...full,
       records: full.records.filter((r) => !hiddenIds.has(r.id)),
-      entities: entitiesShownTo(full, hiddenIds),
+      entities: entitiesShownTo(full, away),
       corrections: full.corrections.filter((x) => {
         const c = x as unknown as { target: string; cites?: { span: string }[]; pair?: { a: string; b: string }; field?: { record: string }; question?: { record: string }; gap?: { record: string } };
         return ![spanRecord(c.target), ...(c.cites ?? []).map((q) => spanRecord(q.span)), c.pair?.a, c.pair?.b, c.field?.record, c.question?.record, c.gap?.record].some((i) => !!i && away.has(i));
       }),
-      questions: full.questions.filter((q) => !((q as unknown as { last_known_source?: string[] }).last_known_source ?? []).some((s) => hiddenIds.has(spanRecord(s)))),
-      evidence: (full.evidence as unknown as { record: string; claim: { span: string } }[]).filter((e) => !hiddenIds.has(e.record) && !hiddenIds.has(spanRecord(e.claim.span))) as unknown as typeof full.evidence,
+      questions: full.questions.filter((q) => !((q as unknown as { last_known_source?: string[] }).last_known_source ?? []).some((s) => away.has(spanRecord(s)))),
+      evidence: (full.evidence as unknown as { record: string; claim: { span: string } }[]).filter((e) => !away.has(e.record) && !away.has(spanRecord(e.claim.span))) as unknown as typeof full.evidence,
     };
     // Fields left out of a row, keeping the words sealed off its photographs (a hidden property, see withOcr) for whoever holds the key.
     const strip = <T,>(row: T, ...keys: string[]): T => {
@@ -448,20 +448,20 @@ export function createMuseumServer(opts: ServeOptions) {
       ...m0,
       records: m0.records.map((r0) => {
         const r = pointsAt(r0);
-        if (!ok("record", r)) return strip(r, "notes", "note_override");
+        if (!ok("record", r)) return strip(r, "notes", ...NEVER);
         const less = seesPrivate ? r : lessMerges(r as Record<string, unknown>);
         const { notes: kept } = less as { notes?: unknown };
-        const out = strip(r, "note_override", ...(less === r ? [] : ["notes"]));
+        const out = strip(r, ...NEVER, ...(less === r ? [] : ["notes"]));
         if (less !== r && kept) (out as { notes?: unknown }).notes = kept;
         return out;
       }),
-      museum: m0.museum && (said("museum", m0.museum) ? strip(m0.museum, "note_override") : lessNamed(strip(m0.museum, "note_override"), noteIdx())!),
-      entities: m0.entities.filter((e) => said("entity", e)).map((e) => strip(e, "note_override")).map((e) => (Array.isArray((e as { notes?: unknown }).notes) ? { ...e, notes: ((e as { notes: { note?: unknown }[] }).notes).filter((n) => !(typeof n?.note === "string" && (keyless || overlaps(n.note, noteIdx())))) } : e)),
-      questions: m0.questions.filter((q) => ok("question", q) && said("question", q)).map((q) => strip(q, "note_override")),
-      evidence: (m0.evidence as Record<string, unknown>[]).filter((e) => ok("evidence", e) && said("evidence", e)).map((e) => strip(e, "note_override")) as unknown as typeof full.evidence,
+      museum: m0.museum && (said("museum", m0.museum) ? strip(m0.museum, ...NEVER) : lessNamed(strip(m0.museum, ...NEVER), noteIdx())!),
+      entities: m0.entities.filter((e) => said("entity", e)).map((e) => strip(e, ...NEVER)).map((e) => (Array.isArray((e as { notes?: unknown }).notes) ? { ...e, notes: ((e as { notes: { note?: unknown }[] }).notes).filter((n) => !(typeof n?.note === "string" && (keyless || overlaps(n.note, noteIdx())))) } : e)),
+      questions: m0.questions.filter((q) => ok("question", q) && said("question", q)).map((q) => strip(q, ...NEVER)),
+      evidence: (m0.evidence as Record<string, unknown>[]).filter((e) => ok("evidence", e) && said("evidence", e)).map((e) => strip(e, ...NEVER)) as unknown as typeof full.evidence,
     };
     // A pair is withheld from a limited session if it is unreleased, has a sealed side, or rests on a record this session may not see.
-    const touchesHidden = (...ids: (string | undefined)[]) => ids.some((i) => !!i && hiddenIds.has(i));
+    const touchesHidden = (...ids: (string | undefined)[]) => ids.some((i) => !!i && away.has(i));
     const withheldPairs = !limited ? [] : [...readBothStand(dir).filter((b) => !(b.released === true && !isSealed(b as unknown as Pair))).map((b) => b.id), ...hiddenIds];
     const pairsOf = () => {
       const all = readBothStand(dir).filter((b) => said("bothstand", b));
@@ -469,7 +469,7 @@ export function createMuseumServer(opts: ServeOptions) {
       return all.filter((b) => {
         const spans = [(b as { claim_a?: { span: string } }).claim_a?.span, (b as { claim_b?: { span: string } }).claim_b?.span];
         return b.released === true && !isSealed(b as unknown as Pair) && !touchesHidden(...spans.map((x) => (x ? spanRecord(x) : undefined)));
-      }).map((b) => (ok("bothstand", b) ? strip(b, "note_override") : strip(b, "history", "settled_note", "note_override")));
+      }).map((b) => (ok("bothstand", b) ? strip(b, ...NEVER) : strip(b, "history", "settled_note", ...NEVER)));
     };
     const text = spans(m.records);
     // Words read off a photograph are sealed: only an owner or family session holding the vault key has them (see withOcr);
@@ -513,7 +513,7 @@ export function createMuseumServer(opts: ServeOptions) {
       sealedMove: limited || !seesPrivate ? undefined : { canSeal: vaultExists(dir), waiting: toMove(dir, readBothStand(dir) as never, readBothStandGit(dir) as never).map((e) => e.id) },
       bothStandNotes: limited ? { weights: {}, toolsCurrent: true, toolFiles: [], waiting: [] } : bothStandNotes(dir, readBothStand(dir) as unknown as Pair[], m.evidence as never, (id) => { const r = m.records.find((x) => x.id === id); return r ? [r.caption ?? "", ...(r.passages ?? []).map((q) => q.text)].join("\n") : ""; }),
       // A link to a private record says the record exists and what it is joined to: hidden with it, as the evidence and the queue are.
-      links: readLinks(dir).filter((l) => ![l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && hiddenIds.has(String(i))) && said("link", l)).map((l) => (cleared ? strip(l, "note_override") : l)),
+      links: readLinks(dir).filter((l) => ![l.from, l.to, ...((l.cites as { span: string }[] | undefined) ?? []).map((c) => spanRecord(c.span))].some((i) => !!i && away.has(String(i))) && said("link", l)).map((l) => (cleared ? strip(l, ...NEVER) : l)),
       evidence: m.evidence,
       site: { ...site(), exposure: limited ? undefined : exposure(dir), uploads: limited ? undefined : uploadsNeedMoving(dir) },
       // The next ID, less the records shown, would be the private count (the phone count finding): a session that can't open private

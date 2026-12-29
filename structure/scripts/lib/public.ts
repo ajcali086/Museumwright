@@ -13,13 +13,15 @@ import { committedHidden, lessMerges, lessNamed, lessSources, noteIndex, heldBac
 export const PUBLIC_FOLDERS = ["src/model/records", "src/model/entities", "src/model/questions", "src/model/both-stand"] as const;
 export const PUBLIC_FILES = ["src/model/museum.json", "src/model/evidence.json", "src/model/links.json"] as const;
 
-/** Where an entry came from in the queue is the desk's business: it is left out, so no proposal's ID reaches a visitor. */
-const unqueued = (rows: unknown[]) =>
-  rows.map((r) => {
-    if (!r || typeof r !== "object") return r;
-    const { from_proposal: _from, ...rest } = r as Record<string, unknown>;
-    return rest;
-  });
+/**
+ * What no row is published with, whatever its kind (Duet's V2 of #134: some kinds had kept it): where it came from in the queue, which is
+ * the desk's business, what is kept `private`, and the owner's override.
+ */
+const bare = <T>(r: T): T => {
+  if (!r || typeof r !== "object") return r;
+  const { from_proposal: _from, private: _private, note_override: _override, ...rest } = r as Record<string, unknown>;
+  return rest as T;
+};
 
 type Row = Record<string, unknown>;
 
@@ -147,5 +149,5 @@ export function publicSlice(base: URL) {
   // The museum's own details, less any that name such an ID, unless the owner published them anyway.
   const { note_override: _m, ...about } = (museum ?? {}) as Row;
   const own = museum && !wordsCleared("museum", museum as Row, notes) ? lessNamed(about, notes) : museum ? about : museum;
-  return { museum: own, records, entities: entities.map(entityNotes), questions: unqueued(asked), evidence, bothStand: unqueued(bothStand), links: unqueued(links) };
+  return { museum: bare(own), records: records.map(bare), entities: entities.map(entityNotes).map(bare), questions: asked.map(bare), evidence: evidence.map(bare), bothStand: bothStand.map(bare), links: links.map(bare) };
 }
