@@ -164,6 +164,8 @@ export function createMuseumServer(opts: ServeOptions) {
    * without the allowance, an appraiser) is answered as if the record did not exist: the same words as a missing id, so ids can't be probed.
    */
   const mayOpenPrivate = (req: IncomingMessage, token: string | undefined, tier: string) => atLaptop(req, token, tier) || ((tier === "family" || tier === "operator") && desk.read().privateFor?.[tier] === true);
+  /** An item visitors can see: a photograph that joins it is copied to the site with it. */
+  const isShown = (id: string) => itemsIn(dir).some((r) => r.id === id && (r.visibility ?? "private") !== "private");
   const privateIds = () => new Set(readMuseum(dir).records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id));
   /** The photographs of private records: by the id in the sealed file's name, and by what each private record lists. */
   const privateMedia = () => { const out = new Set<string>(); for (const r of readMuseum(dir).records) if ((r as { visibility?: string }).visibility === "private") for (const m of (r.media ?? []) as string[]) out.add(m); return out; };
@@ -1624,6 +1626,7 @@ export function createMuseumServer(opts: ServeOptions) {
           case "ingest": {
             needMuseum();
             const intake = str(b.intake, "the intake");
+            if (typeof b.attach === "string" && b.showToo !== true && isShown(b.attach)) throw new DeskError(409, `PUBLIC: ${b.attach} is on the site, so what you add to it is public at once. Nothing was added. Hide it first, or say that this is what you want.`);
             const folder = uploads.ready(intake);
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has uncommitted changes. Commit or discard them on the Sync desk first.");
             const log = new RunLog(true);
@@ -1683,6 +1686,8 @@ export function createMuseumServer(opts: ServeOptions) {
           case "pair": {
             needMuseum();
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has changes no commit holds. Commit or discard them on the Sync desk first.");
+            // A private photograph paired into a shown item is on the site at once, so that is asked for by itself, never a side effect.
+            if (path === "pair" && b.showToo !== true && isShown(str(b.into, "the item it joins")) && !isShown(str(b.id, "the item"))) throw new DeskError(409, `PUBLIC: ${b.into} is on the site, so the photographs of ${b.id} would be public at once. Nothing was changed. Hide ${b.into} first, or say that this is what you want.`);
             if (path === "pair" && b.confirmConflict !== true && enabledStage("pairing")) {
               const k = desk.key(token);
               const [x, y] = [str(b.id, "the item"), str(b.into, "the item it joins")].map((id) => itemsIn(dir).find((r) => r.id === id));

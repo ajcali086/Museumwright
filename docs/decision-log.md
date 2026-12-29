@@ -464,11 +464,16 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **A random ID run into a word** ("IMGr" and its eight characters) is found on hand-written pages and in file names as in typed fields, letter for letter (Duet's V2 of this PR). Accepted for 0.1.18, by Duet: a number that doesn't start with nought, run into a word, isn't taken for an ID.
 - **What points at a record that was never given** is left out of the shareable copy too, as on the site (Duet's V2 of #134).
 
+## 2026-12-29 (PR 135 merged)
 
-- **An ID run into letters before it** ("xr-0002") counts too. Many words end in "r" and take a number, so after two letters or more only a number that starts with nought does. *Accepted cost:* "paper-001" is held until the owner publishes it anyway; "letter-1923" isn't.
+- **#135 merged (Andrew, 2026-12-29: "yes, merge #135 at 4a82d37 and add the pairing fix").** Merged as f65dbc6, tree a26d430, the tree Duet's V2 passed. The pairing fix goes with the desk's privacy fixes, and so into 0.1.18.
 
 ## 2026-12-28 (desk review, the privacy fixes)
 
 - **Nothing on the desk opens something private with one click (the designers' review of the desk, sent to Build on Andrew's word: privacy fixes first).** Showing an item was a menu that acted as it changed; it is now a button that lists what will be public and says who sees it at once and what GitHub keeps, every time, and only "Show it" shows it. Hiding stays one click.
 - **Letting the family or the operator see private records takes the owner's passcode,** which the box checks too, after saying how many records it opens. Taking it back takes none.
 - **Showing many at once no longer says they can be changed later without saying what stays:** once sent to GitHub, its history keeps a copy.
+
+## 2026-12-29 (a private photograph joining an item that is shown)
+
+- **Pairing a private item into one on the site, or adding a photograph to one, says first that it will be public** and who sees it, and the box refuses it without that word. It was public at once, unasked. Found by Build while looking over the desk's privacy fixes. Pairing into a private item asks nothing, and takes the photograph off the site.

@@ -728,6 +728,9 @@ const sameNames = (list) => list.length ? `. ${list.length} shared a name with a
 async function takeIn(list, { attach, button, then, left = 0 } = {}) {
   const notSent = left ? `. ${left} other file${left === 1 ? " isn't a photograph" : "s aren't photographs"}, and ${left === 1 ? "wasn't" : "weren't"} sent` : "";
   if (!list.length) return left ? say({ ok: false, refusal: `Nothing was added${notSent}.` }) : undefined;
+  const to = attach && S.records.find((x) => x.id === attach), many = list.length !== 1;
+  const showToo = !!to && (to.visibility ?? "private") !== "private";
+  if (showToo && !confirm(`${attach} is on the site, so ${many ? `these ${list.length} photographs` : "this photograph"} will be public too. ${whoSees(many)}\n\nAdd ${many ? "them" : "it"}?`)) return;
   const numbered = [];
   const intake = intakeId();
   const done = button ? busy(button, "Saving…") : () => {};
@@ -741,7 +744,7 @@ async function takeIn(list, { attach, button, then, left = 0 } = {}) {
     if (got.sameName) numbered.push(got.name);
   }
   if (button) button.textContent = "Reading the labels…";
-  const r = await call("ingest", { intake, propose: true, attach });
+  const r = await call("ingest", { intake, propose: true, attach, ...(showToo ? { showToo } : {}) });
   done();
   say(r.ok === false ? r : { ok: true, summary: `${attach ? `Added to ${attach}: ${r.summary}` : `${r.summary}. New photographs are drafts; nothing is public`}${sameNames(numbered)}${notSent}` });
   if (r.ok !== false && then) then(r);
@@ -828,6 +831,11 @@ function itemCard(r, items) {
       others.length ? h("select", { "aria-label": "Pair as the back of", onchange: async (e) => {
         if (!e.target.value) return;
         const body = { id: r.id, into: e.target.value };
+        const into = others.find((o) => o.id === body.into), many = r.media.length !== 1;
+        if (!shown && (into?.visibility ?? "private") !== "private") {
+          if (!confirm(`${body.into} is on the site, so the photograph${many ? "s" : ""} of ${r.id} will be public too. ${whoSees(many)}\n\nPair them?`)) { e.target.value = ""; return; }
+          body.showToo = true;
+        }
         const x = await call("pair", body);
         if (x.ok === false && /^CONFLICTED/.test(x.refusal ?? x.error ?? "")) {
           if (!confirm(`${x.refusal ?? x.error}\n\nPair them anyway?`)) { e.target.value = ""; return; }
