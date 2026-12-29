@@ -57,13 +57,14 @@ export function sealedHidden(dir: string, key: Buffer | undefined): HiddenText {
   return { titles, texts };
 }
 
-/** The IDs retired in this museum. */
+/** The IDs retired in this museum. Without the list nothing can be checked, so nothing passes. */
 function retired(dir: string): string[] {
   const at = join(dir, "meta/tombstones.json");
-  let list: unknown = [];
-  if (existsSync(at)) try { list = JSON.parse(readFileSync(at, "utf8")); } catch { list = undefined; }
-  if (!Array.isArray(list)) throw new Error("The list of retired IDs (meta/tombstones.json) can't be read, so nothing can be checked against it.");
-  return list.map((x) => String((x as { id?: unknown } | null)?.id ?? ""));
+  let list: unknown;
+  try { list = JSON.parse(readFileSync(at, "utf8")); } catch { /* missing, a link to nowhere, or not a list: every museum has one */ }
+  const ids = Array.isArray(list) ? list.map((x) => (x as { id?: unknown } | null)?.id) : [undefined]; // an entry with no ID would be one no longer looked for
+  if (!ids.every((id): id is string => typeof id === "string" && !!id)) throw new Error("The list of retired IDs (meta/tombstones.json) can't be read, so nothing can be checked against it.");
+  return ids;
 }
 /** What is committed in a museum-shaped folder, as hidden text. */
 export const committedHiddenIn = (dir: string, shown?: string): HiddenText =>

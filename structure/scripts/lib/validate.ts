@@ -432,7 +432,7 @@ export const checks: Check[] = [
       const slice = JSON.stringify(publicSlice(base));
       return [
         ...fail(!/corrections|meta\//.test(listed), "scripts/lib/public.ts: lists the queue or meta/"),
-        ...fail(!/src\/data|meta\/|model\.ts|validate\.ts/.test(source.replace(/^\s*(\*|\/\/).*$/gm, "").replace('readJson<unknown>(base, "meta/tombstones.json", [])', "")), "scripts/lib/public.ts: reaches beyond its list"),
+        ...fail(!/src\/data|meta\/|model\.ts|validate\.ts/.test(source.replace(/^\s*(\*|\/\/).*$/gm, "").replace('readJson<unknown>(base, "meta/tombstones.json", null)', "")), "scripts/lib/public.ts: reaches beyond its list"),
         ...m.corrections.flatMap((c) => fail(!slice.includes(`"${c.id}"`), `${c.id}: in the public slice`)),
       ];
     },

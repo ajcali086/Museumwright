@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { clearedFor, heldBack, joinHidden, lessMerges, lessNamed, lessSources, NEVER, noteIndex, overlaps, wordsCleared, type NoteIndex } from "../notescan.ts";
+import { clearedFor, heldBack, joinHidden, lessMerges, lessNamed, lessSources, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, type Gated, type NoteIndex } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
 import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
@@ -180,6 +180,10 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     // A shown record whose title, text or public details name one that isn't shown stays out whole, with all that rests on it, as on the site.
     const all = rows("src/model/records"), { idx: notes } = heldBack(all.map((x) => x.r), committedIdx);
     for (const { f, r } of all) if (!hidden.has(String(r.id)) && !wordsCleared("record", r, notes)) hidden.add(String(r.id)), w.heldBack.push(f);
+    // What points at a record that was never given goes as what points at a retired one does (Duet's V2 of #134).
+    const listed = (rel: string) => { try { const x = JSON.parse(readFileSync(join(at, rel), "utf8")) as unknown; return Array.isArray(x) ? (x as Record<string, unknown>[]) : []; } catch { return []; } };
+    const pointed: [Gated, Record<string, unknown>[]][] = [["record", all.map((x) => x.r)], ["entity", rows("src/model/entities").map((x) => x.r)], ["question", rows("src/model/questions").map((x) => x.r)], ["bothstand", rows("src/model/both-stand").map((x) => x.r)], ["evidence", listed("src/model/evidence.json")], ["link", listed("src/model/links.json")]];
+    for (const [kind, those] of pointed) for (const r of those) for (const id of pointsTo(kind, r ?? {})) if (!live.has(id)) hidden.add(id);
     for (const { f, r: r0 } of all) {
       if (hidden.has(String(r0.id))) continue;
       const r = lessSources(r0, notes);

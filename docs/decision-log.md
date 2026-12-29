@@ -450,3 +450,16 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **Publishing anyway** now works for these rows too, at the laptop, for exactly those words. The museum's own details have no such button at the desk: what names an ID is left out, and a push says so.
 - **No key is passed over by name any more (Duet's V2 of #134, 2026-12-29).** Where a row came from in the queue (`from_proposal`) is read like any other word, on every kind of row, and never published; what is kept `private` on a row of any kind reaches no visitor, family member, phone or copy. A pointer to a record is read past its "#", and one that isn't a record's ID is read whole. An ID spelled as a web address spells it ("%2D" for the dash) counts.
 - **Accepted cost.** A title, caption or typed-out page with something like an ID in it ("R-101", or a camera's "R0012345") is held back until the owner publishes it anyway. *Rejected:* leaving out only the words, since what is cited from a passage rests on them.
+
+## 2026-12-29 (PR 134 merged)
+
+- **#134 merged (Andrew, 2026-12-29: "yes, merge #134 at 25cd085").** Merged as a1560fc, tree b7d5eec, the tree Duet's V2 passed. Duet does the V2 the Chief did, on Andrew's word of the same day. That pass isn't a retest of a release.
+
+## 2026-12-29 (IDs written so as to pass, and a missing list)
+
+- **Four gaps closed before 0.1.18 (Andrew, 2026-12-29: "yes, add the small PR for the four gaps before 0.1.18").** They are the Chief's queries on #133 and #134; Duet's V2 of #134 asked for the first and the last before the release.
+- **No list of retired IDs, no publishing.** Every museum has the list, so one that is missing, leads nowhere, can't be read or has an entry without an ID stops the build, a push and the shareable copy. It used to read as empty.
+- **An ID is read in any script's figures,** and so is a private number. Tags in the middle of one, or written out as text, don't hide it.
+- **An ID run into letters or figures before it** ("xr-0002", "2026r-0002") counts too. Many words end in "r" and take a number, so after two letters or more only a number that starts with nought does. *Accepted cost:* "paper-001" is held until the owner publishes it anyway; "letter-1923" isn't.
+- **A random ID run into a word** ("IMGr" and its eight characters) is found on hand-written pages and in file names as in typed fields, letter for letter (Duet's V2 of this PR). Accepted for 0.1.18, by Duet: a number that doesn't start with nought, run into a word, isn't taken for an ID.
+- **What points at a record that was never given** is left out of the shareable copy too, as on the site (Duet's V2 of #134).

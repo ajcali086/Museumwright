@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, posix } from "node:path";
 import { breaches, committedHiddenIn, sealedHidden, type Breach } from "./notegate.ts";
-import { joinHidden, noteIndex } from "./notescan.ts";
+import { joinHidden, noteIndex, type HiddenText } from "./notescan.ts";
 import { buildsOwn, COPIED_FROM, inUploads, isHandWritten, oddFiles } from "./publicfiles.ts";
 import { stateDirFor } from "./serve/auth.ts";
 import { clearUnfinished } from "./unfinished.ts";
@@ -79,10 +79,13 @@ export function pushBreaches(dir: string, commit: string, key?: Buffer, work = c
     run(dir, ["read-tree", commit], undefined, env);
     const out = join(at, "museum");
     if (wanted.length) run(dir, ["checkout-index", "-z", "--stdin", `--prefix=${out}/`], wanted.join("\0") + "\0", env);
-    const idx = noteIndex(joinHidden(committedHiddenIn(out), committedHiddenIn(dir), sealedHidden(dir, key)));
+    const cut = () => { if (!existsSync(env.GIT_INDEX_FILE)) throw new Error("The check of what would be published was interrupted by another Museumwright on this museum. Nothing was sent. Try again."); };
+    let sent: HiddenText;
+    try { sent = committedHiddenIn(out); } catch (e) { cut(); throw e; } // a list that went with the folder isn't one the museum lacks
+    const idx = noteIndex(joinHidden(sent, committedHiddenIn(dir), sealedHidden(dir, key)));
     const saved: Breach[] = [...links.map((id) => ({ kind: "page" as const, id, link: true as const })), ...odd.map((id) => ({ kind: "page" as const, id, odd: true as const })), ...breaches(out, idx)];
     // Cleared by another Museumwright meanwhile: what was read may lack records, so it proves nothing. Git wrote the index first, and a cleared folder is moved whole.
-    if (!existsSync(env.GIT_INDEX_FILE)) throw new Error("The check of what would be published was interrupted by another Museumwright on this museum. Nothing was sent. Try again.");
+    cut();
     const disk = breaches(dir, idx);
     const same = (a: Breach) => (b: Breach) => a.kind === b.kind && a.id === b.id;
     return [...disk, ...saved.filter((s) => !disk.some(same(s))).map((s) => ({ ...s, saved: true as const }))];
