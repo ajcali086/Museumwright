@@ -477,3 +477,11 @@ Verification scope: Linux harness only, built public output scanned for a plante
 ## 2026-12-29 (a private photograph joining an item that is shown)
 
 - **Pairing a private item into one on the site, or adding a photograph to one, says first that it will be public** and who sees it, and the box refuses it without that word. It was public at once, unasked. Found by Build while looking over the desk's privacy fixes. Pairing into a private item asks nothing, and takes the photograph off the site.
+
+## 2026-12-29 ("Show it, no values" leaves out more)
+
+- **"Show it, no values" holds back more than "Show it", which stays as it is (Andrew, 2026-12-29; their "A" the same day: the grader, grade, condition note, and any detail or note that mentions a sum of money).** The two had published the same. The rest is the designers' and Build's to define; Build's definition, open to their review: the grader, the grade and the condition note; any other detail, note, caption or passage that gives a sum of money or a slab's grade; and what rests on the item and gives one (evidence, links, Both Stand entries, questions, an entity's note). A title that gives one is replaced by the kind of thing it is.
+- **Prices, values, certificate and serial numbers and places are published with neither,** as before. The panel says so, and lists what "no values" would leave out of this item.
+- **The shareable copy holds no more than the site,** and a public repository, which would hold the whole file, is refused as for anything held back.
+- **A museum whose own build doesn't know the rule is told to update its tools first,** rather than promised something its site won't do.
+- *Accepted cost:* the rule reads words, so it leaves out some that only look like a sum ("worth 3 visits"). It can't read a photograph: a grade on a slab still shows in the picture.

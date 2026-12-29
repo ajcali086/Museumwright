@@ -1,0 +1,116 @@
+/** "Show it, no values" leaves out more than "Show it" (Andrew, 2026-12-29), and "Show it" publishes what it always did. Data: SYNTHETIC. */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { box, client, type Box } from "./admin/box.ts";
+import { lessWorth, tellsWorth } from "../src/notescan.ts";
+import { shareableArchive } from "../src/serve/shareable.ts";
+import { describeWithheld, withheldToSend } from "../src/serve/withheld.ts";
+import { freshMuseum, run, tmp } from "./helpers.ts";
+
+process.env.MW_VAULT_FAST = "1";
+const write = (dir: string, path: string, data: unknown) => writeFileSync(join(dir, path), JSON.stringify(data, null, 2) + "\n");
+const git = (dir: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "pipe" }).toString().trim();
+
+describe("what says what a thing is worth", () => {
+  it("sums of money and slab grades, however they are written", () => {
+    for (const t of ["Paid $48,000.", "paid 48k", "$48K", "48 thousand", "forty-eight thousand", "cost fifty", "worth about 500", "€300", "300 EUR", "５００ dollars", "Bought from a dealer for 7,321", "sold it for about 90", "Insured at 1200", "٤٨k", "PSA 7", "a psa-10", "BGS 9.5", "PSA GEM MT 10", "PSA/DNA 9", "SGC graded 8", "pa\u200bid 900", "Asking price: 40"])
+      assert.ok(tellsWorth(t), t);
+  });
+  it("control: ordinary words, years and card numbers aren't", () => {
+    for (const t of ["1952 Topps #311", "Mickey Mantle, New York Yankees", "Bought in 1991 from a dealer in Ohio", "A gift from my uncle", "14k gold ring", "Scanned at 600 dpi", "Number 48 of the set", "Wins 20 games for the Yankees", "Grand Canyon, 1933", "She went to school in 1920", "Two boys on a porch"])
+      assert.ok(!tellsWorth(t), t);
+  });
+  it("its own grade and condition note are found in its other words; a title that tells is replaced; nothing is taken from any other record", () => {
+    const r = { id: "r-abcd2345", kind: "object", subtype: "card", title: "Mantle, Beckett 9", caption: "Soft corners all round", credit: "", notes: [{ date: "2026-01-01", note: "Beckett: 9" }, { date: "2026-01-01", note: "From the attic." }], fields: { player: "M. Mantle", grader: "Beckett", grade: "9", condition_note: "soft corners" }, source: { file: "a.jpg", url: "https://example.org/sold-for-90", input_hash: "48000" } };
+    const { row, left } = lessWorth({ ...r, visibility: "public-no-value" });
+    assert.deepEqual([...left].sort(), ["caption", "fields.condition_note", "fields.grade", "fields.grader", "notes", "title"]);
+    assert.deepEqual([row.title, row.caption, row.fields, row.notes], ["Card", "", { player: "M. Mantle" }, [r.notes[1]]]);
+    for (const visibility of ["public", "private", undefined]) { const x = { ...r, visibility }; assert.equal(lessWorth(x).row, x); }
+  });
+});
+
+describe("a museum with one item shown and one shown with no values", () => {
+  let dir: string, b: Box, c: ReturnType<typeof client>;
+  const SECRET = /ZQGRADER|ZQCOND|61\.5|9,123|8,234|7,345|6,456|5,567|4,678|3,789/;
+  const slice = () => { const r = run(dir, "scripts/build-public.ts"); assert.equal(r.code, 0, r.out); return ["data/museum.json", "data/cite.json", "archive.html"].map((f) => readFileSync(join(dir, "public", f), "utf8")).join("\n"); };
+  const set = (visibility: string) => { for (const id of ["r-abcd2345", "r-abcd2346"]) write(dir, `src/model/records/${id}.json`, { ...JSON.parse(readFileSync(join(dir, `src/model/records/${id}.json`), "utf8")), visibility }); };
+
+  before(async () => {
+    dir = freshMuseum("no-values");
+    mkdirSync(join(dir, "packs"), { recursive: true });
+    for (const d of ["entities", "questions", "both-stand"]) mkdirSync(join(dir, "src/model", d), { recursive: true });
+    copyFileSync(new URL("../structure/packs/collector.json", import.meta.url), join(dir, "packs/collector.json"));
+    const f = join(dir, "src/model/museum.json");
+    writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), pack: "collector", media_policy: "strip" }, null, 2) + "\n");
+    const base = { rights_holder: "unknown", held: true, status: "verified", credit: "" };
+    write(dir, "src/model/records/r-abcd2345.json", { ...base, held: false, status: "not-held", id: "r-abcd2345", kind: "object", subtype: "card", title: "A card", caption: "Paid $9,123", visibility: "public-no-value", fields: { player: "Shown Player", grader: "ZQGRADER", grade: "61.5", condition_note: "ZQCOND" }, notes: [{ date: "2026-01-01", note: "Worth 8,234 now." }, { date: "2026-01-01", note: "Found in the attic." }] });
+    write(dir, "src/model/records/r-abcd2346.json", { ...base, id: "r-abcd2346", kind: "document", title: "A bill", visibility: "public-no-value", passages: [{ id: "p1", text: "Total paid 7,345 in all." }, { id: "p2", text: "Delivered on a Tuesday." }] });
+    write(dir, "src/model/records/r-abcd2347.json", { ...base, id: "r-abcd2347", kind: "document", title: "A letter", visibility: "public", passages: [{ id: "p1", text: "The other letter cost $5." }] });
+    const ev = { record: "r-abcd2347", type: "supports", curator: "t", date: "2026-12-15" };
+    write(dir, "src/model/evidence.json", [
+      { ...ev, id: "ev-001", claim: { span: "r-abcd2346#p1", quote: "7,345" } },
+      { ...ev, id: "ev-002", claim: { span: "r-abcd2346#p2", quote: "Tuesday" } },
+      { ...ev, id: "ev-003", claim: { span: "r-abcd2346#p2", quote: "Delivered" }, note: "Sold for 6,456." },
+    ]);
+    write(dir, "src/model/both-stand/which.json", { id: "which", title: "Was it $5,567", claim_a: { span: "r-abcd2346#p2", quote: "Tuesday" }, claim_b: { span: "r-abcd2347#p1", quote: "letter" }, status: "standing", opened_by: "t", opened_on: "2026-12-15", released: true });
+    write(dir, "src/model/entities/a-shop.json", { id: "0a1b2c3d", slug: "a-shop", kind: "place", label: "Delivered", aliases: [], anchors: ["r-abcd2346"], notes: [{ date: "2026-01-01", note: "Charged me $4,678." }] });
+    write(dir, "src/data/corrections/c-0001.json", { id: "c-0001", target: "r-abcd2346#p2", kind: "name", proposed_text: "Tuesday", reason: "Sold for 3,789", proposed_by: "machine", date: "2026-12-16", status: "proposed" });
+    git(dir, "init", "-q"); git(dir, "add", "-A"); git(dir, "commit", "-qm", "fixture");
+    b = await box(dir, tmp("no-values-state"));
+    c = client(b.url);
+    await c.req("setup", { code: b.setupCode, passcode: "owner passcode ok", name: "Owner" });
+  });
+  after(() => b.server.close());
+
+  it("attack: no grade, condition, sum of money, or anything resting on it that tells one, is on the site; the rest is", () => {
+    const out = slice();
+    assert.doesNotMatch(out, SECRET);
+    for (const w of ["Shown Player", "Found in the attic.", "Delivered on a Tuesday.", "ev-002", "The other letter cost $5."]) assert.ok(out.includes(w), w);
+  });
+
+  it("the shareable copy holds no more than the site", () => {
+    const tar = shareableArchive(dir, (into) => { execFileSync("sh", ["-c", `git archive HEAD | tar -x -C "${into}"`], { cwd: dir }); });
+    const at = mkdtempSync(join(tmp("no-values-copy"), "x-"));
+    execFileSync("tar", ["-xzf", "-", "-C", at], { input: tar });
+    const all = execFileSync("sh", ["-c", "cat $(find src public meta -type f -name '*.json')"], { cwd: at, maxBuffer: 1 << 28 }).toString();
+    assert.doesNotMatch(all, SECRET);
+    assert.ok(all.includes("Shown Player"));
+  });
+
+  it("a public repository would hold what the site leaves out, so it counts as held back there", () => {
+    const w = withheldToSend(dir, git(dir, "rev-parse", "HEAD"));
+    assert.equal(w.partly.length, 2);
+    assert.match(describeWithheld(w), /2 items shown with no values/);
+  });
+
+  it("control: \"Show it\" publishes them all, as before", () => {
+    set("public");
+    const out = slice();
+    for (const w of ["ZQGRADER", "ZQCOND", "61.5", "9,123", "8,234", "7,345", "6,456", "5,567", "4,678"]) assert.ok(out.includes(w), w);
+    set("public-no-value");
+    assert.equal(git(dir, "status", "--porcelain", "src"), "");
+  });
+
+  it("the desk is told what would be left out, and a museum whose own build doesn't know it is refused, with nothing changed", async () => {
+    const r = (await c.req("state")).body.records.find((x: { id: string }) => x.id === "r-abcd2345");
+    assert.deepEqual([...r.noValues].sort(), ["caption", "fields.condition_note", "fields.grade", "fields.grader", "notes"]);
+    const f = join(dir, "scripts/lib/public.ts"), was = readFileSync(f, "utf8");
+    writeFileSync(f, was.replaceAll("lessWorth", "asBefore"));
+    git(dir, "add", "-A"); git(dir, "commit", "-qm", "older tools");
+    const head = git(dir, "rev-parse", "HEAD");
+    for (const [path, body] of [["visibility", { id: "r-abcd2345", visibility: "public-no-value" }], ["visibility-many", { ids: ["r-abcd2347"], visibility: "public-no-value" }]] as const) {
+      const x = await c.req(path, body);
+      assert.equal(x.status, 409);
+      assert.match(String(x.body.refusal ?? x.body.error), /Update the museum's tools first/);
+    }
+    assert.equal(git(dir, "rev-parse", "HEAD"), head);
+    writeFileSync(f, was);
+    git(dir, "commit", "-qam", "tools");
+    const done = await c.req("visibility-many", { ids: ["r-abcd2347"], visibility: "public-no-value" });
+    assert.equal(done.body.ok, true, JSON.stringify(done.body));
+    assert.ok(!slice().includes("cost $5"));
+  });
+});

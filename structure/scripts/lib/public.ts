@@ -8,7 +8,7 @@
  */
 import { readFolder, readJson } from "./files.ts";
 import { loadPack, privateFieldNames } from "./pack.ts";
-import { committedHidden, lessMerges, lessNamed, lessSources, noteIndex, heldBack, overlaps, rowCleared, wordsCleared, type Gated } from "./notescan.ts";
+import { committedHidden, lessMerges, lessNamed, lessSources, lessWorth, noteIndex, heldBack, overlaps, rowCleared, wordsCleared, worthOf, type Gated } from "./notescan.ts";
 
 export const PUBLIC_FOLDERS = ["src/model/records", "src/model/entities", "src/model/questions", "src/model/both-stand"] as const;
 export const PUBLIC_FILES = ["src/model/museum.json", "src/model/evidence.json", "src/model/links.json"] as const;
@@ -32,7 +32,8 @@ type Row = Record<string, unknown>;
  * disagreement or link citing it, a name anchored only to it), is left out
  * of the slice. A record's reserved `private` key is never published,
  * whatever its visibility: values and locations belong in private/, and this
- * is the backstop.
+ * is the backstop. `public-no-value` leaves out more than `public` does: its grade
+ * and condition, and whatever in it, or resting on it, says what it is worth.
  */
 export const HIDDEN = "private";
 /**
@@ -77,7 +78,8 @@ export function publicSlice(base: URL) {
   const out = (id: unknown) => typeof id === "string" && hidden.has(recordOf(id));
   // What points at a record is published only if that record is: one retired, or never given, is no more shown than one kept private.
   const shown = new Set(allRecords.map((r) => String(r.id)).filter((id) => !hidden.has(id)));
-  const away = (id: unknown) => id !== undefined && id !== null && !(typeof id === "string" && shown.has(recordOf(id)));
+  const worth = worthOf(allRecords.filter((r) => !hidden.has(String(r.id))));
+  const away = (id: unknown) => id !== undefined && id !== null && (!(typeof id === "string" && shown.has(recordOf(id))) || worth.gone(id));
   const cites = (c: unknown) => away((c as { span?: string } | undefined)?.span);
   /** Free text and every other word of a row (Chief's V2 of #134): cleared, or published anyway by the owner. */
   const cleared = (kind: Gated, r: Row) => rowCleared(kind, r, notes) && wordsCleared(kind, r, notes);
@@ -91,7 +93,8 @@ export function publicSlice(base: URL) {
       return f ? { ...r, fields: Object.fromEntries(Object.entries(f).filter(([k]) => !secret.has(k))) } : r;
     })
     .map((r) => (away(r.found_in) ? { ...r, found_in: undefined } : r))
-    .map((r) => lessSources(r, notes));
+    .map((r) => lessSources(r, notes))
+    .map((r) => lessWorth(r).row);
   // MW-OVS-011: an alias source names the record that spells the alias; a name only a hidden record holds goes with it.
   const aliasesOf = (e: Row) =>
     Array.isArray(e.aliases)
@@ -123,30 +126,30 @@ export function publicSlice(base: URL) {
     return next ? [{ ...named, label: next.name, aliases: aliases.filter((a) => a !== next) }] : [];
   });
   // An evidence link whose note mentions something kept private goes, unless the owner published it anyway (Andrew, 2026-12-21: gated the same way).
-  const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !away(e.record) && !cites(e.claim) && cleared("evidence", e)).map(({ note_override: _o, ...e }) => e);
+  const evidence = ((allEvidence as Row[] | null) ?? []).filter((e) => !away(e.record) && !cites(e.claim) && !worth.tells(e) && cleared("evidence", e)).map(({ note_override: _o, ...e }) => e);
   // BOTH_STAND_RELEASE_RULE: a pair is public only when the owner released it, never when a side is sealed, never when it rests on a withheld record.
   const sealedPair = (b: Row) => (Array.isArray(b.sealed_sides) && b.sealed_sides.length > 0) || [b.claim_a, b.claim_b].some((c) => String((c as { span?: string } | undefined)?.span ?? "").startsWith("sealed:"));
   const bothStand = allBothStand
     .filter((b) => b.released === true && !sealedPair(b) && !cites(b.claim_a) && !cites(b.claim_b))
     // Its settling note is published with it: one that mentions something kept private keeps the entry off, unless the owner published it anyway.
     .filter((b) => !(typeof b.settled_note === "string" && overlaps(b.settled_note, notes)) || rowCleared("bothstand", b, notes))
-    .filter((b) => wordsCleared("bothstand", b, notes))
+    .filter((b) => wordsCleared("bothstand", b, notes) && !worth.tells(b))
     .map(({ history: _h, leaning: _l, sealed_sides: _s, released: _r, believed_a: _ba, believed_b: _bb, note_override: _o, ...b }) => b)
     // MW-OVS-011: closing evidence that quotes a hidden record goes; the pair then reads as the owner's decision, with no citation to it.
     .map((b) => (Array.isArray(b.resolution_cites) && (b.resolution_cites as unknown[]).some(cites) ? (({ resolution_cites: _rc, ...rest }) => ({ ...rest, resolution: "decision" }))(b) : b));
   // MW-OVS-011: a link stays when both its ends are shown, but a citation into a hidden record (the check allows extra ones) is dropped.
   const links = ((allLinks as Row[] | null) ?? [])
-    .filter((l) => !away(l.from) && !away(l.to) && wordsCleared("link", l, notes))
+    .filter((l) => !away(l.from) && !away(l.to) && !worth.tells(l) && wordsCleared("link", l, notes))
     .map(({ note_override: _o, ...l }): Row => l)
     .map((l) => (Array.isArray(l.cites) && (l.cites as unknown[]).some(cites) ? { ...l, cites: (l.cites as unknown[]).filter((c) => !cites(c)) } : l));
   // A question whose words mention something kept private goes, unless the owner published it anyway (gated the same way as notes).
-  const asked = questions.filter((q) => cleared("question", q)).map(({ note_override: _o, ...q }) => q).map((q) => ({
+  const asked = questions.filter((q) => cleared("question", q) && !worth.tells(q)).map(({ note_override: _o, ...q }) => q).map((q) => ({
     ...q,
     ...(Array.isArray(q.last_known_source) ? { last_known_source: (q.last_known_source as string[]).filter((x) => !away(x)) } : {}),
     ...(Array.isArray(q.evidence) ? { evidence: (q.evidence as string[]).filter((x) => !out(x)) } : {}),
   }));
   // An entity's note that mentions something kept private is left out (the owner's override is for a record's notes, as ruled).
-  const entityNotes = (e: Row): Row => (Array.isArray(e.notes) ? { ...e, notes: (e.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, notes))) } : e);
+  const entityNotes = (e: Row): Row => (Array.isArray(e.notes) ? { ...e, notes: (e.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, notes)) && !worth.tells([n, e.anchors])) } : e);
   // The museum's own details, less any that name such an ID, unless the owner published them anyway.
   const { note_override: _m, ...about } = (museum ?? {}) as Row;
   const own = museum && !wordsCleared("museum", museum as Row, notes) ? lessNamed(about, notes) : museum ? about : museum;

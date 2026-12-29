@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { clearedFor, heldBack, joinHidden, lessMerges, lessNamed, lessSources, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, type Gated, type NoteIndex } from "../notescan.ts";
+import { clearedFor, heldBack, joinHidden, lessMerges, lessNamed, lessSources, lessWorth, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, worthOf, type Gated, type NoteIndex } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
 import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
@@ -184,9 +184,14 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     const listed = (rel: string) => { try { const x = JSON.parse(readFileSync(join(at, rel), "utf8")) as unknown; return Array.isArray(x) ? (x as Record<string, unknown>[]) : []; } catch { return []; } };
     const pointed: [Gated, Record<string, unknown>[]][] = [["record", all.map((x) => x.r)], ["entity", rows("src/model/entities").map((x) => x.r)], ["question", rows("src/model/questions").map((x) => x.r)], ["bothstand", rows("src/model/both-stand").map((x) => x.r)], ["evidence", listed("src/model/evidence.json")], ["link", listed("src/model/links.json")]];
     for (const [kind, those] of pointed) for (const r of those) for (const id of pointsTo(kind, r ?? {})) if (!live.has(id)) hidden.add(id);
+    // One shown with no values is in the copy as it is on the site, and so is what rests on it: the queue's own proposals too.
+    const worth = worthOf(all.map((x) => x.r).filter((r) => !hidden.has(String(r.id))));
+    for (const rel of ["src/model/questions", "src/model/both-stand", "src/data/corrections"]) for (const { f, r } of rows(rel)) if (worth.tells(r)) rmSync(join(at, f), { force: true });
+    for (const rel of ["src/model/evidence.json", "src/model/links.json"]) { const those = listed(rel); if (those.some(worth.tells)) put(rel, those.filter((r) => !worth.tells(r))); }
+    for (const { f, r } of rows("src/model/entities")) if (Array.isArray(r.notes) && r.notes.some((n) => worth.tells([n, r.anchors]))) put(f, { ...r, notes: r.notes.filter((n) => !worth.tells([n, r.anchors])) });
     for (const { f, r: r0 } of all) {
       if (hidden.has(String(r0.id))) continue;
-      const r = lessSources(r0, notes);
+      const r = lessWorth(lessSources(r0, notes)).row;
       if (r !== r0) put(f, r);
       if (!rowCleared("record", r, notes)) put(f, without(r, "notes", ...NEVER));
       else if (held(r) || lessMerges(r) !== r) put(f, without(lessMerges(r), ...NEVER));

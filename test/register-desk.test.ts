@@ -106,7 +106,7 @@ describe("the owner's desk, in Chromium", { skip: noBrowser }, () => {
     // Desk review A1: nothing is shown until "Show it" is pressed in the panel, and it asks every time.
     const shownId = (await card.getAttribute("data-item"))!, itemFile = join(dir, `src/model/records/${shownId}.json`);
     const typed = JSON.parse(readFileSync(itemFile, "utf8"));
-    writeFileSync(itemFile, JSON.stringify({ ...typed, caption: "With A linked name", notes: [{ date: "2026-01-01", note: "A typed note." }] }, null, 2) + "\n");
+    writeFileSync(itemFile, JSON.stringify({ ...typed, caption: "With A linked name", notes: [{ date: "2026-01-01", note: "A typed note." }, { date: "2026-01-02", note: "Cost about 50 dollars." }] }, null, 2) + "\n");
     mkdirSync(join(dir, "src/model/entities"), { recursive: true });
     writeFileSync(join(dir, "src/model/entities/a-linked-name.json"), JSON.stringify({ id: "0a1b2c3d", slug: "a-linked-name", kind: "person", label: "A linked name", aliases: [], anchors: [shownId] }, null, 2) + "\n");
     execFileSync("sh", ["-c", "git add -A && git -c user.name=t -c user.email=t@t commit -qm typed"], { cwd: dir });
@@ -123,6 +123,7 @@ describe("the owner's desk, in Chromium", { skip: noBrowser }, () => {
       await open.click();
       const panel = page.locator("[data-show]");
       await shot("5a-asks");
+      assert.match(await panel.locator("[data-no-values]").innerText(), /“Show it, no values” leaves out: .*a note.*stays private either way/);
       assert.match(await panel.innerText(), /These will be public:[\s\S]*photograph[\s\S]*Wi-Fi[\s\S]*history keeps a copy even if you hide it later/);
       // What it lists is what the build publishes: every typed word of the record itself, and nothing read off the photograph.
       const id = (await card.getAttribute("data-item"))!;

@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { lessWorth } from "../notescan.ts";
 import { listedAs } from "../publicfiles.ts";
 
 export type Withheld = { pairs: string[]; records: string[]; heldBack: string[] };
@@ -40,7 +41,7 @@ export function withheld(dir: string): Withheld {
  * history, so none of them lifts this (Andrew, 2026-12-28). A record that only waited to be verified counts if it went while it waited.
  * If the history can't be read this throws, and nothing is sent.
  */
-export function withheldToSend(dir: string, commit: string): Withheld & { past: string[] } {
+export function withheldToSend(dir: string, commit: string): Withheld & { past: string[]; partly: string[] } {
   // The owner's own git settings, and any replaced commits, must not change what is seen here.
   const git = (args: string[], input?: string) => execFileSync("git", ["--no-replace-objects", "-c", "log.showRoot=true", "-c", "diff.relative=false", ...args], { cwd: dir, input, maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "pipe"] });
   const ours = (p: string) => p.endsWith(".json") && [PAIRS, RECORDS].includes(p.slice(0, p.lastIndexOf("/")));
@@ -81,14 +82,17 @@ export function withheldToSend(dir: string, commit: string): Withheld & { past: 
     const r = blobs.get(h);
     if (!kept.has(p) && (p.startsWith(PAIRS) ? pairKept(r) : !r || r.visibility === "private" || (deleted && heldOff(r)))) past.add(p);
   }
-  return { ...w, past: [...past] };
+  // Shown with no values: the site leaves some of it out, but the repository holds all of it.
+  const partly = [...now].filter(([p, h]) => p.startsWith(RECORDS) && blobs.get(h) && lessWorth(blobs.get(h)!).left.length).map(([p]) => p);
+  return { ...w, past: [...past], partly };
 }
 
-export const anyWithheld = (w: Withheld & { past?: string[] }) => w.pairs.length + w.records.length + w.heldBack.length + (w.past?.length ?? 0) > 0;
+export const anyWithheld = (w: Withheld & { past?: string[]; partly?: string[] }) => w.pairs.length + w.records.length + w.heldBack.length + (w.partly?.length ?? 0) + (w.past?.length ?? 0) > 0;
 
 /** Plain words for what would be shared. */
-export function describeWithheld(w: Withheld & { past?: string[] }): string {
+export function describeWithheld(w: Withheld & { past?: string[]; partly?: string[] }): string {
   const parts = [w.pairs.length ? `${w.pairs.length} Both Stand entr${w.pairs.length === 1 ? "y" : "ies"} you have not released or that ${w.pairs.length === 1 ? "has" : "have"} a sealed side` : "", w.records.length ? `${w.records.length} record${w.records.length === 1 ? "" : "s"} you marked private` : "", w.heldBack.length ? `${w.heldBack.length} unverified record${w.heldBack.length === 1 ? "" : "s"} kept off the visitor view` : ""].filter(Boolean);
+  if (w.partly?.length) parts.push(`${w.partly.length} item${w.partly.length === 1 ? "" : "s"} shown with no values, whose grade or worth is still in its file${w.partly.length === 1 ? "" : "s"}`);
   if (w.past?.length) parts.push(`${w.past.length} item${w.past.length === 1 ? "" : "s"} you once kept private, still in its saved history`);
   return parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ");
 }

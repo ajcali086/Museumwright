@@ -852,6 +852,15 @@ function itemCard(r, items) {
 const whoSees = (many) => `${APP && !APP.phone ? `The site shows ${many ? "them" : "it"} at once, and anyone on this Wi-Fi can see ${many ? "them" : "it"} whenever phone access is on.` : `Anyone on this Wi-Fi can see ${many ? "them" : "it"} as soon as you show ${many ? "them" : "it"}.`} Once you send to GitHub, its history keeps a copy even if you hide ${many ? "them" : "it"} later.`;
 
 /** Showing an item always takes two steps: the button opens what will be public, and only "Show it" there shows it. Hiding is one. */
+const LEFT_OUT = { title: "its title (it shows as what kind of thing it is)", alt: "the description of the photograph", notes: "a note", passages: "some of its text", credit: "its credit" };
+/** What "Show it, no values" leaves out of this item, as the box works it out with the site's own rule (lessWorth). */
+function leftOut(r) {
+  const parts = (r.noValues ?? []).map((k) => LEFT_OUT[k] ?? (k.startsWith("source.") ? "part of where it came from" : k.replace(/^fields\./, "").replaceAll("_", " ")));
+  const always = "What is in its private register (prices, values, certificate and serial numbers, where it is kept) stays private either way.";
+  return parts.length ? `“Show it, no values” leaves out: ${[...new Set(parts)].join(", ")}. It also leaves out anything citing it that gives a price or a grade. ${always}`
+    : `This item has no grade, condition note or sum of money in its details, so “Show it, no values” shows the same details. It leaves out anything citing it that gives a price or a grade. ${always}`;
+}
+
 function visibilityButtons(r, act, slot) {
   const now = r.visibility ?? "private";
   const set = (visibility) => act("visibility", { id: r.id, visibility });
@@ -873,6 +882,7 @@ function visibilityButtons(r, act, slot) {
       h("ul", {}, h("li", {}, `${photos} photograph${photos === 1 ? "" : "s"}`), ...details.map(([k, v]) => h("li", {}, `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)),
         made.some((k) => r.source?.[k]) ? h("li", {}, "When and with what tool it was added, and its file's fingerprint") : null,
         h("li", {}, "Any claims, links and disagreements that cite it")),
+      now === "public-no-value" ? null : h("p", { "data-no-values": "" }, leftOut(r)),
       h("p", { class: "warn" }, whoSees(false)),
       h("div", { class: "actions" },
         h("button", { type: "button", class: "primary", onclick: () => set("public") }, "Show it"),
@@ -884,7 +894,7 @@ function visibilityButtons(r, act, slot) {
   return now === "private"
     ? [h("button", { type: "button", onclick: ask }, "Show on the site…")]
     : [h("button", { type: "button", onclick: () => set("private") }, "Hide from the site"),
-       now === "public" ? h("button", { type: "button", onclick: () => set("public-no-value") }, "Show no values") : h("button", { type: "button", onclick: ask }, "Show values too…")];
+       now === "public" ? h("button", { type: "button", onclick: () => set("public-no-value") }, "Show no values") : h("button", { type: "button", onclick: ask }, "Show the rest too…")];
 }
 
 /** Letting a way in see the private records takes the owner's passcode, after saying how many it opens. Taking it back is one click. */
@@ -1075,7 +1085,8 @@ function itemPage(id) {
   const r = S.records.find((x) => x.id === id && isItem(x));
   if (!r) return [h("p", { class: "quiet" }, "No such item. ", h("a", { href: "#/collection" }, "Back to the collection"))];
   const shown = (r.visibility ?? "private") !== "private";
-  const keeps = Object.entries(r.fields ?? {});
+  const without = r.visibility === "public-no-value" ? r.noValues ?? [] : [];
+  const keeps = Object.entries(r.fields ?? {}).filter(([k]) => !without.includes(`fields.${k}`));
   const slot = h("div", { id: "item-register" }, h("p", { class: "meta" }, "Opening the register…"));
   if (S.tier === "owner" || S.tier === "family") queueMicrotask(() => openItem(id));
   else slot.replaceChildren(h("p", { class: "meta" }, "Private details are kept by the owner."));
@@ -1083,7 +1094,7 @@ function itemPage(id) {
     h("p", {}, h("a", { href: "#/collection" }, "← My collection")),
     h("h1", {}, r.subtype ? `${r.subtype[0].toUpperCase()}${r.subtype.slice(1)} · ${r.id}` : `Item ${r.id}`),
     h("div", { class: "card" }, h("div", { class: "photos big" }, r.media.map((m) => h("img", { src: m, alt: "" })))),
-    h("div", { class: "card" }, h("h2", {}, "On the site"), h("p", { class: "meta" }, shown ? (r.visibility === "public-no-value" ? "Shown, without values. Only these public details travel:" : "Shown. Only these public details travel:") : "Private. Nothing about this item is on the site."),
+    h("div", { class: "card" }, h("h2", {}, "On the site"), h("p", { class: "meta" }, shown ? (r.visibility === "public-no-value" ? "Shown, with no values: its grade, condition and anything that says what it is worth are left out. Only these public details travel:" : "Shown. Only these public details travel:") : "Private. Nothing about this item is on the site."),
       keeps.length ? h("p", { class: "kept" }, keeps.map(([k, v]) => h("span", { class: "chip good" }, `${k}: ${v}`))) : h("p", { class: "meta" }, "No details kept yet.")),
     h("div", { class: "card" }, h("h2", {}, "Private register"), h("p", { class: "meta" }, "Sealed on this computer. Never on the site, never in GitHub."), slot),
   ];

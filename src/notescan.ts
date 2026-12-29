@@ -1172,3 +1172,71 @@ export function scanFile(name: string, size: number, read: (n?: number) => Uint8
 }
 /** What to say of files too big to check. */
 export const tooBig = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "is" : "are"} over 8 MB, too big to check for something kept private`;
+
+/* ── "Show it, no values" (Andrew, 2026-12-29): what it leaves out that "Show it" doesn't ── */
+
+/** The public details that say what a thing is worth. What the pack keeps private (prices, values, numbers, places) goes with neither. */
+export const WORTH_FIELDS = ["grader", "grade", "condition_note"] as const;
+const NUMBER = "(?:\\p{Nd}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)(?![\\p{L}]))";
+const WORTH = [
+  /\p{Sc}/u, // any currency sign
+  /(?<!\p{L})(?:usd|eur|gbp|cad|aud|jpy|chf|mxn|dollars?|bucks?|cents?|euros?|pounds? sterling|pesos?|yen|quid|francs?|thousand|million)(?!\p{L})/iu,
+  /\p{Nd}\s*k(?!\p{L})(?!\s*(?:gold|yellow|white|rose))/iu, // 48k, but not 14k gold
+  new RegExp(`(?<!\\p{L})(?:paid|pays?|costs?|worth|valued?|values|valuation|pric(?:e|es|ed)|insured|apprais(?:ed|al)|estimated?|asking|offer(?:ed|s)?|bid|hammer)(?!\\p{L})[^\\p{Nd}\\n]{0,30}?${NUMBER}`, "iu"),
+  new RegExp(`(?<!\\p{L})(?:bought|sold|purchased|acquired|got|went|had|traded)(?!\\p{L})[^\\n]{0,60}?(?<!\\p{L})for\\s+(?:about |around |only |just |over |under )?${NUMBER}`, "iu"),
+  // A grading company and its grade, as they are written on a slab.
+  /(?<!\p{L})(?:psa|bgs|bvg|bccg|sgc|cgc|csg|hga|tag|gma|ksa|jsa)(?:\s*\/?\s*dna)?[\s:#-]*(?:grade[ds]?\s*)?(?:(?:gem|mint|mt|nm|ex|vg|good|fair|poor|authentic|auto|pristine)[\s+-]*)*\p{Nd}/iu,
+];
+/** Does a text say what something is worth: a sum of money, or a grade on its company's scale? Broad on purpose: what is left out by mistake can still be shown with "Show it". */
+export function tellsWorth(text: string): boolean {
+  const t = text.normalize("NFKC").replace(/[\p{Cf}\p{Mn}]/gu, "").replace(/[\u2010-\u2015]/g, "-");
+  return WORTH.some((r) => r.test(t));
+}
+const noValue = (r: Record<string, unknown>) => r.visibility === "public-no-value";
+/**
+ * A record as "Show it, no values" publishes it, and the parts left out of it ("fields.grade", "caption", "passages"). Any other record is
+ * given back as it is. Its own grade and condition note are looked for in its other words too. A title can't be missing, so one that
+ * tells is replaced by what kind of thing it is.
+ */
+export function lessWorth<T extends Record<string, unknown>>(r: T): { row: T; left: string[] } {
+  if (!noValue(r)) return { row: r, left: [] };
+  const left: string[] = [];
+  const f = (r.fields && typeof r.fields === "object" && !Array.isArray(r.fields) ? r.fields : {}) as Record<string, unknown>;
+  const flat = (s: unknown) => ` ${String(s ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, " ").trim()} `;
+  const [grader, grade, note] = WORTH_FIELDS.map((k) => flat(f[k]));
+  const own = [grader.trim() && grade.trim() ? `${grader.trimEnd()}${grade}` : "", note.trim().length >= 4 ? note : ""].filter(Boolean);
+  const tells = (v: unknown): boolean =>
+    typeof v === "string" ? tellsWorth(v) || own.some((o) => flat(v).includes(o)) : Array.isArray(v) ? v.some(tells) : !!v && typeof v === "object" && Object.values(v).some(tells);
+  const keep = new Set(["id", "kind", "subtype", "visibility", "rights_holder", "status", "held", "media", "found_in", "follows"]);
+  const made = new Set(["model", "tool", "extracted_at", "input_hash", "bytes_hashes"]);
+  const row: Record<string, unknown> = { ...r };
+  for (const [k, v] of Object.entries(r)) {
+    if (keep.has(k) || v === undefined || v === null) continue;
+    if (k === "title") { if (tells(v)) { left.push(k); row.title = ((s) => s.charAt(0).toUpperCase() + s.slice(1))(String(r.subtype ?? r.kind ?? "item")); } }
+    else if (Array.isArray(v)) { const some = v.filter((x) => !tells(x)); if (some.length !== v.length) { left.push(k); row[k] = some; } }
+    else if (typeof v === "object") {
+      const drop = Object.entries(v).filter(([n, x]) => (k === "fields" && (WORTH_FIELDS as readonly string[]).includes(n)) || (!(k === "source" && made.has(n)) && tells(x))).map(([n]) => n);
+      if (drop.length) { left.push(...drop.map((n) => `${k}.${n}`)); row[k] = Object.fromEntries(Object.entries(v).filter(([n]) => !drop.includes(n))); }
+    } else if (tells(v)) { left.push(k); if (["caption", "credit", "alt"].includes(k)) row[k] = ""; else delete row[k]; }
+  }
+  return { row: row as T, left };
+}
+/**
+ * What rests on those records and goes with what was left out of them: `gone` is a span that quotes a passage left out; `tells` is a row
+ * (evidence, a link, a Both Stand entry, a question, a proposal, an entity's note) that rests on one and says what something is worth.
+ */
+export function worthOf(records: Record<string, unknown>[]): { gone: (span: unknown) => boolean; tells: (row: unknown) => boolean } {
+  const ids = new Set<string>(), spans = new Set<string>();
+  for (const r of records) {
+    if (!noValue(r)) continue;
+    ids.add(String(r.id));
+    const kept = (lessWorth(r).row as { passages?: unknown }).passages, was = Array.isArray(r.passages) ? r.passages : [];
+    for (const p of was) if (!(Array.isArray(kept) && kept.includes(p))) spans.add(`${String(r.id)}#${String((p as { id?: unknown } | null)?.id)}`);
+  }
+  const some = (v: unknown, is: (s: string) => boolean): boolean => (typeof v === "string" ? is(v) : Array.isArray(v) ? v.some((x) => some(x, is)) : !!v && typeof v === "object" && Object.values(v).some((x) => some(x, is)));
+  const rests = (s: string) => ids.has((s.startsWith("plate:") ? s.slice(6) : s).split("#")[0]);
+  return {
+    gone: (span) => typeof span === "string" && spans.has(span),
+    tells: (row) => ids.size > 0 && some(row, rests) && (some(row, tellsWorth) || some(row, (s) => spans.has(s)) || (WORTH_FIELDS as readonly string[]).includes(String((row as { field?: { name?: unknown } } | null)?.field?.name))),
+  };
+}

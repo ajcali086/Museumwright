@@ -302,11 +302,13 @@ On the phone, signed in.
 4. **Check privacy before showing.** Items start **Private**. Look at the
    public site (`https://museum.local:8787/`): the item must **not** be there.
 5. **Show / hide.** On the item, set visibility to **Show on the site** (or
-   **Show, no values**). The desk first warns that once shown and pushed to
+   **Show it, no values**). The desk first warns that once shown and pushed to
    GitHub, history keeps a copy of the photographs and public details: read it,
    then confirm. **Good looks like:** the item and its public fields (never
    price, value, certificate number, location, or the words read off the
    photograph) on the public page, with stripped copies of the photographs.
+   **Show it, no values** also leaves out the grader, the grade, the condition
+   note and whatever gives a price or a grade; the panel lists them first.
    Set it back to **Private**: it disappears from the site and the copies are
    deleted. (The original always stays, sealed.)
 6. **Back it up now** (Section 7). The banner "on this computer only until
