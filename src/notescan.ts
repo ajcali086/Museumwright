@@ -102,17 +102,22 @@ function foldedAlone(s: string): string {
 }
 
 const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\u0001]+/gu, " ").trim();
+/** The figures of every script as the ones of this one (\u0660 is 0): each script's stand ten in a row, from its nought. */
+const FIGURE = /\p{Nd}/u;
+const OTHER_FIGURE = new RegExp("[\\p{Nd}--[0-9]]", "gv");
+const figures = (s: string) =>
+  s.replace(OTHER_FIGURE, (c) => { const at = c.codePointAt(0)!; let n = 0; while (FIGURE.test(String.fromCodePoint(at - n - 1))) n++; return String(n % 10); });
 /** Characters no reader sees are gone. */
 const bare = (s: string) => {
   const seen = s.replace(HIDDEN_CHARS, ""), one = seen.normalize("NFKC");
-  const t = one === seen ? one : one.replace(HIDDEN_CHARS, ""); // reading signs as text is all that could bring one back
+  const t = figures(one === seen ? one : one.replace(HIDDEN_CHARS, "")); // reading signs as text is all that could bring one back
   return (MARK.test(t) ? t.replace(OVERLAID, "$1") : t).replaceAll("\u0001", "");
 };
 const MARK = /\p{M}/u;
 /** Characters no reader sees are spacing: how words come apart when one stands where a space would. */
-const spaced = (s: string) => s.replace(HIDDEN_CHARS, " ").normalize("NFKC").replaceAll("\u0001", " ");
+const spaced = (s: string) => figures(s.replace(HIDDEN_CHARS, " ").normalize("NFKC")).replaceAll("\u0001", " ");
 /** Characters no reader sees are kept as one mark, which may stand for nothing or for a space. */
-const marked = (s: string) => s.replaceAll("\u0001", " ").replace(HIDDEN_CHARS, "\u0001").normalize("NFKC").replace(HIDDEN_CHARS, "\u0001").replace(OVERLAID, "$1");
+const marked = (s: string) => figures(s.replaceAll("\u0001", " ").replace(HIDDEN_CHARS, "\u0001").normalize("NFKC")).replace(HIDDEN_CHARS, "\u0001").replace(OVERLAID, "$1");
 
 /** Anything that can make a text read more than one way: an unseen character, a mark over a letter, a Greek or Cyrillic letter (or a sign that stands for one). */
 const ODD = new RegExp(`[${HIDDEN_CHARS.source.slice(1, -1)}\\u0001\\p{M}\\p{Script=Cyrillic}\\p{Script=Greek}${ALIKE}\\u00b5\\u2100-\\u214f\\u{1d400}-\\u{1d7ff}]`, "gu");
@@ -138,6 +143,7 @@ function newParts(known: string, s: string, words: number): string[] {
   const spans: [number, number][] = [];
   let i = 0, j = 0, wide = 200; // `wide`: how many more times the whole of `known` may be searched
   while (i < s.length) {
+    while (i + 1024 <= s.length && s.slice(i, i + 1024) === known.slice(j, j + 1024)) { i += 1024; j += 1024; } // the same, letter for letter, only sooner
     while (i < s.length && s.charCodeAt(i) === known.charCodeAt(j)) { i++; j++; }
     if (i >= s.length) break;
     const from = i, near = known.slice(j, j + 32768);
@@ -300,6 +306,30 @@ const DASH = /[\p{Pd}\u2212_]/u;
 const LONGEST = 7;
 /** A random ID written as IDs are: a shown one is taken out before numbers are looked for, since it may hold what reads as one ("r-1234abcd"). */
 const WRITTEN = /(?<![\p{L}\p{N}])r[\p{Pd}\u2212_]?([0-9a-z]{8})(?![\p{L}\p{N}])/gu;
+/**
+ * A numbered ID with a dash, run into letters or figures before it (an "x" or a year, then the ID). Many words end in "r" and take a number ("letter-1923", "December-12"),
+ * so after a word of three letters or more only a number that starts with nought, as IDs are padded, is taken for one.
+ */
+const RUN_IN = /r([^\p{L}\p{N}\s]+)(\d+)((?:[^\p{L}\p{N}]+\d+)*)/gu;
+function runInto(t: string, named: (id: string) => boolean): boolean {
+  for (const { index, 1: gap, 2: first, 3: rest } of t.matchAll(RUN_IN)) {
+    if (!DASH.test(gap)) continue;
+    const before = /(?:\p{N}|\p{L}{1,2})$/u.exec(t.slice(Math.max(0, index - 4), index))?.[0]; // a figure before it is no word's end
+    if (!before) continue;
+    if (first.length >= 3 && first.length <= LONGEST && ([...before].length < 2 || first[0] === "0") && named(first)) return true;
+    let id = first;
+    if ([...before].length < 2 && first.length < 3) for (const next of rest.match(/\d+/g) ?? []) if ((id += next).length > LONGEST) break; else if (id.length >= 3 && named(id)) return true;
+  }
+  return false;
+}
+/** A page's tags, which a reader never sees, as spacing. */
+const lessTags = (raw: string) => { const s = spelledOut(raw).replace(/&lt;?/gi, "<").replace(/&gt;?/gi, ">"); return s.includes("<") ? s.replace(/<[^<>]*>/g, " ") : ""; };
+/** Only the tags written to be read, as spacing. */
+const lessWritten = (raw: string) => {
+  if (!/&(?:lt|#0*60|#x0*3c)/i.test(raw)) return raw;
+  const s = raw.replace(/&(?:lt|#0*60(?!\d)|#x0*3c(?![\da-f]));?/gi, "\ue000").replace(/&(?:gt|#0*62(?!\d)|#x0*3e(?![\da-f]));?/gi, "\ue001");
+  return s.replace(/\ue000[^<>\ue000\ue001]*\ue001/g, " ").replaceAll("\ue000", "&lt;").replaceAll("\ue001", "&gt;");
+};
 /** Is one of these random IDs in the text, letter for letter, run into other words or not? */
 function namesRandom(forms: Iterable<string>, random: Set<string>): boolean {
   if (!random.size) return false;
@@ -344,8 +374,12 @@ function idForms(raw: string, address = true): Set<string> {
 export function namesKept(raw: string, { ids: { whole, starts } }: NoteIndex): boolean {
   if (!whole.size) return false;
   const first = new RegExp(`(?<![\\p{L}\\p{N}])[${[...starts].filter((x) => x.length === 1).join("")}]`, "gu");
-  for (const f of idForms(raw)) {
+  // A tag written to be read, not obeyed ("&lt;b&gt;"): how a page's own tags are read is the caller's to look at.
+  const forms = idForms(raw), less = lessWritten(raw);
+  if (less !== raw) for (const part of newParts(raw, less, 20)) for (const f of idForms(part)) forms.add(f);
+  for (const f of forms) {
     const t = f.toLowerCase();
+    if (runInto(t, (id) => whole.has(`r${id}`))) return true;
     for (const m of t.matchAll(first)) {
       let run = m[0], i = m.index + 1;
       for (; i < t.length; i++) {
@@ -363,10 +397,12 @@ export function namesKept(raw: string, { ids: { whole, starts } }: NoteIndex): b
 const NO_R = /^[a-qs-zA-QS-Z0-9 .,:;'"()/_-]*$/;
 function namesUnshown(raw: string, { shownIds: shown, random, held }: NoteIndex): boolean {
   if (!shown || NO_R.test(raw)) return false;
-  const forms = idForms(raw);
+  const forms = idForms(raw), shownAs = lessTags(raw);
+  if (shownAs) for (const f of idForms(shownAs)) forms.add(f);
   if (namesRandom(forms, random) || (held && namesRandom(forms, held))) return true;
   for (const f of forms) {
     const t = f.toLowerCase();
+    if (runInto(t, (id) => !shown.has(`r-${id}`))) return true;
     for (const [, before, gap, first, rest, after] of t.replace(WRITTEN, (all, id) => (shown.has(`r-${id}`) ? "x" : all)).matchAll(NUMBERED)) {
       // Run into another ID before it, or into letters after it, a dash still makes it an ID.
       if (before && gap && !DASH.test(gap)) continue;
@@ -482,6 +518,12 @@ export const rowPrint = (kind: Gated, row: Record<string, unknown>): string => (
 export const rowOverlaps = (kind: Gated, row: Record<string, unknown>, idx: NoteIndex): boolean => freeText(kind, row).some((t) => overlaps(t, idx));
 /** What of each kind of row is nothing but the record it points at, which is judged where it is followed. */
 const POINTERS: Record<Gated, string[]> = { record: ["found_in"], question: ["last_known_source"], evidence: ["record"], bothstand: [], entity: ["anchors"], link: ["from", "to"], museum: [] };
+/** Every record a row points at, by ID, whatever comes after its "#". */
+export function pointsTo(kind: Gated, r: Record<string, unknown>): string[] {
+  const rows = (v: unknown, key: string) => (Array.isArray(v) ? v : [v]).map((x) => (x as Record<string, unknown> | null | undefined)?.[key]);
+  return [...POINTERS[kind].map((k) => r[k]), ...rows(r.claim, "span"), ...rows(r.claim_a, "span"), ...rows(r.claim_b, "span"), ...rows(r.resolution_cites, "span"), ...rows(r.cites, "span"), ...rows(r.aliases, "sources")]
+    .flat().flatMap((x) => (typeof x === "string" ? /^(?:plate:)?(r-[0-9a-z]+)(?:#|$)/i.exec(x)?.[1] ?? [] : []));
+}
 /** What of each kind of row isn't read as its words: never published, checked as free text above, or read in its own way below. */
 const NOT_WORDS: Record<Gated, string[]> = {
   record: ["id", "notes", ...POINTERS.record, "follows", "source", "capture_provenance", "media", "passages", "fields"],

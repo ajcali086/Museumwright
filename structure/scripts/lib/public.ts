@@ -45,9 +45,9 @@ export const heldOffByDefault = (r: Row) => r.visibility === undefined && r.stat
 const wordsOf = (r: Row) => [r.title, r.caption ?? "", r.credit ?? "", r.alt ?? "", ...((r.passages as { text: string }[] | undefined) ?? []).map((p) => p.text)].join("\n");
 const recordOf = (span: string) => (span.startsWith("plate:") ? span.slice(6) : span.split("#")[0]);
 
-/** The IDs retired, to hold back whatever still names one (Chief's V2, 2026-12-28): matched against, never published. A list that can't be read stops the build. */
+/** The IDs retired, to hold back whatever still names one (Chief's V2, 2026-12-28): matched against, never published. Every museum has the list, so one that is missing, or can't be read, stops the build. */
 function retiredIds(base: URL): string[] {
-  const list = readJson<unknown>(base, "meta/tombstones.json", []);
+  const list = readJson<unknown>(base, "meta/tombstones.json", null);
   if (!Array.isArray(list)) throw new Error("The list of retired IDs can't be read, so nothing can be published.");
   return list.map((t) => String((t as { id?: unknown } | null)?.id ?? ""));
 }

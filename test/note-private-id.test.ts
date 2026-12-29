@@ -124,7 +124,7 @@ describe("a record ID in free text", () => {
   });
 
   it("control: a shown record's ID, initials, dates and ordinary words pass", () => {
-    for (const x of ["r-0001", "R 0001", "r-0001, 1912", "r-0001#p1", "r-7kq2m9xd", "r-0001 r-7kq2m9xd", "the reverends", "J. R. 1912", "R. Schwartz", "Mr 1912", "R 12", "car-0002", "c-section"]) assert.ok(!overlaps(says(x), idx), x);
+    for (const x of ["r-0001", "R 0001", "r-0001, 1912", "r-0001#p1", "r-7kq2m9xd", "r-0001 r-7kq2m9xd", "the reverends", "J. R. 1912", "R. Schwartz", "Mr 1912", "R 12", "car-1923", "c-section"]) assert.ok(!overlaps(says(x), idx), x);
   });
 
   it("attack: a private record's ID on a hand-written page; the page's own code passes", () => {

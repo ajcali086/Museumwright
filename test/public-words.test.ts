@@ -188,6 +188,14 @@ describe("everything the site publishes", () => {
     assert.deepEqual(pushed(), [], "control");
   });
 
+  it("attack: a pointer to a record kept back, retired or never given names it to no one", async () => {
+    for (const [rel, path] of pointers) for (const id of ["r-0002", "r-0400", "r-9999"]) {
+      spoil(rel, path, path.includes("span") ? `${id}#p1` : id);
+      for (const [who, t] of await surfaces()) assert.ok(!t.includes(id), `${who}: ${rel} ${path.join(".")} ${id}`);
+      put(rel, original(rel));
+    }
+  });
+
   it("attack: nor an ID spelled as an address spells it", () => {
     const idx = noteIndex(committedHidden([rec("r-0001"), rec("r-0002", { visibility: "private" })], { gone: ["r-0400"] }));
     for (const w of ["r%2D0002", "r%2d0400", "%72-0002", "r%252D0002", "r%E2%80%930400", "https://example.org/r%2D0002.jpg", "%zz r%2D0002 %ff", "r%0002", "r-%04%00"]) {
