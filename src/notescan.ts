@@ -101,7 +101,11 @@ function foldedAlone(s: string): string {
   return out.join("") + s.slice(done);
 }
 
-const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\u0001]+/gu, " ").trim();
+/** Letters and figures, with one space for whatever stands between them. ASCII signs go first, by themselves, only because that is sooner. */
+const plain = (s: string) => {
+  const t = s.toLowerCase().replace(/[\0\u0002-/:-@[-`{-\u007f]+/g, " ");
+  return (/[^\0-\u007f]/.test(t) ? t.replace(/ ?(?:[^\p{L}\p{N}\0-\u007f] ?)+/gu, " ") : t).trim();
+};
 /** The figures of every script as the ones of this one (\u0660 is 0): each script's stand ten in a row, from its nought. */
 const FIGURE = /\p{Nd}/u;
 const OTHER_FIGURE = new RegExp("[\\p{Nd}--[0-9]]", "gv");
@@ -453,12 +457,20 @@ function mentions(note: string, idx: NoteIndex): boolean {
     [bare(part), spaced(part)].some((x) => overlapsAs(plain(x), idx) || overlapsAs(plain(folded(x)), more) || titleIn(plain(foldedAlone(x)), one.titles)) ||
     ((m) => titleAcross(m, idx) || titleAcross(folded(m), more) || titleAcross(foldedAlone(m), one))(marked(part)));
 }
+/** The word each run of eight begins with: elsewhere in a text none need be looked for. */
+const BEGIN = new WeakMap<Set<string>, Set<string>>();
+function beginnings(runs: Set<string>): Set<string> {
+  let b = BEGIN.get(runs);
+  if (!b) BEGIN.set(runs, (b = new Set([...runs].map((r) => r.slice(0, r.indexOf(" "))))));
+  return b;
+}
 const titleIn = (n: string, titles: string[]) => ((padded) => titles.some((t) => padded.includes(` ${t} `)))(` ${n} `);
 function overlapsAs(n: string, idx: NoteIndex): boolean {
   if (titleIn(n, idx.titles)) return true;
   const w = n.split(" ");
   if (numberIn(w, idx.numbers)) return true;
-  for (let i = 0; i + 8 <= w.length; i++) if (idx.runs.has(w.slice(i, i + 8).join(" "))) return true;
+  const begin = beginnings(idx.runs);
+  if (begin.size) for (let i = 0; i + 8 <= w.length; i++) if (begin.has(w[i]) && idx.runs.has(w.slice(i, i + 8).join(" "))) return true;
   return windows(n, (h, i) => idx.hashes.has(h) && idx.chars.includes(n.slice(i, i + W)));
 }
 /** A title in a text whose unseen characters stand for nothing in one place and for a space in another. */
@@ -1142,9 +1154,9 @@ export function shownTexts(text: string, depth = 0, like = new Map<string, strin
 /** Does any other reading of a file's text overlap, where it differs from the text itself (which the caller looks at)? */
 function shownAnyWay(text: string, idx: NoteIndex): boolean {
   const known = spelledOut(text), words = 2 * idx.titles.reduce((n, t) => Math.max(n, t.split(" ").length), W);
-  const like = new Map<string, string>();
+  const like = new Map<string, string>(), met = new Set<string>(); // the same part in two readings is looked at once
   // Every reading is looked at where it differs from the text, or from another reading that is itself looked at.
-  return shownTexts(text, 0, like).some((x) => newParts(like.has(x) ? spelledOut(like.get(x)!) : known, spelledOut(x), words).some((part) => mentions(part, idx) || namesKept(part, idx)));
+  return shownTexts(text, 0, like).some((x) => newParts(like.has(x) ? spelledOut(like.get(x)!) : known, spelledOut(x), words).some((part) => !met.has(part) && !!met.add(part) && (mentions(part, idx) || namesKept(part, idx))));
 }
 
 /**
