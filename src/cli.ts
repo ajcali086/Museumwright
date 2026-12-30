@@ -523,14 +523,16 @@ const COMMANDS: Record<string, Command> = {
         const w = withheldToSend(dir, commit);
         if (anyWithheld(w)) await visibility(w);
         // The notes gate beyond the desk (Andrew, 2026-12-21): a hand edit is checked against what is committed and what is sealed before it goes.
-        const { describeBreaches } = await import("./notegate.ts");
+        const { describeBreaches, needKeyFile, Unreadable } = await import("./notegate.ts");
         const { unlockOwner, vaultExists } = await import("./vault.ts");
         let sealedKey: Buffer | undefined;
+        try { needKeyFile(dir); } catch (e) { if (e instanceof Unreadable) throw new Plain(`${e.message} Nothing was sent.`); throw e; }
         if (vaultExists(dir)) {
           const passcode = process.env.MW_PASSCODE ?? (await ask("Owner passcode (to check what would be published against what is sealed): "));
           try { sealedKey = unlockOwner(dir, passcode); } catch { throw new Plain("That passcode doesn't open this museum's private store, so what would be published can't be checked against it. Nothing was sent."); }
         }
-        const bad = pushBreaches(dir, commit, sealedKey);
+        let bad: ReturnType<typeof pushBreaches>;
+        try { bad = pushBreaches(dir, commit, sealedKey); } catch (e) { if (e instanceof Unreadable) throw new Plain(`${e.message} Nothing was sent.`); throw e; }
         if (bad.length) throw new Plain(describeBreaches(bad));
         return commit;
       };

@@ -222,7 +222,7 @@ const distinctive = (w: string, raw: string) => !COMMON.has(w) && (w.length >= 4
 
 /** `shownIds`: every record visitors may see. `hiddenIds`: the ones there are and they may not. `goneIds`: the ones retired. */
 export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[]; goneIds?: string[]; secret?: Set<string> };
-export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; shownIds?: Set<string>; ids: Numbers; random: Set<string>; held?: Set<string>; secret?: Set<string> };
+export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; sums?: number[]; shownIds?: Set<string>; ids: Numbers; random: Set<string>; held?: Set<string>; secret?: Set<string> };
 
 const M = 1_000_000_007, B = 131, W = 40;
 let BW = 1;
@@ -246,6 +246,63 @@ function windows(s: string, at: (h: number, i: number) => boolean | void): boole
  * `whole` holds each with nothing between its letters and digits; `starts`, every beginning of one, so a text is read once however many there are.
  */
 type Numbers = { whole: Set<string>; starts: Set<string> };
+/**
+ * Private sums said short or in words (MW-OVS-053): 48k, 48 thousand and forty-eight thousand are 48,000. A sum rounded to a thousand is still
+ * given away, so "48k" stops 48,250 too. A small number in words ("fifty") counts only as money ("fifty dollars"): alone it is any fifty.
+ */
+const ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const SPOKEN = new Map<string, number>([...ONES.map((w, i): [string, number] => [w, i]), ...TENS.flatMap((w, i): [string, number][] => [[w, 20 + 10 * i], ...ONES.slice(1, 10).map((o, j): [string, number] => [w + o, 21 + 10 * i + j])]), ["fourty", 40]]);
+const SCALE = new Map<string, number>([["hundred", 100], ["k", 1000], ["thousand", 1000], ["thousands", 1000], ["grand", 1000], ["m", 1e6], ["mil", 1e6], ["million", 1e6]]);
+const PART = new Map([["half", 0.5], ["quarter", 0.25]]);
+const MONEY = new Set("dollar dollars buck bucks usd euro euros eur pound pounds gbp peso pesos".split(" "));
+/** A sum kept with its cents is said without them too: $350.00 is 350. */
+const centless = (titles: string[]) => titles.flatMap((t) => { const m = /^\s*\p{Sc}?\s*(\d[\d,]*)\.\d\d\s*$/u.exec(t); return m ? [m[1].replaceAll(",", "")] : []; });
+const sumsOf = (titles: string[]): number[] => [...new Set(titles.map((t) => /^\s*\p{Sc}?\s*(\d[\d,]*(?:\.\d+)?)\s*$/u.exec(t)?.[1]).filter((x) => x !== undefined).map((x) => Number(x.replaceAll(",", ""))).filter((n) => n > 0))].sort((a, b) => a - b);
+function sumIn(words: string[], sums: number[]): boolean {
+  if (!sums.length) return false;
+  const near = (n: number, most: number) => { const by = Math.min(most, n / 10); if (!n) return false; let lo = 0, hi = sums.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (sums[mid] < n - by) lo = mid + 1; else hi = mid; } return lo < sums.length && sums[lo] <= n + by; };
+  // Each word as a number, a scale, or both at once ("48k").
+  const read = (w: string | undefined): { n?: number; scale?: number; digits?: string } | undefined => {
+    if (w === undefined || w.length > 20) return undefined;
+    const spoken = SPOKEN.get(w) ?? PART.get(w), scale = SCALE.get(w);
+    if (spoken !== undefined) return { n: spoken };
+    if (scale !== undefined) return { scale };
+    const m = /^(\d+)([a-z]*?)(?:usd|eur|gbp)?$/.exec(w);
+    return m && (!m[2] || SCALE.has(m[2])) ? { n: Number(m[1]), digits: m[1], scale: m[2] ? SCALE.get(m[2]) : undefined } : undefined;
+  };
+  for (let i = 0; i < words.length; i++) {
+    const first = read(words[i]);
+    if (!first || (first.n === undefined && !(words[i].length > 1 && MONEY.has(words[i + 1] ?? "")))) continue; // "thousand" alone starts nothing, but "a thousand dollars" does
+    let total = 0, cur: number | undefined, unit = 1, spelled = false, j = i, prev: ReturnType<typeof read>;
+    for (; j < words.length && j < i + 16; j++) {
+      const w = words[j], x = read(w);
+      if (!x) { if (j > i && ((w === "and" || w === "a") && read(words[j + 1]) || (w === "and" && words[j + 1] === "a" && read(words[j + 2])))) continue; break; }
+      if (x.n !== undefined) {
+        if (prev?.digits !== undefined && prev.scale === undefined && x.digits !== undefined) {
+          // "1.5k" and "48,5 thousand" lose their point on the way here.
+          const s = x.scale ?? read(words[j + 1])?.scale;
+          // "48-50k" is two sums, and "1,250k" one.
+          if (j === i + 1 && s !== undefined && s >= 1000 && [prev.digits, prev.digits + x.digits].some((d) => near(Number(d) * s, s === 1000 ? 500 : 50_000))) return true;
+          if (j === i + 1 && s !== undefined && s >= 1000 && x.digits.length <= 3 && near(Number(`${prev.digits}.${x.digits}`) * s, s / 10 ** x.digits.length / (s === 1000 ? 2 : 20))) return true;
+          break;
+        }
+        cur = (cur ?? 0) + x.n;
+        unit = 1;
+        spelled ||= x.digits === undefined;
+      }
+      if (x.scale !== undefined) {
+        spelled = true;
+        if (x.scale === 100) cur = (cur || 1) * 100;
+        else { total += (cur ?? 1) * x.scale; cur = undefined; unit = x.scale; if (near(total, unit === 1000 ? 500 : 50_000)) return true; } // "48k-50k": the first of two
+      }
+      prev = x;
+    }
+    const sum = total + (cur ?? 0);
+    if (spelled && sum > 0 && (sum >= 100 || MONEY.has(words[j] ?? "")) && near(sum, unit === 1000 ? 500 : unit === 1e6 ? 50_000 : 0)) return true;
+  }
+  return false;
+}
 const numbersOf = (titles: string[]) => startsOf(titles.map((t) => t.replaceAll(" ", "")).filter((t) => t.length <= 400 && /\d/.test(t)));
 function startsOf(all: string[]): Numbers {
   const whole = new Set<string>(), starts = new Set<string>();
@@ -287,7 +344,7 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
   const kept = [...(hidden.hiddenIds ?? []), ...(hidden.goneIds ?? [])].map((x) => x.toLowerCase()).filter((x) => x && !shownIds?.has(x));
   const random = randomOf(kept);
   // Joined with a separator no normalized text holds, so a hash that hits is confirmed within one record's text.
-  return { titles, numbers: numbersOf(titles), runs, hashes, chars: all.join("\u0000"), shownIds, ids: startsOf(kept.map(tightId)), random, secret: hidden.secret };
+  return { titles, numbers: numbersOf([...titles, ...centless(hidden.titles)]), runs, hashes, chars: all.join("\u0000"), sums: sumsOf(hidden.titles), shownIds, ids: startsOf(kept.map(tightId)), random, secret: hidden.secret };
 }
 
 /**
@@ -468,7 +525,7 @@ const titleIn = (n: string, titles: string[]) => ((padded) => titles.some((t) =>
 function overlapsAs(n: string, idx: NoteIndex): boolean {
   if (titleIn(n, idx.titles)) return true;
   const w = n.split(" ");
-  if (numberIn(w, idx.numbers)) return true;
+  if (numberIn(w, idx.numbers) || sumIn(w, idx.sums ?? [])) return true;
   const begin = beginnings(idx.runs);
   if (begin.size) for (let i = 0; i + 8 <= w.length; i++) if (begin.has(w[i]) && idx.runs.has(w.slice(i, i + 8).join(" "))) return true;
   return windows(n, (h, i) => idx.hashes.has(h) && idx.chars.includes(n.slice(i, i + W)));

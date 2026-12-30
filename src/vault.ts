@@ -171,9 +171,17 @@ function newRecoveryCode() {
   return [0, 1, 2, 3, 4, 5].map((g) => chars.slice(g * 4, g * 4 + 4)).join("-");
 }
 
+/** Is anything here already sealed (an item's details, places, words off photographs, faces, private Both Stand entries)? Then it has a key. */
+export function sealedHere(dir: string): boolean {
+  const any = (rel: string, ends: string) => { try { return readdirSync(join(dir, rel)).some((f) => f.endsWith(ends)); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e; } };
+  return any("private/register", ".enc") || any("private/both-stand", ".json") || any("private/ocr", ".sealed") || any("private/faces", ".sealed");
+}
+
 /** Make the vault: the owner's passcode and a fresh recovery code. The code is returned once and never stored. */
 export function createVault(dir: string, passcode: string): { key: Buffer; recovery: string } {
   if (vaultExists(dir)) throw new VaultError("There is already a vault here.");
+  // A second key would open nothing already sealed, hide that the first is lost, and leave the museum sealed under two.
+  if (sealedHere(dir)) throw new VaultError("What this museum keeps private is still here, but its key file (private/vault.json) is gone. Restore that file from a backup. A new key would open none of it.");
   const key = randomBytes(32);
   const kdf = defaultKdf();
   const recovery = newRecoveryCode();

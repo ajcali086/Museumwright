@@ -14,46 +14,110 @@ import { committedHidden, hiddenEntry, joinHidden, noteIndex, heldBack, overlaps
 import { readOcr } from "./ocrstore.ts";
 import { packFor } from "./pack.ts";
 import { checkPublic, sayRefused } from "./publicfiles.ts";
-import { readSealedEntries } from "./serve/sealedpairs.ts";
-import { readLocations, readRegister, registerIds } from "./vault.ts";
+import { sealedEntryIds } from "./serve/sealedpairs.ts";
+import { readLocations, readMedia, readRegister, readVault, registerIds, sealedHere } from "./vault.ts";
 
 const NONE: HiddenText = { titles: [], texts: [] };
+/**
+ * What must be checked against can't be read, so nothing can be cleared (Andrew, 2026-12-29: a damaged private file stops all publishing until it
+ * is restored from a backup). `files` is for the owner alone: it names private items.
+ */
+export class Unreadable extends Error {
+  files: string[];
+  constructor(files: string[]) {
+    const n = files.length;
+    super(`${n === 1 ? "Something the museum keeps" : `${n} things the museum keeps`} can't be read, so what would be published can't be checked against ${n === 1 ? "it" : "them"}, and nothing is published: ${files.slice(0, 12).join(", ")}${n > 12 ? `, and ${n - 12} more` : ""}. Restore ${n === 1 ? "it" : "them"} from a backup.`);
+    this.files = files;
+  }
+}
+/** The same, for anyone but the owner: it says nothing of what is kept. */
+export const UNREADABLE = "This museum can't be checked just now, so nothing is given out. Ask the owner to look at it.";
 const folder = (dir: string, rel: string): Record<string, unknown>[] => {
   const d = join(dir, rel);
   if (!existsSync(d)) return [];
-  return readdirSync(d).filter((f) => f.endsWith(".json")).sort().flatMap((f) => { try { return [JSON.parse(readFileSync(join(d, f), "utf8")) as Record<string, unknown>]; } catch { return []; } });
+  return readdirSync(d).filter((f) => f.endsWith(".json")).sort().map((f) => {
+    try {
+      const x: unknown = JSON.parse(readFileSync(join(d, f), "utf8"));
+      if (x && typeof x === "object" && !Array.isArray(x)) return x as Record<string, unknown>;
+    } catch { /* below */ }
+    throw new Unreadable([`${rel}/${f}`]);
+  });
 };
-const json = <T>(dir: string, rel: string, fallback: T): T => { try { return JSON.parse(readFileSync(join(dir, rel), "utf8")) as T; } catch { return fallback; } };
+/** A file the museum may do without; one that is there and can't be read is another matter. */
+const json = <T>(dir: string, rel: string, fallback: T): T => {
+  let text: string;
+  try { text = readFileSync(join(dir, rel), "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return fallback; throw new Unreadable([rel]); }
+  try { return JSON.parse(text) as T; } catch { throw new Unreadable([rel]); }
+};
+
+/** Words in the name of a shop or an auction, which are nobody's name. */
+const TRADE = new Set("auction auctions auctioneers house shop store cards card collectibles collectables sports memorabilia antiques antique gallery galleries company co inc llc ltd brothers bros sons estate estates sale sales show fair market dealer dealers private seller buyer owner previous unknown online coins books trading exchange museum society club bank trust the and of at in".split(" "));
+/** The names visitors already know: the people and places anchored to a shown record, who a shown item is of, and the museum's own. One of these in a note says nothing of who sold what. */
+function knownNames(dir: string): Set<string> {
+  const out = new Set<string>();
+  const add = (v: unknown) => { if (typeof v === "string") for (const w of v.toLowerCase().match(/\p{L}+/gu) ?? []) out.add(w); };
+  const shown = new Set<string>();
+  for (const r of folder(dir, "src/model/records")) if (!visitorHidden(r)) { shown.add(String(r.id)); const f = r.fields as Record<string, unknown> | undefined; add(f?.player); add(f?.maker); }
+  for (const e of folder(dir, "src/model/entities")) if (Array.isArray(e.anchors) && e.anchors.some((a) => shown.has(String(a).split("#")[0]))) add(e.label);
+  add(json<{ title?: unknown } | null>(dir, "src/model/museum.json", null)?.title);
+  return out;
+}
+/** Who an item was bought from or sold to: the whole name, and each part of a person's (MW-OVS-053), unless visitors know it already. */
+function partyTitles(name: string, known: Set<string>): string[] {
+  const words = name.match(/\p{L}[\p{L}'\u2019]*/gu) ?? [];
+  if (!words.length || words.every((w) => known.has(w.toLowerCase()))) return [];
+  const person = words.length <= 4 && !/\d/.test(name) && !words.some((w) => TRADE.has(w.toLowerCase()));
+  return [name, ...(person ? words.filter((w) => w.length >= 3 && /^\p{Lu}/u.test(w) && !known.has(w.toLowerCase())) : [])];
+}
 
 /** The pack's private fields, by name (their values count as hidden wherever they appear). */
 export const secretFields = (dir: string) => new Set(Object.values(packFor(dir)?.types ?? {}).flatMap((t) => Object.entries(t.fields).filter(([, d]) => d.private).map(([n]) => n)));
 
-/** What the key opens, as hidden text. Anything unreadable is left out, never guessed. */
+/**
+ * With what is sealed still here and its key file damaged or gone, nothing opens, and it would look like a museum that keeps nothing private.
+ * Signing in again can't help, so this is said before anyone is asked to.
+ */
+export function needKeyFile(dir: string): void {
+  if (!sealedHere(dir)) return;
+  try { if (readVault(dir)?.owner) return; } catch { /* below */ }
+  throw new Unreadable(["the key to everything kept private (private/vault.json)"]);
+}
+
+/** What the key opens, as hidden text. If any of it can't be read, nothing can be cleared: `Unreadable` names it, for the owner (MW-OVS-052). */
 export function sealedHidden(dir: string, key: Buffer | undefined): HiddenText {
+  needKeyFile(dir);
   if (!key) return NONE;
   const titles: string[] = [];
   const texts: string[] = [];
+  const bad: string[] = [];
+  const known = knownNames(dir);
   for (const r of folder(dir, "src/model/records")) {
     const hash = (r.source as { input_hash?: unknown } | undefined)?.input_hash;
     if (typeof hash !== "string") continue;
-    try { texts.push(...readOcr(dir, key, hash).map((o) => o.text)); } catch { /* not sealed with this key */ }
+    try { texts.push(...readOcr(dir, key, hash).map((o) => o.text)); } catch { bad.push(`the words read off the photographs of ${String(r.id)}`); }
   }
-  try { titles.push(...readState(dir, key).people.map((p) => p.name).filter(Boolean)); } catch { /* no faces */ }
-  try {
-    for (const e of readSealedEntries(dir, key)) {
+  try { titles.push(...readState(dir, key).people.map((p) => p.name).filter(Boolean)); } catch { bad.push("the names of the people in photographs"); }
+  for (const id of sealedEntryIds(dir)) {
+    try {
+      const e = JSON.parse(readMedia(dir, key, `private/both-stand/${id}.json`).toString("utf8")) as Record<string, unknown>;
       titles.push(String(e.title ?? ""));
-      texts.push(...recordTexts(e as Record<string, unknown>));
-    }
-  } catch { /* no sealed entries */ }
+      texts.push(...recordTexts(e));
+    } catch { bad.push(`the private Both Stand entry ${id}`); }
+  }
   // Where things are kept: each place's name and where exactly, wherever they are written (Andrew, 2026-12-26).
-  try { for (const l of readLocations(dir, key)) titles.push(...[l.name, l.detail ?? ""].filter(Boolean)); } catch { /* not this key's */ }
+  try { for (const l of readLocations(dir, key)) titles.push(...[l.name, l.detail ?? ""].filter(Boolean)); } catch { bad.push("the list of places"); }
   for (const id of registerIds(dir)) {
+    if (id === "_locations") continue; // read just above
     try {
       const reg = readRegister(dir, key, id);
       for (const v of Object.values(reg.fields ?? {})) if (typeof v === "string" || typeof v === "number") titles.push(String(v));
+      // What was paid and what it was worth, each time, and who it came from or went to.
+      for (const p of reg.provenance ?? []) { if (typeof p.price === "number") titles.push(String(p.price)); if (p.counterparty) titles.push(...partyTitles(p.counterparty, known)); }
+      for (const v of reg.values ?? []) if (typeof v.amount === "number") titles.push(String(v.amount));
       texts.push(...recordTexts({ x: reg as unknown }));
-    } catch { /* not this key's */ }
+    } catch { bad.push(`the private details of ${id}`); }
   }
+  if (bad.length) throw new Unreadable(bad);
   return { titles, texts };
 }
 
@@ -70,6 +134,8 @@ function retired(dir: string): string[] {
 export const committedHiddenIn = (dir: string, shown?: string): HiddenText =>
   committedHidden(folder(dir, "src/model/records").map((r) => (shown !== undefined && String(r.id) === shown ? { ...r, visibility: "public" } : r)), { bothStand: folder(dir, "src/model/both-stand").filter((b) => shown === undefined || String(b.id) !== shown), secret: secretFields(dir), gone: retired(dir) });
 
+/** Only what is committed, for a session that gets no free text at all. */
+export const committedIndex = (dir: string): NoteIndex => heldBack(folder(dir, "src/model/records"), noteIndex(committedHiddenIn(dir))).idx;
 /** The whole index: what is committed, plus what the key opens. `shown` is a record or Both Stand entry about to be shown, whose own words don't count against it. */
 export function museumIndex(dir: string, key?: Buffer, shown?: string): NoteIndex {
   // A record that stays off the site for what it mentions isn't shown either.
