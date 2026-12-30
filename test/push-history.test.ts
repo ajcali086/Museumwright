@@ -145,7 +145,7 @@ describe("a public push after something was private (MW-OVS-047)", () => {
     write(clean, at, { ...row, status: "unverified" }); commit(clean);
     write(clean, at, row);
     const good = commit(clean);
-    assert.deepEqual(withheldToSend(clean, good), { pairs: [], records: [], heldBack: [], past: [] });
+    assert.deepEqual(withheldToSend(clean, good), { pairs: [], records: [], heldBack: [], past: [], partly: [] });
     rmSync(join(clean, at));
     assert.deepEqual(withheldToSend(clean, commit(clean)).past, [], "verified by the time it went");
     write(clean, at, { ...row, visibility: "private" }); commit(clean);

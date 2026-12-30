@@ -34,7 +34,8 @@ const RULE = "BOTH_STAND_RELEASE_RULE";
 export function toolsCurrent(dir: string): boolean {
   const f = join(dir, "scripts/lib/public.ts");
   // ...and its check accepts the random IDs new records get (newid.ts), or a new record would be refused.
-  return existsSync(f) && readFileSync(f, "utf8").includes(RULE) && randomIdsAccepted(dir);
+  // ...and it leaves out what an item shown "with no values" doesn't show.
+  return existsSync(f) && [RULE, "lessWorth("].every((x) => readFileSync(f, "utf8").includes(x)) && randomIdsAccepted(dir);
 }
 
 export function needCurrentTools(dir: string) {

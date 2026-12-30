@@ -21,7 +21,7 @@ import { createServer as createHttp, type IncomingMessage, type ServerResponse }
 import { basename, extname, join, normalize, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch, tellTaken, type Told } from "../batch.ts";
-import { itemsIn, pair, setVisibility } from "../items.ts";
+import { itemsIn, neutralNames, pair, setVisibility } from "../items.ts";
 import { enabled as enabledStage } from "../synphorus.ts";
 import { conflictMessage, scorePair, signalsOf, suggestPairs } from "../pairing.ts";
 import { readOcr } from "../ocrstore.ts";
@@ -60,7 +60,7 @@ import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheldToSend } from "./withheld.ts";
 import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, WORDS_OVERRIDE_LABEL, WORDS_REFUSAL, overridden, wordsCleared, wordsPrint, wordsRefusal, lessNamed, lessSources, publicWords, NEVER, SOURCES, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
+import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, WORDS_OVERRIDE_LABEL, WORDS_REFUSAL, overridden, wordsCleared, wordsPrint, wordsRefusal, lessNamed, lessSources, lessWorth, publicWords, NEVER, SOURCES, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
 import { describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature, secretFields } from "../notegate.ts";
 import { isHandWritten, oddFiles, sayRefused } from "../publicfiles.ts";
 import { checkRoot, clearChecks, commitToSend, pushBreaches } from "../pushcheck.ts";
@@ -164,6 +164,11 @@ export function createMuseumServer(opts: ServeOptions) {
    * without the allowance, an appraiser) is answered as if the record did not exist: the same words as a missing id, so ids can't be probed.
    */
   const mayOpenPrivate = (req: IncomingMessage, token: string | undefined, tier: string) => atLaptop(req, token, tier) || ((tier === "family" || tier === "operator") && desk.read().privateFor?.[tier] === true);
+  /** "No values" is kept by the museum's own build, so one that doesn't know it yet would publish everything (Andrew, 2026-12-29: it holds back more). */
+  const knowsNoValues = () => { try { return readFileSync(join(dir, "scripts/lib/public.ts"), "utf8").includes("lessWorth("); } catch { return false; } };
+  const NEEDS_TOOLS = "This museum's own tools don't leave the values out yet, so nothing was changed. Update the museum's tools first (Desk, Both Stand).";
+  /** An item visitors can see: a photograph that joins it is copied to the site with it. */
+  const isShown = (id: string) => itemsIn(dir).some((r) => r.id === id && (r.visibility ?? "private") !== "private");
   const privateIds = () => new Set(readMuseum(dir).records.filter((r) => (r as { visibility?: string }).visibility === "private").map((r) => r.id));
   /** The photographs of private records: by the id in the sealed file's name, and by what each private record lists. */
   const privateMedia = () => { const out = new Set<string>(); for (const r of readMuseum(dir).records) if ((r as { visibility?: string }).visibility === "private") for (const m of (r.media ?? []) as string[]) out.add(m); return out; };
@@ -389,6 +394,17 @@ export function createMuseumServer(opts: ServeOptions) {
     });
   }
 
+  /** What "Show it, no values" would leave out of each record, worked out again only when the record changes: a refresh asks for them all. */
+  const noValuesSeen = new Map<string, { is: string; said: { noValues: string[]; noValuesTitle?: unknown } }>();
+  function noValuesOf(r: { id: string }) {
+    const is = JSON.stringify(r), was = noValuesSeen.get(r.id);
+    if (was?.is === is) return was.said;
+    const x = lessWorth<Record<string, unknown>>({ ...r, visibility: "public-no-value" });
+    const said = { noValues: x.left, ...(x.left.includes("title") ? { noValuesTitle: x.row.title } : {}) };
+    noValuesSeen.set(r.id, { is, said });
+    return said;
+  }
+
   function state(who: string, keyed = true, limited = false, seesPrivate = true, phone = false, own: Set<string> = new Set(), key?: Buffer) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
     const full = readMuseum(dir);
@@ -504,7 +520,7 @@ export function createMuseumServer(opts: ServeOptions) {
         .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || ((b as { rank?: number }).rank ?? 0) - ((a as { rank?: number }).rank ?? 0) || a.id.localeCompare(b.id, "en", { numeric: true })),
       collector: museumIntake(dir) === "item",
       triage: { ...cutoffsOf(dir), changes: readTriage(dir).log.length },
-      records: m.records.map((r) => ({ ...r, ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, "").replace(/^media\/uploads\//, "images/uploads/"))) })),
+      records: m.records.map((r) => ({ ...r, ...noValuesOf(r), ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, "").replace(/^media\/uploads\//, "images/uploads/"))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
@@ -1265,6 +1281,8 @@ export function createMuseumServer(opts: ServeOptions) {
           if (path === "register-private-share") {
             const t = str(b.tier, "the way in");
             if (t !== "family" && t !== "operator") throw new DeskError(400, "Family or operator.");
+            // It opens every private record to that way in, so the owner says so with the passcode; taking it back needs none.
+            if (b.on === true && !desk.isOwnerPasscode(str(b.passcode, "your passcode"))) throw new DeskError(403, "That isn't the owner passcode.");
             desk.write({ ...desk.read(), privateFor: { ...(desk.read().privateFor ?? {}), [t]: b.on === true } });
             logged("private-share", undefined, `${t}:${b.on === true ? "on" : "off"}`);
             return send(res, 200, { ok: true, privateFor: desk.read().privateFor ?? {} });
@@ -1622,6 +1640,7 @@ export function createMuseumServer(opts: ServeOptions) {
           case "ingest": {
             needMuseum();
             const intake = str(b.intake, "the intake");
+            if (typeof b.attach === "string" && b.showToo !== true && isShown(b.attach)) throw new DeskError(409, `PUBLIC: ${b.attach} is on the site, so what you add to it is public at once. Nothing was added. Hide it first, or say that this is what you want.`);
             const folder = uploads.ready(intake);
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has uncommitted changes. Commit or discard them on the Sync desk first.");
             const log = new RunLog(true);
@@ -1681,6 +1700,9 @@ export function createMuseumServer(opts: ServeOptions) {
           case "pair": {
             needMuseum();
             if (G.dirty(dir).length) throw new DeskError(409, "The museum has changes no commit holds. Commit or discard them on the Sync desk first.");
+            // A private photograph paired into a shown item is on the site at once, so that is asked for by itself, never a side effect.
+            if (path === "visibility" && b.visibility === "public-no-value" && !knowsNoValues()) throw new DeskError(409, NEEDS_TOOLS);
+            if (path === "pair" && b.showToo !== true && isShown(str(b.into, "the item it joins")) && !isShown(str(b.id, "the item"))) throw new DeskError(409, `PUBLIC: ${b.into} is on the site, so the photographs of ${b.id} would be public at once. Nothing was changed. Hide ${b.into} first, or say that this is what you want.`);
             if (path === "pair" && b.confirmConflict !== true && enabledStage("pairing")) {
               const k = desk.key(token);
               const [x, y] = [str(b.id, "the item"), str(b.into, "the item it joins")].map((id) => itemsIn(dir).find((r) => r.id === id));
@@ -1719,6 +1741,7 @@ export function createMuseumServer(opts: ServeOptions) {
             const ids = Array.isArray(b.ids) ? (b.ids as unknown[]).map((x) => String(x)) : [];
             if (!ids.length || ids.length > 1000) throw new DeskError(400, "Name the records (1 to 1000).");
             const v = str(b.visibility, "private, public or public-no-value");
+            if (v === "public-no-value" && !knowsNoValues()) throw new DeskError(409, NEEDS_TOOLS);
             try {
               for (const id of ids) {
                 if (!/^[\w.-]+$/.test(id)) throw new Error(`${id} isn't a record.`);
@@ -1734,6 +1757,7 @@ export function createMuseumServer(opts: ServeOptions) {
                 if (!["private", "public", "public-no-value"].includes(v)) throw new Error("Visibility is private, public or public-no-value.");
                 const rec = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
                 rec.visibility = v;
+                neutralNames(dir, rec as typeof rec & { id: string });
                 writeFileSync(file, body(gateRecord(rec, { ...noteGate(), republish: true })));
               }
             } catch (e) { G.discard(dir); if (e instanceof DeskError) throw e; throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message); }

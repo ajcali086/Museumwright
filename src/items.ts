@@ -8,10 +8,12 @@
  * The original is never moved, so the two states differ by one folder.
  * Pairing a back or a detail photograph is attaching it to the item.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { stripMetadata, isStrippable } from "./media.ts";
 import { copyOcr, ocrFilesOf, sealOcr } from "./ocrstore.ts";
+import { lessWorth } from "./notescan.ts";
+import { listedFiles } from "./publicfiles.ts";
 import { PRIVATE_MEDIA, uploadsOf } from "./repo.ts";
 import { runInstant } from "./util.ts";
 import { openMedia, VaultError, writeMedia } from "./vault.ts";
@@ -112,6 +114,30 @@ export function setVisibility(dir: string, id: string, v: string, key?: Buffer) 
   r.visibility = v;
   sync(dir, r, key);
   write(dir, r);
+}
+
+/**
+ * "Show it, no values" (Andrew's mandate and the designers' list, 2026-12-29): a photograph whose file name gives a grade or a sum
+ * ("psa7-front.jpg") is renamed for its record, in the same folder. Every file the program saves is named so already; this is for one put
+ * there by hand. A file another record lists too is copied instead, and keeps its name there.
+ */
+export function neutralNames(dir: string, r: Record<string, unknown> & { id: string }): void {
+  if (r.visibility !== "public-no-value" || !Array.isArray(r.media)) return;
+  const kept = lessWorth(r).row.media as unknown[];
+  if (kept.length === r.media.length) return;
+  const records = join(dir, "src/model/records");
+  const elsewhere = new Set(readdirSync(records).filter((f) => f.endsWith(".json") && f !== `${r.id}.json`).flatMap((f) => { const m = (JSON.parse(readFileSync(join(records, f), "utf8")) as Rec).media; return (Array.isArray(m) ? m : []).flatMap((p) => listedFiles(dir, p)); }));
+  r.media = r.media.map((p: unknown) => {
+    if (kept.includes(p)) return p;
+    const from = listedFiles(dir, p)[0], ext = /\.([a-z0-9]{1,5})$/i.exec(from ?? "")?.[1].toLowerCase();
+    if (!from || !ext || !lstatSync(from).isFile() || relative(dir, from).startsWith("..")) throw new Error(`A photograph of ${r.id} has a file name that gives a grade or a price, and it can't be renamed. Give the file a plain name, then try again.`);
+    let n = 1;
+    while (existsSync(join(dirname(from), `${r.id}-${n}.${ext}`))) n++;
+    const to = join(dirname(from), `${r.id}-${n}.${ext}`);
+    copyFileSync(from, to, constants.COPYFILE_EXCL);
+    if (!elsewhere.has(from)) rmSync(from);
+    return relative(dir, to).split(sep).join("/");
+  });
 }
 
 /**

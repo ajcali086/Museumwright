@@ -103,13 +103,100 @@ describe("the owner's desk, in Chromium", { skip: noBrowser }, () => {
 
     await page.goto(`${b.url}/desk/#/collection`);
     await card.waitFor();
-    let said = "";
-    page.once("dialog", (d) => { said = d.message(); void d.accept(); });
-    await card.getByLabel("Visibility").selectOption("public");
-    await page.waitForFunction(() => document.querySelector("[data-item] .chip.good")?.textContent === "shown");
-    assert.match(said, /history keeps a copy/);
-    assert.match(said, /Hiding it removes it from the site, not from history/);
+    // Desk review A1: nothing is shown until "Show it" is pressed in the panel, and it asks every time.
+    const shownId = (await card.getAttribute("data-item"))!, itemFile = join(dir, `src/model/records/${shownId}.json`);
+    const typed = JSON.parse(readFileSync(itemFile, "utf8"));
+    writeFileSync(itemFile, JSON.stringify({ ...typed, title: "A card, PSA 7", caption: "With A linked name", notes: [{ date: "2026-01-01", note: "A typed note." }, { date: "2026-01-02", note: "Cost about 50 dollars." }] }, null, 2) + "\n");
+    mkdirSync(join(dir, "src/model/entities"), { recursive: true });
+    writeFileSync(join(dir, "src/model/entities/a-linked-name.json"), JSON.stringify({ id: "0a1b2c3d", slug: "a-linked-name", kind: "person", label: "A linked name", aliases: [], anchors: [shownId] }, null, 2) + "\n");
+    execFileSync("sh", ["-c", "git add -A && git -c user.name=t -c user.email=t@t commit -qm typed"], { cwd: dir });
+    await page.reload();
+    await card.waitFor();
+    const isShown = () => page.waitForFunction(() => document.querySelector("[data-item] .chip.good")?.textContent === "shown");
+    assert.equal(await card.locator("select[aria-label=Visibility]").count(), 0, "no menu that acts as it changes");
+    let asked = 0;
+    page.on("request", (r) => { if (r.url().endsWith("/visibility")) asked++; });
+    for (const again of [false, true]) {
+      const open = card.getByRole("button", { name: "Show on the site…" });
+      await open.focus();
+      await page.keyboard.press("ArrowDown");
+      await open.click();
+      const panel = page.locator("[data-show]");
+      await shot("5a-asks");
+      assert.match(await panel.locator("[data-no-values]").innerText(), /“Show it, no values” leaves out: .*a note.*stays private either way/);
+      assert.match(await panel.locator("[data-no-values]").innerText(), /Title on the site: \S+\. Photos are published as they are, so a grade or price printed in a picture will still show\./);
+      assert.match(await panel.innerText(), /These will be public:[\s\S]*photograph[\s\S]*Wi-Fi[\s\S]*history keeps a copy even if you hide it later/);
+      // What it lists is what the build publishes: every typed word of the record itself, and nothing read off the photograph.
+      const id = (await card.getAttribute("data-item"))!;
+      const listed = await panel.innerText();
+      const rec = JSON.parse(readFileSync(join(dir, `src/model/records/${id}.json`), "utf8"));
+      for (const v of [rec.title, rec.caption, rec.credit, rec.alt, ...Object.entries(rec.source ?? {}).filter(([k]) => !["model", "tool", "extracted_at", "input_hash", "bytes_hashes"].includes(k)).map(([, v]) => v), "A typed note.", "A linked name"]) if (v !== "" && v !== null && v !== undefined) assert.ok(listed.includes(typeof v === "object" ? JSON.stringify(v) : String(v)), `the panel lists ${JSON.stringify(v)}`);
+      const before = asked;
+      await panel.getByRole("button", { name: "Cancel" }).click();
+      assert.equal(await panel.count(), 0);
+      assert.equal(asked, before, "looking, and cancelling, asks the box for nothing");
+      await open.click();
+      await panel.getByRole("button", { name: "Show it", exact: true }).click();
+      await page.locator("#notice").waitFor();
+      assert.equal(await page.locator("#notice.bad").count(), 0, await page.locator("#notice").innerText());
+      await isShown();
+      if (!again) { await card.getByRole("button", { name: "Hide from the site" }).click(); await open.waitFor(); }
+    }
     await shot("5-shown");
     assert.deepEqual(errors, []);
+  });
+
+  it("letting the family see private records takes the owner's passcode; one stray click opens nothing (desk review A3)", async () => {
+    const f = join(dir, "src/model/records/r-abcd2348.json");
+    writeFileSync(f, JSON.stringify({ id: "r-abcd2348", kind: "document", title: "Kept", rights_holder: "unknown", held: true, credit: "", status: "verified", visibility: "private", passages: [{ id: "p1", text: "Words." }] }, null, 2) + "\n");
+    execFileSync("sh", ["-c", "git add -A && git -c user.name=t -c user.email=t@t commit -qm kept"], { cwd: dir });
+    const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+    await page.goto(`${b.url}/desk/`);
+    await page.getByLabel("Passcode").fill("owner passcode ok");
+    await page.getByLabel(/Your name/).fill("Owner");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.locator("#nav").waitFor();
+    await page.goto(`${b.url}/desk/#/register`);
+    const tick = page.locator("#private-for-family"), form = page.locator("#share-family");
+    const given = () => page.evaluate(async () => (await (await fetch("/desk/api/state")).json()).privateFor?.family === true);
+    await tick.click();
+    await form.waitFor();
+    assert.equal(await tick.isChecked(), false);
+    if (shots) await page.screenshot({ path: join(shots, "6-share.png"), fullPage: true });
+    assert.match(await form.innerText(), /Let Family or executor see the 1 record you marked private, and any you mark private later\?/);
+    assert.equal(await given(), false);
+    await form.getByLabel("Your passcode, to confirm").fill("not the passcode");
+    await form.getByRole("button", { name: "Let them see" }).click();
+    await page.getByText("That isn't the owner passcode.").waitFor();
+    assert.equal(await given(), false);
+    await form.getByLabel("Your passcode, to confirm").fill("owner passcode ok");
+    await form.getByRole("button", { name: "Let them see" }).click();
+    await page.getByText("can now see your private records").waitFor();
+    assert.equal(await given(), true);
+    await page.close();
+  });
+
+  it("showing many at once says who sees them and what GitHub keeps, every time (desk review A2)", async () => {
+    const rec = (id: string, more: object) => writeFileSync(join(dir, `src/model/records/${id}.json`), JSON.stringify({ id, kind: "document", rights_holder: "unknown", held: true, credit: "", ...more }, null, 2) + "\n");
+    rec("r-abcd2345", { title: "A last will and testament", status: "verified", passages: [{ id: "p1", text: "The last will of a made-up person." }] });
+    for (const id of ["r-abcd2346", "r-abcd2347"]) rec(id, { title: "Not looked at", status: "unverified", passages: [{ id: "p1", text: "Words." }] });
+    execFileSync("sh", ["-c", "git add -A && git -c user.name=t -c user.email=t@t commit -qm more"], { cwd: dir });
+    const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+    await page.goto(`${b.url}/desk/`);
+    await page.getByLabel("Passcode").fill("owner passcode ok");
+    await page.getByLabel(/Your name/).fill("Owner");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.locator("#nav").getByRole("link", { name: "Home" }).click();
+    await page.locator("#home-exposure").waitFor();
+    assert.match(await page.locator("#home-exposure").innerText(), /Visitors can see records that may be sensitive[\s\S]*They are verified and nobody has marked them public or private yet\./);
+    await page.goto(`${b.url}/desk/#/site`);
+    const says = async (press: () => Promise<void>) => { let m = ""; page.once("dialog", (d) => { m = d.message(); void d.dismiss(); }); await press(); return m; };
+    const held = page.locator("#held-back");
+    const show = await says(() => held.getByRole("button", { name: /show them/ }).click());
+    assert.match(show, /^Show these 2 records to visitors\? .*Wi-Fi.*history keeps a copy even if you hide them later\.$/);
+    assert.match(await says(() => held.getByRole("button", { name: /Mark all 2 private/ }).click()), /^Keep these 2 records off the visitor view\?/);
+    const keep = await says(() => page.locator(".card.warn").getByRole("button", { name: /show them/ }).click());
+    assert.match(keep, /^Keep showing this record to visitors\? It is on the site now\. .*history keeps a copy/);
+    await page.close();
   });
 });

@@ -463,3 +463,27 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **An ID run into letters or figures before it** ("xr-0002", "2026r-0002") counts too. Many words end in "r" and take a number, so after two letters or more only a number that starts with nought does. *Accepted cost:* "paper-001" is held until the owner publishes it anyway; "letter-1923" isn't.
 - **A random ID run into a word** ("IMGr" and its eight characters) is found on hand-written pages and in file names as in typed fields, letter for letter (Duet's V2 of this PR). Accepted for 0.1.18, by Duet: a number that doesn't start with nought, run into a word, isn't taken for an ID.
 - **What points at a record that was never given** is left out of the shareable copy too, as on the site (Duet's V2 of #134).
+
+## 2026-12-29 (PR 135 merged)
+
+- **#135 merged (Andrew, 2026-12-29: "yes, merge #135 at 4a82d37 and add the pairing fix").** Merged as f65dbc6, tree a26d430, the tree Duet's V2 passed. The pairing fix goes with the desk's privacy fixes, and so into 0.1.18.
+
+## 2026-12-28 (desk review, the privacy fixes)
+
+- **Nothing on the desk opens something private with one click (the designers' review of the desk, sent to Build on Andrew's word: privacy fixes first).** Showing an item was a menu that acted as it changed; it is now a button that lists what will be public and says who sees it at once and what GitHub keeps, every time, and only "Show it" shows it. Hiding stays one click.
+- **Letting the family or the operator see private records takes the owner's passcode,** which the box checks too, after saying how many records it opens. Taking it back takes none.
+- **Showing many at once no longer says they can be changed later without saying what stays:** once sent to GitHub, its history keeps a copy.
+
+## 2026-12-29 (a private photograph joining an item that is shown)
+
+- **Pairing a private item into one on the site, or adding a photograph to one, says first that it will be public** and who sees it, and the box refuses it without that word. It was public at once, unasked. Found by Build while looking over the desk's privacy fixes. Pairing into a private item asks nothing, and takes the photograph off the site.
+
+## 2026-12-29 ("Show it, no values" leaves out more)
+
+- **"Show it, no values" holds back more than "Show it", which stays as it is (Andrew, 2026-12-29; their "A" the same day: the grader, grade, condition note, and any detail or note that mentions a sum of money).** The two had published the same. The rest is the designers' and Build's to define; Build's definition, open to their review: the grader, the grade and the condition note; any other detail, note, caption or passage that gives a sum of money or a slab's grade; and what rests on the item and gives one (evidence, links, Both Stand entries, questions, an entity's note). A title that gives one is replaced by the kind of thing it is.
+- **Prices, values, certificate and serial numbers and places are published with neither,** as before. The panel says so, and lists what "no values" would leave out of this item.
+- **The shareable copy holds no more than the site,** and a public repository, which would hold the whole file, is refused as for anything held back.
+- **A museum whose own build doesn't know the rule is told to update its tools first,** rather than promised something its site won't do.
+- **The designers reviewed the list and it stands (2026-12-29), with three additions:** a photograph whose file name gives a grade or a price gets a plain name when it is shown this way (one that can't be renamed here is left out); the panel says that photographs are published as they are; and it gives the title the site will show, where that changes, before anything is pressed.
+- **Everyday wording counts, and names tied to the item (Duet's V2 of #136, 2026-12-30):** a grade either way round and by any of the usual companies, coins too; the item's own grade however it is put; the common ways to say what was paid; file names with any sign, or an encoded one, between company and grade. A name that rests on the item loses a description, alias or note that tells, and is left out if its label does.
+- *Accepted cost:* the rule reads words, in English, so it leaves out some that only look like a sum ("worth 3 visits"), and no list of phrases is complete: the owner reads the item over before showing it. It can't read a photograph: a grade on a slab still shows in the picture.

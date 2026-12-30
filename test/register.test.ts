@@ -135,7 +135,7 @@ describe("the private register", () => {
     assert.equal((await op.x.req("keep-confirmed", {})).status !== 403, true, "the operator still does the archive's work");
 
     // r-0001 ends the previous test private: the family reads its register only once the owner allows that (overseer gate recheck H1).
-    assert.equal((await c.req("register-private-share", { tier: "family", on: true })).status, 200);
+    assert.equal((await c.req("register-private-share", { tier: "family", on: true, passcode: "owner passcode ok" })).status, 200);
     const fam = await as("family passcode ok", "Anna");
     assert.equal(fam.r.status, 200);
     const seen = (await fam.x.req(`register?id=${ITEM}`)).body.register;

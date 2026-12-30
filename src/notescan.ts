@@ -1172,3 +1172,163 @@ export function scanFile(name: string, size: number, read: (n?: number) => Uint8
 }
 /** What to say of files too big to check. */
 export const tooBig = (names: string[]) => `${names.join(", ")} ${names.length === 1 ? "is" : "are"} over 8 MB, too big to check for something kept private`;
+
+/* ── "Show it, no values" (Andrew, 2026-12-29): what it leaves out that "Show it" doesn't ── */
+
+/** The public details that say what a thing is worth. What the pack keeps private (prices, values, numbers, places) goes with neither. */
+export const WORTH_FIELDS = ["grader", "grade", "condition_note"] as const;
+const NUMBER = "(?:\\p{Nd}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)(?![\\p{L}]))";
+/** Grading companies, as they are written on a slab or said. */
+const GRADERS = "(?:psa|pcgs|pmg|ngc|anacs|icg|bgs|bvg|bccg|beckett|sgc|cgc|cbcs|csg|hga|tag|gma|ksa|jsa)";
+/** The words of a grade that come before its number. */
+const MINT = "(?:gem[^\\p{L}\\p{N}]*(?:mint|mt)|near[^\\p{L}\\p{N}]*mint|pristine|mint|nm[^\\p{L}\\p{N}]*mt|nm|ex[^\\p{L}\\p{N}]*mt|vg[^\\p{L}\\p{N}]*ex|vg|ex)";
+/** Not a year. */
+const PLAIN = `(?!(?:1[5-9]|20)\\p{Nd}{2}(?!\\p{Nd}))${NUMBER}`;
+const re = (x: string) => new RegExp(x, "iu");
+const WORTH = [
+  /\p{Sc}/u, // any currency sign
+  /(?<!\p{L})(?:usd|eur|gbp|cad|aud|jpy|chf|mxn|dollars?|bucks?|cents?|euros?|pounds? sterling|pesos?|yen|quid|francs?|thousand|million)(?!\p{L})/iu,
+  /\p{Nd}\s*k(?!\p{L})(?!\s*(?:gold|yellow|white|rose))/iu, // 48k, but not 14k gold
+  re(`(?<!\\p{L})(?:paid|pays?|costs?|worth|valued?|values|valuation|pric(?:e|es|ed)|insured|apprais(?:ed|al)|estimated?|asking|offer(?:ed|s)?|bids?|hammer(?:ed)?|fetch(?:ed|es|ing)?|reali[sz]ed?|net(?:ted|s)|grossed)(?!\\p{L})[^\\p{Nd}\\n]{0,30}?${NUMBER}`),
+  re(`(?<!\\p{L})(?:bought|sold|purchased|acquired|got|get|went|go|goes|had|traded|picked|pick|grabbed|snagged|landed|won|scored|swapped|let|listed|mine|yours|his|hers|ours|theirs|it)(?!\\p{L})[^\\n]{0,60}?(?<!\\p{L})for[^\\p{L}\\p{N}\\n]*(?:about |around |only |just |over |under |nearly |almost |roughly )?${NUMBER}`),
+  re(`(?<!\\p{L})(?:bought|sold|purchased|acquired|picked[^\\p{L}\\p{N}\\n]+(?:it |this |that |them |one )?up|got[^\\p{L}\\p{N}\\n]+(?:it|this|that|one)|grabbed|snagged|won)(?!\\p{L})[^\\p{L}\\p{N}\\n]{0,4}(?:it |this |that |them |one )?(?:at |@ ?)?(?:about |around |only |just )?${NUMBER}`),
+  re(`(?<!\\p{L})(?:brought|brings?|gave|give|listed)(?!\\p{L})[^\\p{L}\\p{N}\\n]{1,4}(?:me |us |him |her |them |at |about |around |only |just )?\\p{Nd}`),
+  re(`${NUMBER}[\\p{Nd},.]*[^\\p{L}\\p{N}\\n]+(?:at|in|on)[^\\p{L}\\p{N}\\n]+(?:an? |the |their )?(?:auction|sale|ebay)(?!\\p{L})`),
+  // "cost me a grand", "two grand", "a couple hundred"; not "a grand piano".
+  re(`(?:(?<!\\p{L})(?:paid|pays?|costs?|worth|for|asking|fetched|offered|bid|over|under|nearly|about|couple|few|half an?)(?:[^\\p{L}\\p{N}\\n]+\\p{L}{1,8}){0,3}?|${NUMBER}[^\\n\\p{L}]{0,12})[^\\p{L}\\p{N}\\n]+(?:grand|hundred|thou)(?!\\p{L})(?![^\\p{L}\\p{N}\\n]+(?:piano|canyon|old|house|hotel|opening|central|prix|mother|father|parents|rapids|final))`),
+  // A grade on its company's scale, either way round and with anything but a letter between them; "graded 8", "an 8 from the graders".
+  re(`(?<!\\p{L})${GRADERS}(?!\\p{L})(?:[^\\p{L}\\p{N}\\n]*(?:dna|grade[ds]?|gave|it|this|an?|at|as|gem|mint|mt|nm|ex|xf|ef|au|ms|pr|pf|sp|vg|vf|fine|good|fair|poor|authentic|auto|pristine|f|g|ag)(?!\\p{L})){0,7}[^\\p{L}\\p{N}\\n]*${NUMBER}`),
+  re(`(?<!\\p{L})${GRADERS}(?=\\p{Nd})`),
+  re(`(?<![\\p{Nd}.])(?:\\p{Nd}{1,2}(?:\\.\\p{Nd})?(?!\\p{Nd})|${NUMBER})[^\\n]{0,24}?(?<!\\p{L})(?:${GRADERS}|graders?|grading|slab(?:bed)?)(?!\\p{L})`),
+  re(`(?<!up)grad(?:ed|es?|ing|ers?)(?!\\p{L})[^\\p{Nd}\\n]{0,30}?${PLAIN}`),
+  re(`(?<!\\p{L})(?:psa|pcgs|ngc|anacs|bgs|bvg|beckett|sgc|cgc|csg|hga|slab(?:bed)?)(?!\\p{L})[^\\p{Nd}\\n]{0,30}?${PLAIN}`),
+  re(`(?<![\\p{Nd}.])\\p{Nd}{1,2}(?:\\.\\p{Nd})?[^\\p{L}\\p{N}\\n]+holder(?!\\p{L})`),
+  re(`(?<!\\p{L})(?:gem|mint)[^\\p{L}\\p{N}\\n]+(?:\\p{Nd}{1,2}(?!\\p{Nd})|(?:one|two|three|four|five|six|seven|eight|nine|ten)(?!\\p{L}))`),
+  re(`(?<!\\p{L})(?:(?:pr|vf)-?[1-7]\\p{Nd}|proof[^\\p{L}\\p{N}\\n]+(?:[56]\\p{Nd}|70))(?!\\p{Nd})`),
+  // "spent 900 on it", "asked for 40", "set me back 900": the number ends what is said, or is for or on something.
+  re(`(?<!\\p{L})(?:ask(?:ed|s)?|want(?:ed|s)?|spent|dropped|took|taken|received|declared|reserve|opening|settled|shelled out|forked (?:over|out)|(?:set|ran) (?:me|him|her|us|them) back|ran (?:me|him|her|us|them)|comp(?:s|ed)?|retail(?:s|ed)?|m?srp|books?(?= at)|going rate|sticker|tag says|plus)(?:[^\\p{L}\\p{N}\\n]+(?:for|at|on|is|of|out|home|around|about|only|just|me|him|her|them)){0,3}[^\\p{L}\\p{N}\\n]+${PLAIN}[\\p{Nd},.]*(?=[^\\p{L}\\p{N}]*$|[^\\p{L}\\p{N}\\n]*[.!?;)\\n]|[^\\p{L}\\p{N}\\n]+(?:on|for|at|and|but|then|last) )`),
+  re(`${NUMBER}[^\\p{L}\\p{N}\\n]+(?:bones|smackers|clams|big ones|value)(?!\\p{L})`),
+  re(`(?<!\\p{L})(?:four|five|six|seven|eight|low|mid|high)[^\\p{L}\\p{N}\\n]+figures?(?!\\p{L})(?![^\\p{L}\\p{N}\\n]+(?:in|on|at|stand|sit|are|were)(?!\\p{L}))`),
+  re(`(?<!\\p{L})rs\\.?[^\\p{L}\\p{N}\\n]?\\p{Nd}`),
+  /\p{Nd}M(?!\p{L})/u, // 2.5M, but not 2.5 m of cloth
+  re(`(?<!\\p{L})${MINT}[^\\p{L}\\p{N}\\n]{0,4}\\p{Nd}{1,2}(?:\\.\\p{Nd})?(?![\\p{L}\\p{N}])`),
+  re(`(?<!\\p{L})(?:gem|near)[^\\p{L}\\p{N}\\n]*(?:mint|mt)(?!\\p{L})`),
+  /(?<!\p{L})(?:ms|pf|au|xf|ef)[\s-]?[1-7]\p{Nd}(?!\p{N})/iu, // a coin's: MS65
+];
+/** The ways a text is looked at for what a thing is worth: as written, with every sign between words a space, and as the notes check reads it (tags, look-alike letters, unseen characters). */
+function worthReadings(text: string): string[] {
+  let t = text;
+  for (let i = 0; i < 2 && /%[0-9a-f]{2}/i.test(t); i++) t = t.replace(/(?:%[0-9a-f]{2})+/gi, (x) => { try { return decodeURIComponent(x); } catch { return x; } });
+  t = t.normalize("NFKC").replace(/[\p{Cf}\p{Mn}]/gu, "").replace(/[\u2010-\u2015]/g, "-");
+  const apart = t.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"); // "SoldFor900"
+  const plain = (x: string) => x.replace(/<[^<>\n]{0,200}>/g, "").replace(/(?:[^\p{L}\p{N}\n]|_)+/gu, " ");
+  return [...new Set([t, plain(t), plain(apart), ...readings(t)])];
+}
+/** Does a text say what something is worth: a sum of money, or a grade on its company's scale? Broad on purpose: what is left out by mistake can still be shown with "Show it". */
+export function tellsWorth(text: string): boolean {
+  return worthReadings(text).some((t) => WORTH.some((r) => r.test(t)));
+}
+const escaped = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const SPOKEN_GRADE = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+/** A record's own grade, grader and condition note, met in a text however they are put: "came back an 8", "Beckett: 9", the note's words in another order. */
+function tellsOwn(r: Record<string, unknown>): (text: string) => boolean {
+  const f = (r.fields && typeof r.fields === "object" && !Array.isArray(r.fields) ? r.fields : {}) as Record<string, unknown>;
+  const flat = (x: unknown) => String(x ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, " ").replace(/\.(?!\p{Nd})/gu, " ").replace(/ +/g, " ").trim();
+  const [grader, grade, note] = WORTH_FIELDS.map((k) => flat(f[k]));
+  const tests: RegExp[] = [];
+  const edge = (x: string) => `(?<![\\p{L}\\p{N}.])${x}(?![\\p{L}\\p{N}]|\\.\\p{Nd})`;
+  if (grade) {
+    const n = /(?:^| )(\p{Nd}+(?:\.\p{Nd}+)?)$/u.exec(grade)?.[1];
+    const whole = n ? SPOKEN_GRADE[Math.floor(Number(n))] : undefined;
+    const g = `(?:${[grade, ...(n ? [n] : []), ...(whole ? (Number(n) % 1 ? [`${whole} and a half`, `${whole} point five`, `${Math.floor(Number(n))} and a half`, `${Math.floor(Number(n))} 1 2`] : [whole]) : [])].map(escaped).join("|")})`;
+    if (grader) tests.push(re(`${edge(escaped(grader))}[^\\n]{0,40}?${edge(g)}`), re(`${edge(g)}[^\\n]{0,40}?${edge(escaped(grader))}`));
+    tests.push(re(`(?<!\\p{L})(?:back|got|as|at|an?|solid|strong|received|earned|scored|rated|is|was|it s) (?:an? |the |solid |strong |perfect )?${edge(g)}`));
+    if (/\p{L}/u.test(grade) && grade.length >= 4) tests.push(re(edge(escaped(grade))));
+  }
+  if (note.length >= 4) tests.push(re(edge(escaped(note))));
+  const words = [...new Set(note.match(/\p{L}{4,}/gu) ?? [])];
+  return (text) => {
+    if (!tests.length) return false;
+    const seen = [text, text.replace(/\.[a-z0-9]{1,5}$/i, "")].flatMap(worthReadings).map(flat);
+    return seen.some((t) => tests.some((x) => x.test(t)) || (words.length >= 2 && ((has) => words.every((w) => has.has(w)))(new Set(t.split(" ")))));
+  };
+}
+const noValue = (r: Record<string, unknown>) => r.visibility === "public-no-value";
+/**
+ * A record as "Show it, no values" publishes it, and the parts left out of it ("fields.grade", "caption", "passages"). Any other record is
+ * given back as it is. Its own grade and condition note are looked for in its other words too. A title can't be missing, so one that
+ * tells is replaced by what kind of thing it is. A photograph whose file name tells isn't published under that name: the desk gives it a
+ * neutral one when it shows the item (neutralNames in items.ts), and one that still has it is left out.
+ */
+export function lessWorth<T extends Record<string, unknown>>(r: T): { row: T; left: string[] } {
+  if (!noValue(r)) return { row: r, left: [] };
+  const left: string[] = [];
+  const own = tellsOwn(r);
+  /** Its words, and a field's name with what it holds ("cost": 40). */
+  const tells = (v: unknown): boolean =>
+    typeof v === "string" ? tellsWorth(v) || own(v) : Array.isArray(v) ? v.some(tells) : !!v && typeof v === "object" && (Object.entries(v).some(([n, x]) => tells(x) || named(n, x)) || together(v));
+  /** What is written in parts: { by: "PSA", num: 8 }. */
+  const together = (v: object) => { const t = Object.values(v).filter((x) => typeof x === "string" || typeof x === "number").join(" "); return t.length < 400 && (tellsWorth(t) || own(t)); };
+  const named = (n: string, x: unknown) => tellsWorth(n) || ((typeof x === "string" || typeof x === "number") && tellsWorth(`${n.replaceAll("_", " ")} ${x}`));
+  const keep = new Set(["id", "kind", "subtype", "visibility", "rights_holder", "status", "held", "found_in", "follows"]);
+  const made = new Set(["model", "tool", "extracted_at", "input_hash", "bytes_hashes"]);
+  const row: Record<string, unknown> = { ...r };
+  for (const [k, v] of Object.entries(r)) {
+    if (keep.has(k) || v === undefined || v === null) continue;
+    if (k === "media") {
+      // Named for the item, as everything the program saves is, or not a name at all: nothing to look at.
+      const plain = (p: unknown) => { const n = String(p).split("/").pop()!; return typeof p !== "string" || (n.startsWith(String(r.id)) && /^(?:-\d+)?\.[a-z0-9]{1,5}$/i.test(n.slice(String(r.id).length))) || !tells(n); };
+      const some = Array.isArray(v) ? v.filter(plain) : v;
+      if (Array.isArray(v) && (some as unknown[]).length !== v.length) { left.push(k); row[k] = some; }
+    } else if (k === "title") { if (tells(v)) { left.push(k); row.title = ((s) => s.charAt(0).toUpperCase() + s.slice(1))(String(r.subtype ?? r.kind ?? "item")); } }
+    else if (Array.isArray(v)) { const some = v.filter((x) => !tells(x)); if (some.length !== v.length) { left.push(k); row[k] = some; } }
+    else if (typeof v === "object") {
+      const drop = Object.entries(v).filter(([n, x]) => (k === "fields" && (WORTH_FIELDS as readonly string[]).includes(n)) || (!(k === "source" && made.has(n)) && (tells(x) || named(n, x)))).map(([n]) => n);
+      if (drop.length) { left.push(...drop.map((n) => `${k}.${n}`)); row[k] = Object.fromEntries(Object.entries(v).filter(([n]) => !drop.includes(n))); }
+    } else if (tells(v) || named(k, v)) { left.push(k); if (["caption", "credit", "alt"].includes(k)) row[k] = ""; else delete row[k]; }
+  }
+  return { row: row as T, left };
+}
+/**
+ * What rests on those records and goes with what was left out of them: `gone` is a span that quotes a passage left out; `tells` is a row
+ * (evidence, a link, a Both Stand entry, a question, a proposal) that rests on one and says what something is worth; `named` is a name's own
+ * record, less every word of it that does, or undefined when its label is one (Duet's V2 of #136).
+ */
+export function worthOf(records: Record<string, unknown>[]) {
+  const own = new Map<string, (s: string) => boolean>(), spans = new Set<string>();
+  for (const r of records) {
+    if (!noValue(r)) continue;
+    own.set(String(r.id), tellsOwn(r));
+    const kept = (lessWorth(r).row as { passages?: unknown }).passages, was = Array.isArray(r.passages) ? r.passages : [];
+    for (const p of was) if (!(Array.isArray(kept) && kept.includes(p))) spans.add(`${String(r.id)}#${String((p as { id?: unknown } | null)?.id)}`);
+  }
+  const strings = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === "object" ? Object.entries(v).flatMap(([n, x]) => [...strings(x), ...(typeof x === "string" || typeof x === "number" ? [`${n.replaceAll("_", " ")} ${x}`] : [])]) : []);
+  /** The checks for a row: undefined when it rests on none of them. */
+  const checks = (row: unknown) => {
+    if (!own.size) return undefined;
+    const on = new Set(strings(row).map((s) => (s.startsWith("plate:") ? s.slice(6) : s).split("#")[0]).filter((id) => own.has(id)));
+    return on.size ? [tellsWorth, ...[...on].map((id) => own.get(id)!)] : undefined;
+  };
+  // An ID or a fingerprint is chance: "9k" in one is no sum.
+  const chance = /^(?:(?:id|record|from|to|target|span) )?(?:(?:plate:|sealed:)?(?:r|ev|ln|c|bs|fc)-[0-9a-z]{3,}(?:#[\w-]+)?|(?:sha256:)?[0-9a-f]{32,})$/;
+  const said = (v: unknown, is: ((s: string) => boolean)[]) => strings(v).some((s) => !chance.test(s) && is.some((t) => t(s)));
+  return {
+    gone: (span: unknown) => typeof span === "string" && spans.has(span),
+    tells: (row: unknown): boolean => {
+      const is = checks(row);
+      return !!is && (said(row, is) || strings(row).some((s) => spans.has(s)) || (WORTH_FIELDS as readonly string[]).includes(String((row as { field?: { name?: unknown } } | null)?.field?.name)));
+    },
+    named: <T extends Record<string, unknown>>(e: T): T | undefined => {
+      const is = checks(e.anchors);
+      if (!is) return e;
+      if (said([e.label, String(e.slug ?? "")], is)) return undefined;
+      let out = e;
+      for (const [k, v] of Object.entries(e)) {
+        if (["id", "slug", "kind", "label", "anchors"].includes(k) || v === null || v === undefined) continue;
+        if (Array.isArray(v)) { const some = v.filter((x) => !said(x, is)); if (some.length !== v.length) out = { ...out, [k]: some }; }
+        else if (said({ [k]: v }, is)) { const { [k]: _gone, ...rest } = out; out = rest as T; }
+      }
+      return out;
+    },
+  };
+}

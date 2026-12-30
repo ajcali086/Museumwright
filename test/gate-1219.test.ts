@@ -61,7 +61,7 @@ describe("a private record can't be reached by its id, or from anywhere but the 
   });
 
   it("H1: the same family, allowed by the owner, opens it", async () => {
-    assert.equal((await owner.req("register-private-share", { tier: "family", on: true })).status, 200);
+    assert.equal((await owner.req("register-private-share", { tier: "family", on: true, passcode: "owner passcode ok" })).status, 200);
     const fam = await login("family passcode ok");
     assert.equal((await fam.req("register?id=r-0002")).status, 200);
     assert.equal((await owner.req("register-private-share", { tier: "family", on: false })).status, 200);

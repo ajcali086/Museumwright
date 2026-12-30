@@ -67,7 +67,7 @@ describe("every tier's read of the desk hides what the owner keeps private", () 
     }
   });
   it("the owner can allow a way in, which then sees the records (not the unreleased entries), and take it back; no one else can change it", async () => {
-    assert.equal((await owner.req("register-private-share", { tier: "family", on: true })).status, 200);
+    assert.equal((await owner.req("register-private-share", { tier: "family", on: true, passcode: "owner passcode ok" })).status, 200);
     const fam = await login("family passcode ok");
     const t = await read(fam);
     assert.ok(t.includes(M.privRecord), "allowed: the family reads the private record");
@@ -75,8 +75,8 @@ describe("every tier's read of the desk hides what the owner keeps private", () 
     assert.equal((await owner.req("register-private-share", { tier: "family", on: false })).status, 200);
     assert.ok(!(await read(fam)).includes(M.privRecord), "taken back");
     const op = await login("operator passcode ok");
-    assert.ok((await op.req("register-private-share", { tier: "operator", on: true })).status >= 400, "an operator can't allow itself");
-    assert.ok((await fam.req("register-private-share", { tier: "family", on: true })).status >= 400);
+    assert.ok((await op.req("register-private-share", { tier: "operator", on: true, passcode: "owner passcode ok" })).status >= 400, "an operator can't allow itself");
+    assert.ok((await fam.req("register-private-share", { tier: "family", on: true, passcode: "owner passcode ok" })).status >= 400);
     assert.ok(!(await read(op)).includes(M.privRecord));
   });
   it("family and operator still see what is released and public", async () => {
