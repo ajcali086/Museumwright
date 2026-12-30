@@ -2160,7 +2160,18 @@ function sync() {
     const done = busy(e.currentTarget, action === "push" ? "Sending…" : "Taking…");
     let r = await call("sync", { action });
     if (r.needsExposure) { done(); say({ ok: false, refusal: r.refusal }); location.hash = "#/site"; return; }
-    if (r.needsConfirm && confirm(`${r.refusal}\n\nSend anyway? OK means the repository is private.`)) r = await call("sync", { action, confirmPrivate: true });
+    const more = {};
+    if (r.needsConfirm && confirm(`${r.refusal}\n\nSend anyway? OK means the repository is private.`)) r = await call("sync", { action, ...Object.assign(more, { confirmPrivate: true }) });
+    // A PDF, Word file or zip can't be read by the check, so the owner answers for each one, once for each version of it.
+    if (r.needsFiles) {
+      let all = true;
+      for (const f of r.files) {
+        if (!confirm(`${f.path}\n\nMuseumwright can't read inside this file, and anyone who can see the site can open it. Have you looked, and may it go as it is?\n\nOK approves this file. If it changes, you'll be asked again.`)) { all = false; break; }
+        const a = await call("sync", { action: "approve-file", path: f.path, hash: f.hash });
+        if (!a.ok) { all = false; r = a; break; }
+      }
+      if (all) r = await call("sync", { action, ...more });
+    }
     done();
     say(r);
     await refresh(false);

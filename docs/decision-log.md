@@ -555,3 +555,9 @@ Verification scope: Linux harness only, built public output scanned for a plante
 
 - **Once any item has been shown with no values, a public repository is refused, as it is for private ones (Andrew's patch).** The push check looked only for a grade or a sum in that item's own record as it stands. What rests on the item, a grade taken out since, a deleted record and a photograph's old file name are all in the files or the saved history that a push sends. Setting the item back to "Show it" doesn't lift this. Private repositories work as before.
 - **Pull request 141 is merged at 7f3dbe5 (Andrew, 2026-12-30),** with 13 of 13 checks and Duet's V2 passed. Main is aadce9e, the same files as the version tested. It is for 0.1.19.
+
+## 2026-12-30 (PDFs, Word files and zips in the public folder)
+
+- **A push stops and names each PDF, Word file or zip in public/ until the owner approves that file, and again if it changes (Andrew).** What they hold is packed, so the check for something kept private can't read it. Other office files, e-books and archives count too, and a file is known by what is in it as well as by its name. It is the last question, asked once nothing else stands in the way.
+- **An approval is for one path and one exact content,** and only the owner gives it, at the laptop. It is kept on that computer, outside the museum, so nothing that comes with a commit or a backup can approve a file. On another computer it is asked again. From the command line: `mw sync --approve <file>`, once for each.
+- Only public/ is asked about. A PDF attached to an item is shown or held with that item, as before.

@@ -46,6 +46,7 @@ import { pull } from "../pull.ts";
 import { RunLog, bytesHash } from "../util.ts";
 import { migrateOcr } from "../ocrstore.ts";
 import { apply, body, cantUndo, check, diffOf, museumScript, undoDecisions, today, planDecide, planKeep, planKeepGroup, planNote, planStatus, settle, type KeepAs, type Plan } from "./actions.ts";
+import { approvePacked, describePacked, packedWaiting } from "../packedfiles.ts";
 import { APPRAISER_OFF, Desk, DeskError, stateDirFor } from "./auth.ts";
 import { Uploads } from "./intake.ts";
 import { createCite, handleCite, handleMcp, type Slice } from "./cite.ts";
@@ -1955,9 +1956,19 @@ export function createMuseumServer(opts: ServeOptions) {
               try { bad = pushBreaches(dir, commit, sealedKey, checks); }
               catch (e) { throw lost(e); }
               if (bad.length) throw new DeskError(409, describeBreaches(bad), { noteGate: true, breaches: bad });
+              // Last, so the owner is asked about files only once nothing else stands in the way.
+              const files = packedWaiting(dir, commit, desk.dir);
+              if (files.length) return { ok: false, needsFiles: true, files, refusal: describePacked(files) };
               const r = G.pushRemote(dir, commit, remote.token);
               if (!r.ok) throw new DeskError(502, /rejected|non-fast-forward|fetch first/i.test(r.out) ? "GitHub has commits the box doesn't. Take them first (Pull), then push." : `Couldn't reach GitHub: ${r.out}`);
               return { ok: true, summary: "Sent the box's commits to GitHub" };
+            }
+            // One file at a time, and only the very content the owner was asked about.
+            if (b.action === "approve-file") {
+              const commit = commitToSend(dir), f = commit && packedWaiting(dir, commit, desk.dir).find((x) => x.path === b.path && x.hash === b.hash);
+              if (!f) throw new DeskError(409, "That file has changed, or isn't waiting to be approved. Send the box's commits again to see what is.");
+              approvePacked(dir, f, desk.dir);
+              return { ok: true, summary: `Approved ${f.path} as it is now` };
             }
             throw new DeskError(400, "Sync is pull or push.");
           }

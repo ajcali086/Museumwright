@@ -45,18 +45,20 @@ const BOOLEAN = new Set(["synthetic", "example", "show", "help", "yes", "verbose
 function parseArgs(argv: string[]) {
   const pos: string[] = [];
   const flags: Flags = {};
+  // --approve can be given once for each file; of any other the last one counts.
+  const put = (k: string, v: string) => { flags[k] = k === "approve" && typeof flags[k] === "string" ? `${flags[k]}\n${v}` : v; };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "-h") flags.help = true;
     else if (a === "-y") flags.yes = true;
     else if (!a.startsWith("--")) pos.push(a);
     else if (a.startsWith("--no-")) flags[a.slice(5)] = false;
-    else if (a.includes("=")) flags[a.slice(2, a.indexOf("="))] = a.slice(a.indexOf("=") + 1);
+    else if (a.includes("=")) put(a.slice(2, a.indexOf("=")), a.slice(a.indexOf("=") + 1));
     else if (BOOLEAN.has(a.slice(2))) flags[a.slice(2)] = true;
     else {
       const v = argv[++i];
       if (v === undefined) throw new Plain(`${a} needs a value after it.`);
-      flags[a.slice(2)] = v;
+      put(a.slice(2), v);
     }
   }
   return { pos, flags };
@@ -506,7 +508,7 @@ const COMMANDS: Record<string, Command> = {
     summary: "trade commits with GitHub",
     usage: "mw sync",
     examples: ["mw sync", "mw sync --museum ../mill-museum"],
-    options: [["--museum <folder>", "the museum (default: this folder)"], ["--private-ok", "send even though it can't be told whether the repository is private"], ["--exposure-ok", "send even though some records are unverified or may be sensitive and undecided"]],
+    options: [["--museum <folder>", "the museum (default: this folder)"], ["--private-ok", "send even though it can't be told whether the repository is private"], ["--exposure-ok", "send even though some records are unverified or may be sensitive and undecided"], ["--approve <file>", "you have looked at this PDF, Word file or zip in public/, and it may go as it is (once for each file)"]],
     run: async (_pos, flags) => {
       const dir = museumHere(flags);
       /** Everything that must hold before a push; answers the commit that was checked, the only one that may go. */
@@ -534,6 +536,10 @@ const COMMANDS: Record<string, Command> = {
         let bad: ReturnType<typeof pushBreaches>;
         try { bad = pushBreaches(dir, commit, sealedKey); } catch (e) { if (e instanceof Unreadable) throw new Plain(`${e.message} Nothing was sent.`); throw e; }
         if (bad.length) throw new Plain(describeBreaches(bad));
+        const { approvePacked, describePacked, packedWaiting } = await import("./packedfiles.ts");
+        const named = new Set((str(flags, "approve") ?? "").split("\n").map((f) => f.replace(/\\/g, "/").replace(/^\.\//, "")));
+        const waiting = packedWaiting(dir, commit).filter((f) => { if (!named.has(f.path)) return true; approvePacked(dir, f); return false; });
+        if (waiting.length) throw new Plain(`${describePacked(waiting)}\n  To approve:  mw sync ${waiting.map((f) => `--approve "${f.path}"`).join(" ")}`);
         return commit;
       };
       const visibility = async (w: ReturnType<typeof withheldToSend>) => {
