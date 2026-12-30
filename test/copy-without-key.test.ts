@@ -56,6 +56,6 @@ it("an operator's copy: refused in plain words while the owner is away, made and
     await owner.req("logout", {});
     const no = await op.req("export?shareable=1");
     assert.equal(no.status, 423, JSON.stringify(no.body));
-    assert.match(no.body.refusal, /Ask them to sign in at the laptop/);
+    assert.match(no.body.refusal, /Ask them to sign in with their passcode/);
   } finally { b.server.close(); }
 });

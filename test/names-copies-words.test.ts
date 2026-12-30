@@ -148,7 +148,8 @@ describe("a shareable copy", () => {
     assert.deepEqual([...clean.subarray(-2)], [0xff, 0xd9]);
     assert.deepEqual(Buffer.from(onlyPicture(clean, "jpg")!), Buffer.from(clean), "cleaning again changes nothing");
     assert.equal(onlyPicture(Buffer.concat([jpg.subarray(0, 3), Buffer.from(T)]), "jpg"), undefined);
-    assert.equal(onlyPicture(jpg.subarray(0, jpg.length - 200), "jpg"), undefined);
+    assert.deepEqual([...onlyPicture(jpg.subarray(0, jpg.length - 200), "jpg")!.subarray(-2)], [0xff, 0xd9], "one cut off goes as far as it goes, with an end");
+    assert.equal(onlyPicture(jpg.subarray(0, 60), "jpg"), undefined, "nothing of the picture is there");
     assert.ok(existsSync(dir));
   });
 });

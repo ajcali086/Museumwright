@@ -134,12 +134,15 @@ export function onlyPicture(bytes: Uint8Array, ext: string): Uint8Array | undefi
       const marker = b[at + 1];
       if (marker === 0xff) { at++; continue; } // padding
       if (marker === 0xd9) return seen ? cat([...keep, b.subarray(at, at + 2)]) : undefined;
+      if (marker >= 0xf0 || marker < 0xc0 || marker === 0xc8) return undefined; // kept for later use, or no part of a picture: nothing draws it
       if (at + 4 > b.length) return undefined;
       let end = at + 2 + u16(b, at + 2);
       if (marker === 0xda) { // the picture itself runs to the next marker
         seen = true;
+        // One cut off before its end is still a picture, as far as it goes: it is given an end.
         while (end + 1 < b.length && !(b[end] === 0xff && b[end + 1] !== 0 && !(b[end + 1] >= 0xd0 && b[end + 1] <= 0xd7))) end++;
       }
+      if (marker === 0xda && end + 1 >= b.length) return cat([...keep, b.subarray(at), Uint8Array.from([0xff, 0xd9])]);
       if (end > b.length) return undefined;
       // Of what programs add, only what the picture is drawn with stays, at its proper size: the density (its small picture left out), a colour
       // profile, the colour transform, and which way up it is.
@@ -159,6 +162,24 @@ export function onlyPicture(bytes: Uint8Array, ext: string): Uint8Array | undefi
       if (["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "bKGD", "pHYs", "sBIT", "acTL", "fcTL", "fdAT", "cICP"].includes(type)) keep.push(b.subarray(at, end));
       if (type === "IEND") return cat(keep);
       at = end;
+    }
+    return undefined;
+  }
+  if (kind === "gif") {
+    if (!/^GIF8[79]a$/.test(ascii(b, 0, 6)) || b.length < 14) return undefined;
+    const table = (flags: number) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
+    const blocks = (at: number) => { while (at < b.length && b[at]) at += 1 + b[at]; return at + 1; };
+    let at = 13 + table(b[10]);
+    const keep: Uint8Array[] = [b.subarray(0, at)];
+    for (let seen = false; at < b.length; ) {
+      const from = at;
+      if (b[at] === 0x3b) return seen ? cat([...keep, b.subarray(at, at + 1)]) : undefined;
+      if (b[at] === 0x2c) { at = blocks(at + 11 + table(b[at + 9])); seen = true; }
+      else if (b[at] === 0x21) at = blocks(at + 2);
+      else return undefined;
+      if (at > b.length) return undefined;
+      // How each picture follows the last, and how often it all repeats, stay; a comment, a caption or a program's own words don't.
+      if (b[from] === 0x2c || (b[from + 1] === 0xf9 && at - from === 8) || (b[from + 1] === 0xff && ascii(b, from + 3, 11) === "NETSCAPE2.0" && at - from === 19)) keep.push(b.subarray(from, at));
     }
     return undefined;
   }

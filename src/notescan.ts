@@ -16,6 +16,7 @@
  *
  * The refusal never names or quotes the hidden record, its title or the matched text: `overlaps` answers yes or no and nothing else.
  */
+import { inflateSync } from "node:zlib";
 export const NOTE_REFUSAL = "This note mentions something kept private, or a record that isn't shown, so this record can't be published yet. Edit the note, or keep this record private.";
 /** The same for a record's own words: its title, caption, alt text, credit, public details or passages. */
 export const WORDS_REFUSAL = "This record's title, text or public details mention something kept private, or a record that isn't shown, so it can't be published yet. Edit them, or keep this record private.";
@@ -805,6 +806,96 @@ const MEDIA_START = /^(?:\xff\xd8\xff|\x89PNG|GIF8|RIFF|BM|II\*\0|MM\0\*|\0\0\x0
 export const isMedia = (name: string, start: Uint8Array) => MEDIA_NAME.test(name) && MEDIA_START.test(Array.from(start.subarray(0, 12), (c) => String.fromCharCode(c)).join(""));
 
 /**
+ * What can be read in a photograph, a film or another packed file as it lies there: words in its details, or put after its end (Duet's V2 of
+ * #137). Chance gives a few short runs of letters, so only longer ones count.
+ */
+export function wordsInside(b: Uint8Array, least = 8): string {
+  const out: string[] = [], plain = (c: number) => c >= 0x20 && c <= 0x7e;
+  const text = new TextDecoder("latin1");
+  // Read by hand: a film is far longer than a pattern can be matched over.
+  for (let i = 0; i < b.length; ) {
+    if (!plain(b[i])) { i++; continue; }
+    let end = i + 1;
+    if (b[end] === 0) { // two bytes a letter
+      while (end + 1 < b.length && plain(b[end + 1]) && b[end + 2] === 0) end += 2;
+      if (end - i >= 2 * least - 1) out.push(text.decode(b.subarray(i, end)).replaceAll("\0", ""));
+    } else {
+      while (end < b.length && plain(b[end])) end++;
+      if (end - i >= least) out.push(text.decode(b.subarray(i, end)));
+      if (b[end] === 0 && plain(b[end + 1] ?? 0) && b[end + 2] === 0) end--; // its last letter may begin wide ones
+      if (end === i) end++;
+    }
+    i = end;
+  }
+  return out.join("\n");
+}
+
+/** What a picture's file says beside the picture: its details, however short or packed, then whatever else can be read in it. */
+export function insidePicture(b: Uint8Array): string {
+  const out = [wordsInside(b)], at4 = (i: number) => String.fromCharCode(...b.subarray(i, i + 4));
+  if (at4(0) === "\x89PNG") for (let at = 8; at + 12 <= b.length; ) {
+    const size = ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0, type = at4(at + 4), data = b.subarray(at + 8, at + 8 + size);
+    if (type !== "IDAT" && type !== "fdAT") {
+      out.push(wordsInside(data, 3));
+      // Packed words, or a packed profile: from where its packing starts.
+      if (type === "zTXt" || type === "iTXt" || type === "iCCP") for (let i = data.indexOf(0); i >= 0 && i < Math.min(data.length, 400); i++) if ((data[i] & 15) === 8 && ((data[i] << 8) | (data[i + 1] ?? 0)) % 31 === 0) {
+        try { const open = inflateSync(data.subarray(i), { maxOutputLength: SCAN_LIMIT }); out.push(type === "iCCP" ? wordsInside(open, 3) : textsOf(open).join("\n")); break; } catch { /* not where it starts */ }
+      }
+    }
+    at += 12 + size;
+  }
+  if (b[0] === 0xff && b[1] === 0xd8) for (let at = 2; at + 4 <= b.length && b[at] === 0xff && b[at + 1] !== 0xda && b[at + 1] !== 0xd9; ) {
+    if (b[at + 1] === 0xff) { at++; continue; }
+    const end = at + 2 + ((b[at + 2] << 8) | b[at + 3]);
+    if (end <= at + 3) break;
+    if (b[at + 1] >= 0xe0) out.push(wordsInside(b.subarray(at + 4, end), 3));
+    at = end;
+  }
+  return out.join("\n");
+}
+/** The bytes that a run of base64 stands for. */
+const unpacked = (s: string): Uint8Array => { try { return Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/]/g, "")), (c) => c.charCodeAt(0)); } catch { return new Uint8Array(0); } };
+/** A run of base64, whole; and one written in pieces, over several lines or joined with +. */
+const PACKED = /[A-Za-z0-9+/_-]{8,}/g;
+const JOIN = /(?:[\t\r\n]|\\[nr]|["'`]\s*\+\s*["'`])+/y, PIECE = /[A-Za-z0-9+/_-]{2,}/y;
+/** Each run written in pieces, put together. One pass, from piece to piece: a pattern for the whole started again at every letter of a long picture. */
+function pieced(text: string): string[] {
+  const out: string[] = [], first = new RegExp(PACKED.source, "g");
+  for (let m; (m = first.exec(text)); ) {
+    const run = [m[0]];
+    for (;;) {
+      JOIN.lastIndex = first.lastIndex;
+      if (!JOIN.test(text)) break;
+      PIECE.lastIndex = JOIN.lastIndex;
+      const next = PIECE.exec(text);
+      if (!next) break;
+      run.push(next[0]); first.lastIndex = PIECE.lastIndex;
+    }
+    if (run.length > 1) out.push(run.join(""));
+  }
+  return out;
+}
+const SIXTY_FOUR = new Uint8Array(128).fill(255);
+"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".split("").forEach((c, i) => { SIXTY_FOUR[c.charCodeAt(0)] = i; });
+SIXTY_FOUR[45] = 62; SIXTY_FOUR[95] = 63;
+/** Would a short run open as words? Nearly every long name in a script opens as noise, told by its first few bytes, without unpacking it. */
+function opensAsWords(r: string): boolean {
+  for (let i = 0; i + 4 <= r.length; i += 4) {
+    const n = (SIXTY_FOUR[r.charCodeAt(i)] << 18) | (SIXTY_FOUR[r.charCodeAt(i + 1)] << 12) | (SIXTY_FOUR[r.charCodeAt(i + 2)] << 6) | SIXTY_FOUR[r.charCodeAt(i + 3)];
+    for (const c of [n >> 16, (n >> 8) & 255, n & 255]) if ((c < 32 && c !== 9 && c !== 10 && c !== 13 && c !== 0) || c === 127) return false;
+  }
+  return true;
+}
+/** What packed bytes in a page say: their text if they are text, else what can be read in them. */
+function packedWords(b: Uint8Array): string[] {
+  if (!b.length) return [];
+  let odd = 0;
+  for (const c of b) if (c < 9 || (c > 13 && c < 32) || c > 126) odd++;
+  const says = odd * 4 > b.length ? [insidePicture(b)] : textsOf(b);
+  return says.filter((t) => /[\p{L}\p{N}]{3}/u.test(t));
+}
+
+/**
  * The texts a file may be read as. Plain UTF-8 is one. A file with a zero byte, a UTF-16 mark at its start, or bytes that aren't UTF-8 is
  * read as UTF-16 both ways round and as Western text too; so is one that names its own encoding, in that. A zero byte alone never makes a
  * file "not text" (a browser passes over one in a page).
@@ -1204,6 +1295,9 @@ const turned = (s: string) => (/[\u202e]/.test(s) ? s.replace(/\u202e([^\u202c\n
 const letter = (hex: string) => { const n = parseInt(hex, 16); return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : " "; };
 const percent = (s: string) => s.replace(/(?:%[0-9a-f]{2})+/gi, (x) => new TextDecoder().decode(Uint8Array.from(x.slice(1).split("%"), (h) => parseInt(h, 16))));
 
+/** The bytes of an address written with %: every other letter is its own. */
+const percentBytes = (s: string): number[] => { const out: number[] = []; for (let i = 0; i < s.length; i++) { const x = s[i] === "%" ? parseInt(s.slice(i + 1, i + 3), 16) : NaN; if (x >= 0) { out.push(x); i += 2; } else out.push(s.charCodeAt(i) & 255); } return out; };
+
 /** Only where one could bring the two parts of a word together: beside a letter, a tag, a quote or a spelled character. */
 const FEEDS = /(?<=[\p{L}\p{N}\p{M}\p{Cf}>;"'])(?:[\f\v\u0085]|&#(?:x0*[bcd](?:;|(?![0-9a-f]))|0*1[123](?:;|(?!\d))))+(?=[\p{L}\p{N}\p{M}\p{Cf}<&"'])/giu;
 
@@ -1242,10 +1336,21 @@ export function shownTexts(text: string, depth = 0, like = new Map<string, strin
     const within: string[] = [];
     for (const m of text.matchAll(/\bsrcdoc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) within.push(shownAs(m[1] ?? m[2] ?? m[3]));
     for (const m of seen.matchAll(/\bdata:([^,"'<>\s]{0,200}),([^"'<>\s)]*)/gi)) {
-      if (/^(?:image\/(?!svg)|font\/|audio\/|video\/|application\/(?:font|octet-stream|wasm|pdf|zip))/i.test(m[1])) continue; // pictures, fonts and sound: passed over, as such files are
+      // A picture, a font or sound: what its details say, not its bytes read as text.
+      if (/^(?:image\/(?!svg)|font\/|audio\/|video\/|application\/(?:font|octet-stream|wasm|pdf|zip))/i.test(m[1])) { if (!/;\s*base64\s*$/i.test(m[1])) within.push(...packedWords(Uint8Array.from(percentBytes(m[2])))); continue; }
       if (!/;\s*base64\s*$/i.test(m[1])) { within.push(percent(m[2])); continue; }
       try { within.push(...textsOf(Uint8Array.from(atob(percent(m[2]).replace(/[^A-Za-z0-9+/]/g, "")), (c) => c.charCodeAt(0)))); } catch { /* not base64: nothing a browser would show */ }
     }
+    // Anything else packed as base64, wherever it stands: a script opens it with atob, and a browser passes over the line ends in an address.
+    const runs = new Set<string>();
+    const look = (t: string) => { for (const m of t.matchAll(PACKED)) runs.add(m[0]); };
+    look(seen);
+    if (/%[0-9a-f]{2}/i.test(seen)) look(percent(seen));
+    for (const run of pieced(seen)) look(run);
+    // The short ones are read together, a line each: a script's own long names open as thousands of scraps.
+    const scraps: string[] = [];
+    for (const r of runs) if (r.length >= 80) within.push(...packedWords(unpacked(r))); else if (opensAsWords(r)) scraps.push(...packedWords(unpacked(r)));
+    if (scraps.length) within.push(scraps.join("\n\n"));
     for (const w of within) { out.add(w); for (const x of shownTexts(w, depth + 1)) out.add(x); }
   }
   return [...out];
@@ -1266,7 +1371,11 @@ function shownAnyWay(text: string, idx: NoteIndex): boolean {
  */
 export function scanFile(name: string, size: number, read: (n?: number) => Uint8Array, idx: NoteIndex): "clean" | "mentions" | "unchecked" {
   const start = read(8192);
-  if (isMedia(name, start) && (size > SCAN_LIMIT || start.includes(0))) return "clean";
+  if (isMedia(name, start) && (size > SCAN_LIMIT || start.includes(0))) {
+    if (size > SCAN_LIMIT || !/\.(?:jpe?g|png|gif|webp)$/i.test(name)) return "clean";
+    const t = insidePicture(read());
+    return mentions(t, idx) || namesKept(t, idx) ? "mentions" : "clean";
+  }
   if (size > SCAN_LIMIT) return "unchecked";
   return textsOf(read()).flatMap((t) => [t, ...jsonWords(name, t)]).some((t) => mentions(t, idx) || namesKept(t, idx) || shownAnyWay(t, idx)) ? "mentions" : "clean";
 }

@@ -17,7 +17,7 @@ import { clearUnfinished } from "../unfinished.ts";
 import { onlyPicture } from "../media.ts";
 import { outPath, render, STRUCTURE } from "../init.ts";
 import { RANDOM_ID } from "./sealedpairs.ts";
-import { clearedFor, givesValue, heldBack, joinHidden, lessMerges, lessNamed, lessSources, lessWorth, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, worthOf, type Gated, type NoteIndex } from "../notescan.ts";
+import { clearedFor, givesValue, heldBack, insidePicture, joinHidden, lessMerges, lessNamed, lessSources, lessWorth, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, worthOf, type Gated, type NoteIndex } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
 import { committedHiddenIn, fromTemplate, needKeyFile, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
@@ -137,14 +137,18 @@ function programJson(root: string, f: string): boolean {
 /** What every build makes again from the rest. */
 const GENERATED = /^public\/(?:data\/|admin\/config\.yml$)/;
 const UPLOADED = /^(?:media|public\/images)\/uploads\/[^/]+$/;
-const PICTURE = /\.(?:jpe?g|png|webp)$/i;
+const PICTURE = /\.(?:jpe?g|png|webp|gif)$/i;
 const mediaOf = (r: Record<string, unknown>) => (Array.isArray(r.media) ? r.media.map((m) => String(m).split("/").pop()!) : []);
-/** The picture in a photograph's file, and nothing else that is in it. Undefined if it isn't one, or is of a kind that can't be reduced to it. */
-const pictureIn = (file: string) => (PICTURE.test(file) ? onlyPicture(readFileSync(file), file.split(".").pop()!) : undefined);
+/** The picture in a photograph's file, and nothing else that is in it. Undefined if it isn't one, is of a kind that can't be reduced
+ * to it, or still says something private then (in its colour profile, or worked into the picture's own bytes). */
+function pictureIn(file: string, notes: NoteIndex): Uint8Array | undefined {
+  const photo = PICTURE.test(file) ? onlyPicture(readFileSync(file), file.split(".").pop()!) : undefined;
+  return photo && !overlaps(insidePicture(photo), notes) ? photo : undefined;
+}
 /** Can this one of a record's files go? One that isn't there is left for the check to say. */
 const goes = (at: string, m: string, notes: NoteIndex) => {
   const name = m.split("/").pop()!, there = ["media/uploads", "public/images/uploads"].map((d) => `${d}/${name}`).filter((p) => lstatSync(join(at, p), { throwIfNoEntry: false })?.isFile());
-  return !there.length || there.every((p) => !!pictureIn(join(at, p)) || readsClean(at, p, notes));
+  return !there.length || there.every((p) => !!pictureIn(join(at, p), notes) || readsClean(at, p, notes));
 };
 /** A page or a part of one that is all there to be read: text by its name and by its bytes, so nothing packed is taken for it. */
 function plainPage(f: string, b: Buffer): boolean {
@@ -367,7 +371,7 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
       }
       const name = f.split("/").pop()!;
       if (UPLOADED.test(f) && named.has(name)) {
-        const photo = pictureIn(file);
+        const photo = pictureIn(file, notes);
         if (photo) writeFileSync(file, photo); else if (!readsClean(at, f, notes)) drop();
         continue;
       }
@@ -376,7 +380,7 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
       if (tells(f.slice("public/".length).replace(/\.[a-z0-9]{1,5}$/i, "").replace(/[/_%]+/g, " "), notes)) { drop(); continue; }
       const is = scanMuseumFile(at, f, notes);
       if (is === "unchecked" && !PICTURE.test(f)) { big.push(f); continue; }
-      const photo = PICTURE.test(f) ? pictureIn(file) : undefined;
+      const photo = PICTURE.test(f) ? pictureIn(file, notes) : undefined;
       if (photo) writeFileSync(file, photo);
       else if (is !== "clean" || !plainPage(f, readFileSync(file))) drop();
     }

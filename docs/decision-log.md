@@ -537,3 +537,10 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **Andrew gave the word again on 2026-12-30 ("Release 0.1.18"),** which ends that day's hold. The version published is the one that has passed the retest.
 - **0.1.18 goes out without pull request 139 (Andrew, 2026-12-30: "It's pre-alpha and I want to test it").** 139 makes the check of a page with a large picture written into it far too slow. It stays open and is fixed for 0.1.19. Until then, private details inside pictures, code or documents embedded in a public page aren't caught. The release notes say so, and say to use test data.
 - **0.1.18 doesn't wait for the packaged start on a Mac (Andrew, 2026-12-30: "Skip mac test and release").** GitHub had no Mac free. The check still runs, and the release notes say it wasn't waited for. For this release only: the next one waits for it again.
+
+## 2026-12-30 (0.1.18 released; what is packed inside a page, for 0.1.19)
+
+- **0.1.18 is published from 2941ccb (pull request 140, Andrew's word),** the version Duet passed, with 13 of 13 checks. A pre-alpha for test data, not privacy-cleared.
+- **What is packed inside a hand-written page is opened and judged too (Duet's V2 of #138).** The details of a picture written into a page, words in base64 that a script opens, and the details of a JPEG, PNG, GIF or WebP put in `public/` by hand. Sound, film, fonts and packed documents are still passed over by the site's check; a shareable copy holds none of them.
+- **A photograph in a shareable copy is read once more after it is cut to its picture,** and left out if it still says something private. A GIF, and a photograph cut off before its end, now go as pictures too, so their records stay in.
+- **That reading is one pass over the page (Duet's V2 of #139).** It began again at every letter of a long picture, so a page with one photograph written into it took minutes. A test now holds it to seconds.
