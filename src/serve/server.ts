@@ -21,7 +21,7 @@ import { createServer as createHttp, type IncomingMessage, type ServerResponse }
 import { basename, extname, join, normalize, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { batch, tellTaken, type Told } from "../batch.ts";
-import { itemsIn, pair, setVisibility } from "../items.ts";
+import { itemsIn, neutralNames, pair, setVisibility } from "../items.ts";
 import { enabled as enabledStage } from "../synphorus.ts";
 import { conflictMessage, scorePair, signalsOf, suggestPairs } from "../pairing.ts";
 import { readOcr } from "../ocrstore.ts";
@@ -509,7 +509,7 @@ export function createMuseumServer(opts: ServeOptions) {
         .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || ((b as { rank?: number }).rank ?? 0) - ((a as { rank?: number }).rank ?? 0) || a.id.localeCompare(b.id, "en", { numeric: true })),
       collector: museumIntake(dir) === "item",
       triage: { ...cutoffsOf(dir), changes: readTriage(dir).log.length },
-      records: m.records.map((r) => ({ ...r, noValues: lessWorth({ ...(r as unknown as Record<string, unknown>), visibility: "public-no-value" }).left, ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, "").replace(/^media\/uploads\//, "images/uploads/"))) })),
+      records: m.records.map((r) => ({ ...r, ...((x) => ({ noValues: x.left, ...(x.left.includes("title") ? { noValuesTitle: x.row.title } : {}) }))(lessWorth<Record<string, unknown>>({ ...(r as unknown as Record<string, unknown>), visibility: "public-no-value" })), ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, "").replace(/^media\/uploads\//, "images/uploads/"))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
@@ -1746,6 +1746,7 @@ export function createMuseumServer(opts: ServeOptions) {
                 if (!["private", "public", "public-no-value"].includes(v)) throw new Error("Visibility is private, public or public-no-value.");
                 const rec = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
                 rec.visibility = v;
+                neutralNames(dir, rec as typeof rec & { id: string });
                 writeFileSync(file, body(gateRecord(rec, { ...noteGate(), republish: true })));
               }
             } catch (e) { G.discard(dir); if (e instanceof DeskError) throw e; throw new DeskError(e instanceof VaultError ? 423 : 422, (e as Error).message); }

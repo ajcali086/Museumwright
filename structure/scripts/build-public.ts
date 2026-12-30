@@ -78,17 +78,19 @@ if (archive) {
 // none in its media list, none named for it (its id, in any case, then anything but a letter or digit).
 const shownIds = new Set(slice.records.map((r) => String((r as { id?: unknown }).id)));
 const recordsDir = join(museum, "src/model/records");
+const listedByShown = new Set(slice.records.flatMap((r) => { const m = (r as { media?: unknown }).media; return (Array.isArray(m) ? m : []).flatMap((x) => listedNames(x).map((n) => n.toLowerCase())); }));
 const hidden = (existsSync(recordsDir) ? readdirSync(recordsDir).filter((f) => f.endsWith(".json")) : []).flatMap((f) => {
   try {
     const r = JSON.parse(readFileSync(join(recordsDir, f), "utf8")) as { id?: unknown; media?: unknown };
-    return shownIds.has(String(r.id)) ? [] : [{ id: String(r.id ?? ""), files: (Array.isArray(r.media) ? r.media : []).flatMap((m) => listedNames(m).map((n) => n.toLowerCase())) }];
+    // One shown with no values may have a photograph left out for its file name: that file stays back too, unless something shown lists it.
+    if (shownIds.has(String(r.id))) return [{ id: "", files: (Array.isArray(r.media) ? r.media : []).flatMap((m) => listedNames(m).map((n) => n.toLowerCase())).filter((n) => !listedByShown.has(n)) }];
+    return [{ id: String(r.id ?? ""), files: (Array.isArray(r.media) ? r.media : []).flatMap((m) => listedNames(m).map((n) => n.toLowerCase())) }];
   } catch {
     return [];
   }
 });
 const namedFor = (name: string, id: string) => !!id && name.toLowerCase().startsWith(id.toLowerCase()) && !/[\p{L}\p{N}]/u.test(name.charAt(id.length));
 // A file whose name names a record kept back, or one retired, stays back too, unless a shown record lists it (Chief's V2 of #134).
-const listedByShown = new Set(slice.records.flatMap((r) => { const m = (r as { media?: unknown }).media; return (Array.isArray(m) ? m : []).flatMap((x) => listedNames(x).map((n) => n.toLowerCase())); }));
 const ids = noteGateIndex(root);
 const isHidden = (name: string) => hidden.some((h) => h.files.includes(name.toLowerCase()) || namedFor(name, h.id)) || (!listedByShown.has(name.toLowerCase()) && namesKept(name, ids));
 // Joined as paths, never as addresses: in an address, #, ? and % in a file's name mean something else, so it was another file, or none

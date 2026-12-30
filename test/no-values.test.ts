@@ -1,7 +1,7 @@
 /** "Show it, no values" leaves out more than "Show it" (Andrew, 2026-12-29), and "Show it" publishes what it always did. Data: SYNTHETIC. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
@@ -16,7 +16,7 @@ const git = (dir: string, ...a: string[]) => execFileSync("git", ["-c", "user.na
 
 describe("what says what a thing is worth", () => {
   it("sums of money and slab grades, however they are written", () => {
-    for (const t of ["Paid $48,000.", "paid 48k", "$48K", "48 thousand", "forty-eight thousand", "cost fifty", "worth about 500", "€300", "300 EUR", "５００ dollars", "Bought from a dealer for 7,321", "sold it for about 90", "Insured at 1200", "٤٨k", "PSA 7", "a psa-10", "BGS 9.5", "PSA GEM MT 10", "PSA/DNA 9", "SGC graded 8", "pa\u200bid 900", "Asking price: 40"])
+    for (const t of ["Paid $48,000.", "paid 48k", "$48K", "48 thousand", "forty-eight thousand", "cost fifty", "worth about 500", "€300", "300 EUR", "５００ dollars", "Bought from a dealer for 7,321", "sold it for about 90", "Insured at 1200", "٤٨k", "PSA 7", "a psa-10", "BGS 9.5", "PSA GEM MT 10", "PSA/DNA 9", "SGC graded 8", "pa\u200bid 900", "Asking price: 40", "psa_7_front.jpg", "PSA%207.jpg", "paid_900.png"])
       assert.ok(tellsWorth(t), t);
   });
   it("control: ordinary words, years and card numbers aren't", () => {
@@ -28,6 +28,8 @@ describe("what says what a thing is worth", () => {
     const { row, left } = lessWorth({ ...r, visibility: "public-no-value" });
     assert.deepEqual([...left].sort(), ["caption", "fields.condition_note", "fields.grade", "fields.grader", "notes", "title"]);
     assert.deepEqual([row.title, row.caption, row.fields, row.notes], ["Card", "", { player: "M. Mantle" }, [r.notes[1]]]);
+    const named = lessWorth({ ...r, visibility: "public-no-value", source: { file: "beckett-9.jpg" }, media: ["media/uploads/Beckett_9.jpg", "media/uploads/r-abcd2345-2.jpg", "media/uploads/porch.jpg"] });
+    assert.deepEqual([named.row.source, named.row.media], [{}, ["media/uploads/r-abcd2345-2.jpg", "media/uploads/porch.jpg"]]);
     for (const visibility of ["public", "private", undefined]) { const x = { ...r, visibility }; assert.equal(lessWorth(x).row, x); }
   });
 });
@@ -92,6 +94,50 @@ describe("a museum with one item shown and one shown with no values", () => {
     for (const w of ["ZQGRADER", "ZQCOND", "61.5", "9,123", "8,234", "7,345", "6,456", "5,567", "4,678"]) assert.ok(out.includes(w), w);
     set("public-no-value");
     assert.equal(git(dir, "status", "--porcelain", "src"), "");
+  });
+
+  it("attack: a photograph's own file name that gives the grade or a price: a neutral name from the desk, and left out where it still has one", async () => {
+    const jpg = readFileSync(new URL("./fixtures/angie/plate-01.jpg", import.meta.url));
+    const base = { rights_holder: "unknown", held: true, status: "verified", credit: "", kind: "image", caption: "", visibility: "public" };
+    const files = ["psa_7-front.jpg", "SGC 9.jpg", "paid-900.jpg", "plain.jpg"];
+    mkdirSync(join(dir, "media/uploads"), { recursive: true });
+    for (const f of files) writeFileSync(join(dir, "media/uploads", f), jpg);
+    const at = (f: string) => `media/uploads/${f}`;
+    write(dir, "src/model/records/r-0048.json", { ...base, id: "r-0048", title: "A PSA 7 card", alt: "It says PSA 7", media: files.map(at) });
+    write(dir, "src/model/records/r-0049.json", { ...base, id: "r-0049", title: "Another card", media: [at("paid-900.jpg")] });
+    git(dir, "add", "-A"); git(dir, "commit", "-qm", "named by hand");
+    const rec = () => JSON.parse(readFileSync(join(dir, "src/model/records/r-0048.json"), "utf8"));
+    const names = /psa|sgc/i;
+
+    // Set by hand, or by an older desk: the names aren't published, nor are the files under them.
+    write(dir, "src/model/records/r-0048.json", { ...rec(), visibility: "public-no-value" });
+    git(dir, "commit", "-qam", "by hand");
+    let out = slice();
+    assert.doesNotMatch(out, names);
+    let sent = readdirSync(join(dir, "public/images/uploads"));
+    assert.ok(!sent.some((f) => names.test(f)) && sent.includes("plain.jpg") && sent.includes("paid-900.jpg"), sent.join());
+    await new Promise((r) => setTimeout(r, 1100));
+    for (const [f, status] of [["psa_7-front.jpg", 404], ["SGC%209.jpg", 404], ["paid-900.jpg", 200], ["plain.jpg", 200]] as const) assert.equal((await fetch(`${b.url}/images/uploads/${f}`)).status, status, f);
+    const tar = shareableArchive(dir, (into) => { execFileSync("sh", ["-c", `git archive HEAD | tar -x -C "${into}"`], { cwd: dir }); });
+    const inCopy = execFileSync("tar", ["-tzf", "-"], { input: tar }).toString();
+    assert.ok(!names.test(inCopy) && inCopy.includes("plain.jpg"), inCopy);
+    write(dir, "src/model/records/r-0048.json", { ...rec(), visibility: "public" });
+    git(dir, "commit", "-qam", "back");
+
+    const told = (await c.req("state")).body.records.find((x: { id: string }) => x.id === "r-0048");
+    assert.equal(told.noValuesTitle, "Image");
+    assert.ok(told.noValues.includes("media") && told.noValues.includes("alt"));
+    const done = await c.req("visibility-many", { ids: ["r-0048"], visibility: "public-no-value" });
+    assert.equal(done.body.ok, true, JSON.stringify(done.body));
+    assert.deepEqual(rec().media, [at("r-0048-1.jpg"), at("r-0048-2.jpg"), at("r-0048-3.jpg"), at("plain.jpg")]);
+    for (const f of ["psa_7-front.jpg", "SGC 9.jpg"]) assert.ok(!existsSync(join(dir, at(f))), f);
+    assert.ok(existsSync(join(dir, at("paid-900.jpg"))), "another record's own photograph keeps its name");
+    for (const n of [1, 2, 3]) assert.ok(readFileSync(join(dir, at(`r-0048-${n}.jpg`))).equals(jpg));
+    out = slice();
+    assert.doesNotMatch(out, names);
+    sent = readdirSync(join(dir, "public/images/uploads"));
+    for (const n of [1, 2, 3]) assert.ok(sent.includes(`r-0048-${n}.jpg`) && out.includes(`r-0048-${n}.jpg`));
+    assert.ok(!sent.some((f) => names.test(f)), sent.join());
   });
 
   it("the desk is told what would be left out, and a museum whose own build doesn't know it is refused, with nothing changed", async () => {

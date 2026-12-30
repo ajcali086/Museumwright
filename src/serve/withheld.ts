@@ -180,6 +180,15 @@ function signature(dir: string): string {
 
 function findHidden(dir: string, w: Withheld): Set<string> {
   const out = new Set<string>();
+  // A photograph left out of what "Show it, no values" publishes, for its file name, isn't given out either, unless something shown lists it.
+  const left: string[] = [], listed = new Set<string>();
+  for (const f of files(dir, RECORDS)) {
+    const r = read(dir, f);
+    if (!r || w.records.includes(f) || w.heldBack.includes(f) || !Array.isArray(r.media)) continue;
+    const kept = lessWorth(r).row.media as unknown[];
+    for (const m of r.media as unknown[]) (kept.includes(m) ? (x: string) => void listed.add(x) : (x: string) => void left.push(x))(String(m));
+  }
+  for (const m of left) if (!listed.has(m)) for (const p of listedAs(m)) for (const u of UPLOAD_FOLDERS) { out.add(p); if (UPLOAD_FOLDERS.some((v) => p.startsWith(`${v}/`))) out.add(`${u}/${p.split("/").pop()}`); }
   const folders = UPLOAD_FOLDERS.map((u) => ({ u, names: existsSync(join(dir, u)) ? readdirSync(join(dir, u)) : [] }));
   for (const f of [...w.records, ...w.heldBack]) {
     const r = read(dir, f);

@@ -852,13 +852,15 @@ function itemCard(r, items) {
 const whoSees = (many) => `${APP && !APP.phone ? `The site shows ${many ? "them" : "it"} at once, and anyone on this Wi-Fi can see ${many ? "them" : "it"} whenever phone access is on.` : `Anyone on this Wi-Fi can see ${many ? "them" : "it"} as soon as you show ${many ? "them" : "it"}.`} Once you send to GitHub, its history keeps a copy even if you hide ${many ? "them" : "it"} later.`;
 
 /** Showing an item always takes two steps: the button opens what will be public, and only "Show it" there shows it. Hiding is one. */
-const LEFT_OUT = { title: "its title (it shows as what kind of thing it is)", alt: "the description of the photograph", notes: "a note", passages: "some of its text", credit: "its credit" };
+const LEFT_OUT = { title: "its title (it shows as what kind of thing it is)", alt: "the description of the photograph", notes: "a note", passages: "some of its text", credit: "its credit", media: "the name of a photograph's file (it gets a plain one)" };
 /** What "Show it, no values" leaves out of this item, as the box works it out with the site's own rule (lessWorth). */
 function leftOut(r) {
   const parts = (r.noValues ?? []).map((k) => LEFT_OUT[k] ?? (k.startsWith("source.") ? "part of where it came from" : k.replace(/^fields\./, "").replaceAll("_", " ")));
   const always = "What is in its private register (prices, values, certificate and serial numbers, where it is kept) stays private either way.";
-  return parts.length ? `“Show it, no values” leaves out: ${[...new Set(parts)].join(", ")}. It also leaves out anything citing it that gives a price or a grade. ${always}`
-    : `This item has no grade, condition note or sum of money in its details, so “Show it, no values” shows the same details. It leaves out anything citing it that gives a price or a grade. ${always}`;
+  const title = r.noValuesTitle ? ` Title on the site: ${r.noValuesTitle}.` : "";
+  const photos = (r.media ?? []).length ? " Photos are published as they are, so a grade or price printed in a picture will still show." : "";
+  return parts.length ? `“Show it, no values” leaves out: ${[...new Set(parts)].join(", ")}. It also leaves out anything citing it that gives a price or a grade.${title}${photos} ${always}`
+    : `This item has no grade, condition note or sum of money in its details, so “Show it, no values” shows the same details. It leaves out anything citing it that gives a price or a grade.${photos} ${always}`;
 }
 
 function visibilityButtons(r, act, slot) {

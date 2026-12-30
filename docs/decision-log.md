@@ -484,4 +484,5 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **Prices, values, certificate and serial numbers and places are published with neither,** as before. The panel says so, and lists what "no values" would leave out of this item.
 - **The shareable copy holds no more than the site,** and a public repository, which would hold the whole file, is refused as for anything held back.
 - **A museum whose own build doesn't know the rule is told to update its tools first,** rather than promised something its site won't do.
+- **The designers reviewed the list and it stands (2026-12-29), with three additions:** a photograph whose file name gives a grade or a price gets a plain name when it is shown this way (one that can't be renamed here is left out); the panel says that photographs are published as they are; and it gives the title the site will show, where that changes, before anything is pressed.
 - *Accepted cost:* the rule reads words, so it leaves out some that only look like a sum ("worth 3 visits"). It can't read a photograph: a grade on a slab still shows in the picture.

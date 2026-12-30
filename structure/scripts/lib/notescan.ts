@@ -1189,14 +1189,15 @@ const WORTH = [
 ];
 /** Does a text say what something is worth: a sum of money, or a grade on its company's scale? Broad on purpose: what is left out by mistake can still be shown with "Show it". */
 export function tellsWorth(text: string): boolean {
-  const t = text.normalize("NFKC").replace(/[\p{Cf}\p{Mn}]/gu, "").replace(/[\u2010-\u2015]/g, "-");
+  const t = text.normalize("NFKC").replace(/[\p{Cf}\p{Mn}]/gu, "").replace(/[\u2010-\u2015]/g, "-").replace(/_|%20/g, " "); // "psa_7.jpg" too
   return WORTH.some((r) => r.test(t));
 }
 const noValue = (r: Record<string, unknown>) => r.visibility === "public-no-value";
 /**
  * A record as "Show it, no values" publishes it, and the parts left out of it ("fields.grade", "caption", "passages"). Any other record is
  * given back as it is. Its own grade and condition note are looked for in its other words too. A title can't be missing, so one that
- * tells is replaced by what kind of thing it is.
+ * tells is replaced by what kind of thing it is. A photograph whose file name tells isn't published under that name: the desk gives it a
+ * neutral one when it shows the item (neutralNames in items.ts), and one that still has it is left out.
  */
 export function lessWorth<T extends Record<string, unknown>>(r: T): { row: T; left: string[] } {
   if (!noValue(r)) return { row: r, left: [] };
@@ -1206,13 +1207,18 @@ export function lessWorth<T extends Record<string, unknown>>(r: T): { row: T; le
   const [grader, grade, note] = WORTH_FIELDS.map((k) => flat(f[k]));
   const own = [grader.trim() && grade.trim() ? `${grader.trimEnd()}${grade}` : "", note.trim().length >= 4 ? note : ""].filter(Boolean);
   const tells = (v: unknown): boolean =>
-    typeof v === "string" ? tellsWorth(v) || own.some((o) => flat(v).includes(o)) : Array.isArray(v) ? v.some(tells) : !!v && typeof v === "object" && Object.values(v).some(tells);
-  const keep = new Set(["id", "kind", "subtype", "visibility", "rights_holder", "status", "held", "media", "found_in", "follows"]);
+    typeof v === "string" ? tellsWorth(v) || [v, v.replace(/\.[a-z0-9]{1,5}$/i, "")].some((x) => own.some((o) => flat(x).includes(o))) : Array.isArray(v) ? v.some(tells) : !!v && typeof v === "object" && Object.values(v).some(tells);
+  const keep = new Set(["id", "kind", "subtype", "visibility", "rights_holder", "status", "held", "found_in", "follows"]);
   const made = new Set(["model", "tool", "extracted_at", "input_hash", "bytes_hashes"]);
   const row: Record<string, unknown> = { ...r };
   for (const [k, v] of Object.entries(r)) {
     if (keep.has(k) || v === undefined || v === null) continue;
-    if (k === "title") { if (tells(v)) { left.push(k); row.title = ((s) => s.charAt(0).toUpperCase() + s.slice(1))(String(r.subtype ?? r.kind ?? "item")); } }
+    if (k === "media") {
+      // Named for the item, as everything the program saves is, or not a name at all: nothing to look at.
+      const plain = (p: unknown) => { const n = String(p).split("/").pop()!; return typeof p !== "string" || (n.startsWith(String(r.id)) && /^(?:-\d+)?\.[a-z0-9]{1,5}$/i.test(n.slice(String(r.id).length))) || !tells(n); };
+      const some = Array.isArray(v) ? v.filter(plain) : v;
+      if (Array.isArray(v) && (some as unknown[]).length !== v.length) { left.push(k); row[k] = some; }
+    } else if (k === "title") { if (tells(v)) { left.push(k); row.title = ((s) => s.charAt(0).toUpperCase() + s.slice(1))(String(r.subtype ?? r.kind ?? "item")); } }
     else if (Array.isArray(v)) { const some = v.filter((x) => !tells(x)); if (some.length !== v.length) { left.push(k); row[k] = some; } }
     else if (typeof v === "object") {
       const drop = Object.entries(v).filter(([n, x]) => (k === "fields" && (WORTH_FIELDS as readonly string[]).includes(n)) || (!(k === "source" && made.has(n)) && tells(x))).map(([n]) => n);

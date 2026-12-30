@@ -189,6 +189,7 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     for (const rel of ["src/model/questions", "src/model/both-stand", "src/data/corrections"]) for (const { f, r } of rows(rel)) if (worth.tells(r)) rmSync(join(at, f), { force: true });
     for (const rel of ["src/model/evidence.json", "src/model/links.json"]) { const those = listed(rel); if (those.some(worth.tells)) put(rel, those.filter((r) => !worth.tells(r))); }
     for (const { f, r } of rows("src/model/entities")) if (Array.isArray(r.notes) && r.notes.some((n) => worth.tells([n, r.anchors]))) put(f, { ...r, notes: r.notes.filter((n) => !worth.tells([n, r.anchors])) });
+    for (const f of hiddenFiles(at, { pairs: [], records: [], heldBack: [] })) if (!f.split("/").includes("..") && lstatSync(join(at, f), { throwIfNoEntry: false })?.isFile()) rmSync(join(at, f), { force: true });
     for (const { f, r: r0 } of all) {
       if (hidden.has(String(r0.id))) continue;
       const r = lessWorth(lessSources(r0, notes)).row;
