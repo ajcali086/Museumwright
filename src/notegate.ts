@@ -51,7 +51,7 @@ const json = <T>(dir: string, rel: string, fallback: T): T => {
 };
 
 /** Words in the name of a shop or an auction, which are nobody's name. */
-const TRADE = new Set("auction auctions auctioneers house shop store cards card collectibles collectables sports memorabilia antiques antique gallery galleries company co inc llc ltd brothers bros sons estate estates sale sales show fair market dealer dealers private seller buyer owner previous unknown online coins books trading exchange museum society club bank trust the and of at in".split(" "));
+const TRADE = new Set("topps rookie rookies gem proof fleer donruss panini comics vintage pawn thrift flea auction auctions auctioneers house shop store cards card collectibles collectables sports memorabilia antiques antique gallery galleries company co inc llc ltd brothers bros sons estate estates sale sales show fair market dealer dealers private seller buyer owner previous unknown online coins books trading exchange museum society club bank trust the and of at in".split(" "));
 /** The names visitors already know: the people and places anchored to a shown record, who a shown item is of, and the museum's own. One of these in a note says nothing of who sold what. */
 function knownNames(dir: string): Set<string> {
   const out = new Set<string>();
@@ -69,6 +69,12 @@ function partyTitles(name: string, known: Set<string>): string[] {
   const person = words.length <= 4 && !/\d/.test(name) && !words.some((w) => TRADE.has(w.toLowerCase()));
   return [name, ...(person ? words.filter((w) => w.length >= 3 && /^\p{Lu}/u.test(w) && !everyday(w) && !known.has(w.toLowerCase())) : [])];
 }
+
+/** Words for a room, or a thing to keep things in: on their own they are in anybody's caption. */
+const HOME = new Set("room rooms living dining bedroom bathroom closet attic basement garage cellar cupboard cabinet drawer drawers shelf shelves shelving desk office study safe safes box boxes bin bins binder case cases display storage unit locker deposit rack crate trunk upstairs downstairs floor den porch shed barn library hallway number no a b c d e f".split(" "));
+/** A place as it may not be written in a shown row's words: not one made only of everyday words, or of names visitors know. */
+const placeTitles = (names: string[], known: Set<string>): string[] =>
+  names.filter((n) => { const words = n.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []; return !words.every((w) => HOME.has(w) || everyday(w) || known.has(w) || /^\d{1,2}$/.test(w)); });
 
 /** The pack's private fields, by name (their values count as hidden wherever they appear). */
 export const secretFields = (dir: string) => new Set(Object.values(packFor(dir)?.types ?? {}).flatMap((t) => Object.entries(t.fields).filter(([, d]) => d.private).map(([n]) => n)));
@@ -90,6 +96,7 @@ export function sealedHidden(dir: string, key: Buffer | undefined): HiddenText {
   const titles: string[] = [];
   const texts: string[] = [];
   const values: string[] = []; // the numbers and sums among them, which no title or caption may give either
+  const names: string[] = []; // and who things came from, and where they are kept
   const bad: string[] = [];
   const known = knownNames(dir);
   for (const r of folder(dir, "src/model/records")) {
@@ -106,20 +113,20 @@ export function sealedHidden(dir: string, key: Buffer | undefined): HiddenText {
     } catch { bad.push(`the private Both Stand entry ${id}`); }
   }
   // Where things are kept: each place's name and where exactly, wherever they are written (Andrew, 2026-12-26).
-  try { for (const l of readLocations(dir, key)) titles.push(...[l.name, l.detail ?? ""].filter(Boolean)); } catch { bad.push("the list of places"); }
+  try { for (const l of readLocations(dir, key)) { const at = [l.name, l.detail ?? ""].filter(Boolean); titles.push(...at); names.push(...placeTitles(at, known)); } } catch { bad.push("the list of places"); }
   for (const id of registerIds(dir)) {
     if (id === "_locations") continue; // read just above
     try {
       const reg = readRegister(dir, key, id);
       for (const v of Object.values(reg.fields ?? {})) if (typeof v === "string" || typeof v === "number") titles.push(String(v)), values.push(String(v));
       // What was paid and what it was worth, each time, and who it came from or went to.
-      for (const p of reg.provenance ?? []) { if (typeof p.price === "number") titles.push(String(p.price)), values.push(String(p.price)); if (p.counterparty) titles.push(...partyTitles(p.counterparty, known)); }
+      for (const p of reg.provenance ?? []) { if (typeof p.price === "number") titles.push(String(p.price)), values.push(String(p.price)); if (p.counterparty) { const who = partyTitles(p.counterparty, known); titles.push(...who); names.push(...who.filter((n) => /\s/.test(n.trim()) || !everyday(n.trim()))); } }
       for (const v of reg.values ?? []) if (typeof v.amount === "number") titles.push(String(v.amount)), values.push(String(v.amount));
       texts.push(...recordTexts({ x: reg as unknown }));
     } catch { bad.push(`the private details of ${id}`); }
   }
   if (bad.length) throw new Unreadable(bad);
-  return { titles, texts, values };
+  return { titles, texts, values, names };
 }
 
 /** The IDs retired in this museum. Without the list nothing can be checked, so nothing passes. */

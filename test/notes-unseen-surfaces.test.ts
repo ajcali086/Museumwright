@@ -71,7 +71,8 @@ describe("notes gate: Chief's probes A and C on every surface", () => {
     writeFileSync(join(at, "x.tar.gz"), Buffer.from((await owner.req("export?shareable=1")).body as ArrayBuffer));
     execFileSync("tar", ["-xzf", join(at, "x.tar.gz"), "-C", at]);
     ATTACKS.forEach(([name], i) => { assert.equal(existsSync(join(at, `ATTACK-${i}.md`)), false, name); assert.equal(existsSync(join(at, `public/attack-${i}.html`)), false, name); });
-    assert.ok(readFileSync(join(at, "CLEAN.md"), "utf8").includes("by the mill"));
+    assert.equal(existsSync(join(at, "CLEAN.md")), false, "not on the site, so not in the copy");
+    assert.ok(existsSync(join(at, "public/clean.html")));
   });
   it("control: genuine Russian and a page's own soft hyphens are served", async () => assert.equal((await fetch(`${b.url}/clean.html`)).status, 200));
 });

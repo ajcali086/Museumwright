@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 import { lessWorth, tellsWorth } from "../src/notescan.ts";
+import { unlockOwner } from "../src/vault.ts";
 import { shareableArchive } from "../src/serve/shareable.ts";
 import { describeWithheld, withheldToSend } from "../src/serve/withheld.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
@@ -89,7 +90,7 @@ describe("a museum with one item shown and one shown with no values", () => {
   });
 
   it("the shareable copy holds no more than the site", () => {
-    const tar = shareableArchive(dir, (into) => { execFileSync("sh", ["-c", `git archive HEAD | tar -x -C "${into}"`], { cwd: dir }); });
+    const tar = shareableArchive(dir, (into) => { execFileSync("sh", ["-c", `git archive HEAD | tar -x -C "${into}"`], { cwd: dir }); }, unlockOwner(dir, "owner passcode ok"));
     const at = mkdtempSync(join(tmp("no-values-copy"), "x-"));
     execFileSync("tar", ["-xzf", "-", "-C", at], { input: tar });
     const all = execFileSync("sh", ["-c", "cat $(find src public meta -type f -name '*.json')"], { cwd: at, maxBuffer: 1 << 28 }).toString();
@@ -133,7 +134,7 @@ describe("a museum with one item shown and one shown with no values", () => {
     assert.ok(!sent.some((f) => names.test(f)) && sent.includes("plain.jpg") && sent.includes("paid-900.jpg"), sent.join());
     await new Promise((r) => setTimeout(r, 1100));
     for (const [f, status] of [["psa_7-front.jpg", 404], ["SGC%209.jpg", 404], ["paid-900.jpg", 200], ["plain.jpg", 200]] as const) assert.equal((await fetch(`${b.url}/images/uploads/${f}`)).status, status, f);
-    const tar = shareableArchive(dir, (into) => { execFileSync("sh", ["-c", `git archive HEAD | tar -x -C "${into}"`], { cwd: dir }); });
+    const tar = shareableArchive(dir, (into) => { execFileSync("sh", ["-c", `git archive HEAD | tar -x -C "${into}"`], { cwd: dir }); }, unlockOwner(dir, "owner passcode ok"));
     const inCopy = execFileSync("tar", ["-tzf", "-"], { input: tar }).toString();
     assert.ok(!names.test(inCopy) && inCopy.includes("plain.jpg"), inCopy);
     write(dir, "src/model/records/r-0048.json", { ...rec(), visibility: "public" });

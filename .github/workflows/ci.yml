@@ -22,7 +22,8 @@ jobs:
   test-part:
     name: Tests, part ${{ matrix.part }} of 3
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A part takes up to 13 minutes; the rest is for a slow download of what it needs.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

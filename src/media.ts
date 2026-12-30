@@ -141,8 +141,11 @@ export function onlyPicture(bytes: Uint8Array, ext: string): Uint8Array | undefi
         while (end + 1 < b.length && !(b[end] === 0xff && b[end + 1] !== 0 && !(b[end + 1] >= 0xd0 && b[end + 1] <= 0xd7))) end++;
       }
       if (end > b.length) return undefined;
-      const extra = (marker >= 0xe0 && marker <= 0xef && ![0xe0, 0xe2, 0xee].includes(marker) && !(marker === 0xe1 && ascii(b, at + 4, 6) === "Exif\0\0" && end - at <= 40)) || marker === 0xfe;
-      if (!extra) keep.push(b.subarray(at, end));
+      // Of what programs add, only what the picture is drawn with stays, at its proper size: the density (its small picture left out), a colour
+      // profile, the colour transform, and which way up it is.
+      const adds = marker >= 0xe0 && marker <= 0xef, is = (name: string) => ascii(b, at + 4, name.length) === name;
+      if (marker === 0xe0) { if (is("JFIF\0") && end - at >= 18) keep.push(Uint8Array.from([0xff, 0xe0, 0, 16, ...b.subarray(at + 4, at + 16), 0, 0])); }
+      else if (!(adds || marker === 0xfe) || (marker === 0xe2 && is("ICC_PROFILE\0")) || (marker === 0xee && is("Adobe") && end - at === 16) || (marker === 0xe1 && is("Exif\0\0") && end - at <= 40)) keep.push(b.subarray(at, end));
       at = end;
     }
     return undefined;

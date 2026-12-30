@@ -86,7 +86,7 @@ describe("a private title hidden by markup, on every surface (MW-OVS-041)", () =
     execFileSync("tar", ["-xzf", join(at, "x.tar.gz"), "-C", at]);
     for (const w of ["public", "papers"]) {
       for (const [f] of PAGES) assert.equal(existsSync(join(at, w, f)), false, `${w}/${f}`);
-      assert.ok(existsSync(join(at, w, CLEAN)), w);
+      assert.equal(existsSync(join(at, w, CLEAN)), w === "public", `${w}: only what is on the site goes`);
     }
   });
   it("attack: the box serves none of them, unlocked or locked, nor sealed words split by a tag; the clean one is served in both", async () => {
