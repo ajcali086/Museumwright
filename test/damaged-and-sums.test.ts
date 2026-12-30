@@ -8,9 +8,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
-import { museumIndex, Unreadable } from "../src/notegate.ts";
+import { museumIndex, needKeyFile, Unreadable } from "../src/notegate.ts";
 import { noteIndex, overlaps, scanFile } from "../src/notescan.ts";
-import { createVault, emptyRegister, unlockOwner, writeRegister } from "../src/vault.ts";
+import { createVault, emptyRegister, ensureMediaKeys, unlockOwner, writeMedia, writeRegister } from "../src/vault.ts";
 import { claimedIds, freshMuseum, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
@@ -156,4 +156,18 @@ describe("a private file that can't be read", () => {
     await wait();
     assert.equal((await fetch(`${b.url}/zz-clean.html`)).status, 200, "mended, it goes on");
   });
+});
+
+it("attack: a museum whose only sealed files are photographs, its key file gone: no new key is made over them, and nothing is published", async () => {
+  const dir = freshMuseum("only-photos");
+  const { key } = createVault(dir, OWNER);
+  ensureMediaKeys(dir, key);
+  mkdirSync(join(dir, "private/media"), { recursive: true });
+  writeMedia(dir, "private/media/r-0001-1.jpg", Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  rmSync(join(dir, "private/vault.json"));
+  assert.throws(() => createVault(dir, OWNER), /Restore that file from a backup/);
+  assert.throws(() => needKeyFile(dir), Unreadable);
+  assert.ok(!existsSync(join(dir, "private/vault.json")));
+  writeFileSync(join(dir, "private/media/r-0001-1.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9])); // a plain one has no key to lose
+  needKeyFile(dir);
 });

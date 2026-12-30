@@ -171,10 +171,19 @@ function newRecoveryCode() {
   return [0, 1, 2, 3, 4, 5].map((g) => chars.slice(g * 4, g * 4 + 4)).join("-");
 }
 
-/** Is anything here already sealed (an item's details, places, words off photographs, faces, private Both Stand entries)? Then it has a key. */
+/** Is anything here already sealed (an item's details, places, words off photographs, faces, private Both Stand entries, photographs)? Then it has a key. */
 export function sealedHere(dir: string): boolean {
   const any = (rel: string, ends: string) => { try { return readdirSync(join(dir, rel)).some((f) => f.endsWith(ends)); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e; } };
-  return any("private/register", ".enc") || any("private/both-stand", ".json") || any("private/ocr", ".sealed") || any("private/faces", ".sealed");
+  /** A photograph may be plain or sealed under the same name: its first bytes say which. */
+  const photo = (rel: string) => {
+    let names: string[];
+    try { names = readdirSync(join(dir, rel), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e; }
+    return names.some((f) => {
+      const fd = openSync(join(dir, rel, f), "r"), head = Buffer.alloc(8);
+      try { return isSealed(head.subarray(0, readSync(fd, head, 0, 8, 0))); } finally { closeSync(fd); }
+    });
+  };
+  return any("private/register", ".enc") || any("private/both-stand", ".json") || any("private/ocr", ".sealed") || any("private/faces", ".sealed") || photo("private/media") || photo("private/originals");
 }
 
 /** Make the vault: the owner's passcode and a fresh recovery code. The code is returned once and never stored. */
