@@ -274,7 +274,7 @@ function sumIn(words: string[], sums: number[]): boolean {
   for (let i = 0; i < words.length; i++) {
     const first = read(words[i]);
     if (!first || (first.n === undefined && !(words[i].length > 1 && MONEY.has(words[i + 1] ?? "")))) continue; // "thousand" alone starts nothing, but "a thousand dollars" does
-    let total = 0, cur: number | undefined, unit = 1, spelled = false, j = i, prev: ReturnType<typeof read>;
+    let total = 0, cur: number | undefined, unit = 1, spelled = false, j = i, prev: ReturnType<typeof read>, pair: number | undefined;
     for (; j < words.length && j < i + 16; j++) {
       const w = words[j], x = read(w);
       if (!x) { if (j > i && ((w === "and" || w === "a") && read(words[j + 1]) || (w === "and" && words[j + 1] === "a" && read(words[j + 2])))) continue; break; }
@@ -287,6 +287,8 @@ function sumIn(words: string[], sums: number[]): boolean {
           if (j === i + 1 && s !== undefined && s >= 1000 && x.digits.length <= 3 && near(Number(`${prev.digits}.${x.digits}`) * s, s / 10 ** x.digits.length / (s === 1000 ? 2 : 20))) return true;
           break;
         }
+        // "twelve fifty" is 1,250, and "forty-eight fifty" 4,850.
+        if (x.digits === undefined) pair = pair !== undefined && pair % 10 === 0 && pair % 100 >= 20 && x.n < 10 ? pair + x.n : cur !== undefined && cur >= 1 && cur < 100 && x.n >= 10 && prev?.digits === undefined ? cur * 100 + x.n : pair;
         cur = (cur ?? 0) + x.n;
         unit = 1;
         spelled ||= x.digits === undefined;
@@ -298,6 +300,7 @@ function sumIn(words: string[], sums: number[]): boolean {
       }
       prev = x;
     }
+    if (pair !== undefined && near(pair, 0)) return true;
     const sum = total + (cur ?? 0);
     if (spelled && sum > 0 && (sum >= 100 || MONEY.has(words[j] ?? "")) && near(sum, unit === 1000 ? 500 : unit === 1e6 ? 50_000 : 0)) return true;
   }

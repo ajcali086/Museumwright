@@ -18,6 +18,11 @@ const OWNER = "owner passcode ok";
 const page = (t: string, idx: ReturnType<typeof noteIndex>) => scanFile("a.html", t.length, () => new TextEncoder().encode(t), idx) !== "clean";
 
 describe("a private sum, said short or in words", () => {
+  it("attack: said in pairs, as prices are", () => {
+    const some = noteIndex({ titles: ["1250", "4850", "2375"], texts: [] });
+    for (const t of ["He paid twelve fifty for it", "forty-eight fifty", "Twenty three seventy five"]) assert.ok(overlaps(t, some), t);
+    for (const t of ["twelve and three", "fifty twelve-year-olds", "twelve forty", "nineteen fifty two"]) assert.ok(!overlaps(t, some), t);
+  });
   const idx = noteIndex({ titles: ["48000", "7321", "1250000", "350", "50", "48250"], texts: [] });
   it("attack", () => {
     for (const t of ["Paid 48k", "$48K", "48 k", "48 thousand", "Forty-eight thousand dollars", "forty eight thousand", "FORTYEIGHT THOUSAND", "48.0k", "48.25k", "48 grand", "７.3k", "seven thousand three hundred and twenty-one", "7,321", "1.25 million", "1.25M", "one million two hundred fifty thousand", "three hundred and fifty", "fifty dollars", "4\u200b8k", "٤٨ thousand"]) {
