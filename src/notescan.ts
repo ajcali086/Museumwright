@@ -759,7 +759,7 @@ export const SCAN_LIMIT = 8 << 20;
 /** Photographs, sound, film, fonts, PDFs and packed files, by name, and how each kind begins. A file is one only if both say so. */
 const MEDIA_NAME = /\.(?:jpe?g|png|gif|webp|avif|hei[cf]|bmp|tiff?|ico|mp[34]|m4[av]|mov|dng|cr[23]|nef|arw|psd|3gp|webm|mkv|avi|og[agv]|opus|flac|aac|wav|woff2?|ttf|otf|ttc|pdf|zip|gz|tgz|docx|xlsx|pptx|epub|odt|ods|wasm|glb)$/i;
 const MEDIA_START = /^(?:\xff\xd8\xff|\x89PNG|GIF8|RIFF|BM|II\*\0|MM\0\*|\0\0\x01\0|[^]{4}(?:ftyp|moov|mdat|wide|free|skip)|\x1a\x45\xdf\xa3|OggS|ID3|\xff[\xe0-\xff]|fLaC|8BPS|wOFF|wOF2|\0\x01\0\0|true|OTTO|ttcf|%PDF|PK\x03\x04|\x1f\x8b|\0asm|glTF)/;
-const isMedia = (name: string, start: Uint8Array) => MEDIA_NAME.test(name) && MEDIA_START.test(Array.from(start.subarray(0, 12), (c) => String.fromCharCode(c)).join(""));
+export const isMedia = (name: string, start: Uint8Array) => MEDIA_NAME.test(name) && MEDIA_START.test(Array.from(start.subarray(0, 12), (c) => String.fromCharCode(c)).join(""));
 
 /**
  * The texts a file may be read as. Plain UTF-8 is one. A file with a zero byte, a UTF-16 mark at its start, or bytes that aren't UTF-8 is

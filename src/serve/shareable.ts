@@ -14,9 +14,9 @@ import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { clearedFor, heldBack, joinHidden, lessMerges, lessNamed, lessSources, lessWorth, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, worthOf, type Gated, type NoteIndex } from "../notescan.ts";
+import { clearedFor, heldBack, isMedia, joinHidden, lessMerges, lessNamed, lessSources, lessWorth, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, worthOf, type Gated, type NoteIndex } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
-import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
+import { committedHiddenIn, firstBytes, fromTemplate, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
 type J = unknown;
 
@@ -243,7 +243,10 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
       if (programJson(at, f)) continue;
       if (SEALED_STORE.test(f) && firstBytes(join(at, f), 8192).includes(0)) continue;
       const is = scanMuseumFile(at, f, notes); // the program's own file, unchanged, is clean: nothing in it is the owner's (Andrew, 2026-12-21)
-      if (is === "mentions") rmSync(join(at, f), { force: true });
+      // Without the key nobody can tell whether the owner's own words give away something sealed, so none of them go, as with every note. The
+      // museum's tools (scripts/) and settings do: an older version of them can't be told from an edited one.
+      const unchecked = keyless && is === "clean" && !/^(?:scripts\/|packs\/|\.|(?:package|package-lock|vercel|tsconfig)\.json$)/.test(f) && !isMedia(f, firstBytes(join(at, f), 8192)) && !fromTemplate(f, readFileSync(join(at, f)));
+      if (is === "mentions" || unchecked) rmSync(join(at, f), { force: true });
       else if (is === "unchecked") big.push(f);
     }
     if (big.length) throw new Unchecked(big);

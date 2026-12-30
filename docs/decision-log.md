@@ -497,3 +497,7 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **A private sum is held back however it is said:** "48k", "48 thousand" and "forty-eight thousand dollars" are 48,000. One rounded to the nearest thousand counts too.
 - **What was paid each time, each value, and who an item came from or went to are held back like a serial number,** a person's surname alone included. A name visitors already know, because a shown record is about that person, isn't.
 - *Accepted cost:* a different sum that comes near a private one ("48k" where 48,250 is private) is held back as well. A private file that is missing altogether, rather than damaged, can't be noticed: nothing lists what there should be.
+
+## 2026-12-30 (A copy taken without the passcode)
+
+- **It holds none of the owner's own pages or texts.** They can't be checked against what is sealed without the key, so they went out unchecked: a page that gave a sealed serial number was in an operator's copy. With the passcode, only the ones that give something away are left out, as before. Records, photographs, tools and settings are in both.
