@@ -8,7 +8,7 @@
  * Stand evidence that quoted a hidden record reads as the owner's decision. What it is judged against is the committed tree itself.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
@@ -17,17 +17,17 @@ import { clearUnfinished } from "../unfinished.ts";
 import { onlyPicture } from "../media.ts";
 import { outPath, render, STRUCTURE } from "../init.ts";
 import { RANDOM_ID } from "./sealedpairs.ts";
-import { clearedFor, heldBack, joinHidden, lessMerges, lessNamed, lessSources, lessWorth, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, worthOf, type Gated, type NoteIndex } from "../notescan.ts";
+import { clearedFor, givesValue, heldBack, joinHidden, lessMerges, lessNamed, lessSources, lessWorth, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, worthOf, type Gated, type NoteIndex } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
 import { committedHiddenIn, fromTemplate, needKeyFile, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
 type J = unknown;
 
-/** Does this value name a hidden record: its id, a span inside it ("id#p1"), or its plate ("plate:id")? */
+/** Does this value name a hidden record: its id, a span inside it ("id#p1"), or its plate ("plate:id")? Or a passage hidden on its own? */
 export function namesHidden(v: J, hidden: Set<string>): boolean {
   if (typeof v === "string") {
     const id = v.startsWith("plate:") ? v.slice(6) : v.split("#")[0];
-    return hidden.has(id);
+    return hidden.has(id) || hidden.has(v);
   }
   if (Array.isArray(v)) return v.some((x) => namesHidden(x, hidden));
   if (v && typeof v === "object") return Object.values(v).some((x) => namesHidden(x, hidden));
@@ -60,6 +60,9 @@ const walkAll = (root: string, rel = ""): { p: string; link: boolean }[] =>
     const st = lstatSync(join(root, p));
     return st.isDirectory() ? walkAll(root, p) : [{ p, link: st.isSymbolicLink() }];
   });
+/** Every folder under a folder, those inside it first. */
+const folders = (root: string, rel = ""): string[] =>
+  readdirSync(join(root, rel), { withFileTypes: true }).filter((e) => e.isDirectory()).flatMap((e) => { const p = rel ? `${rel}/${e.name}` : e.name; return [...folders(root, p), p]; });
 const walk = (root: string): string[] => walkAll(root).filter((x) => !x.link).map((x) => x.p);
 
 /**
@@ -170,17 +173,20 @@ function shaped(v: unknown, s: Shape): unknown {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
   return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => { const y = Object.hasOwn(s, k) ? shaped(x, s[k]) : undefined; return y === undefined ? [] : [[k, y]]; }));
 }
-type PackIn = { name: string; data: unknown; open: (subtype: unknown) => Set<string> };
-/** The pack the museum names, as the program reads one, with which of a type's fields visitors may see. */
-function packIn(at: string): PackIn | undefined {
+type PackIn = { name: string; data: unknown; open: (subtype: unknown) => Set<string>; /** A type whose own name gives something private: its items don't go. */ untold: (subtype: unknown) => boolean };
+/** Does a name or a label mention something private, or give a private number, sum or name? */
+const tells = (t: string, notes: NoteIndex) => overlaps(t, notes) || givesValue(t, notes);
+/** The pack the museum names, as the program reads one, with which of a type's fields visitors may see. One of the owner's own is judged by its names and labels. */
+function packIn(at: string, notes: NoteIndex): PackIn | undefined {
   try {
     const name = (JSON.parse(readFileSync(join(at, "src/model/museum.json"), "utf8")) as { pack?: unknown }).pack;
     if (typeof name !== "string" || !/^[a-z0-9-]+$/.test(name)) return undefined;
-    const text = readFileSync(join(at, `packs/${name}.json`), "utf8"), raw = JSON.parse(text) as Record<string, any>;
-    const types = Object.fromEntries(Object.entries((raw.types ?? {}) as Record<string, any>).map(([t, d]) => [t, { ...(typeof d?.label === "string" ? { label: d.label } : {}), ...(d?.store === "private" ? { store: "private" } : {}),
-      fields: Object.fromEntries(Object.entries((d?.fields ?? {}) as Record<string, any>).map(([k, x]) => [k, { type: ["number", "boolean"].includes(x?.type) ? x.type : "string", ...(x?.private ? { private: true } : {}) }])) }]));
-    const ours = fromTemplate(`packs/${name}.json`, Buffer.from(text));
-    return { name, data: ours ? raw : { name, ...(raw.intake === "item" ? { intake: "item" } : {}), types }, open: (t) => new Set(Object.entries((types[String(t)]?.fields ?? {}) as Record<string, { private?: boolean }>).filter(([, d]) => !d.private).map(([k]) => k)) };
+    const text = readFileSync(join(at, `packs/${name}.json`), "utf8"), raw = JSON.parse(text) as Record<string, any>, ours = fromTemplate(`packs/${name}.json`, Buffer.from(text));
+    const says = (t: string) => !ours && tells(t.replace(/[_-]+/g, " "), notes);
+    const untold = new Set(Object.keys(raw.types ?? {}).filter(says));
+    const types = Object.fromEntries(Object.entries((raw.types ?? {}) as Record<string, any>).filter(([t]) => !untold.has(t)).map(([t, d]) => [t, { ...(typeof d?.label === "string" && !says(d.label) ? { label: d.label } : {}), ...(d?.store === "private" ? { store: "private" } : {}),
+      fields: Object.fromEntries(Object.entries((d?.fields ?? {}) as Record<string, any>).filter(([k]) => !says(k)).map(([k, x]) => [k, { type: ["number", "boolean"].includes(x?.type) ? x.type : "string", ...(x?.private ? { private: true } : {}) }])) }]));
+    return { name, untold: (t) => untold.has(String(t)), data: ours ? raw : { name, ...(raw.intake === "item" ? { intake: "item" } : {}), types }, open: (t) => new Set(Object.entries((types[String(t)]?.fields ?? {}) as Record<string, { private?: boolean }>).filter(([, d]) => !d.private).map(([k]) => k)) };
   } catch { return undefined; }
 }
 /** One of the program's own files, with only what it keeps there. Undefined for one that no copy holds: a proposal, which quotes and proposes words, or the vault's. */
@@ -210,7 +216,7 @@ function ownShape(f: string, x: unknown, pack: PackIn | undefined): unknown {
   return undefined;
 }
 /** The museum's tools and settings, all of which this program ships: a copy has them as shipped, since what the owner changed there can't be told from the rest. */
-const TOOLS = /^(?:scripts\/|packs\/|\.github\/|\.gitignore$|README\.md$|(?:package|vercel)\.json$|public\/|src\/cms\/|media\/)/;
+const TOOLS = /^(?:.+\/\.gitkeep$|scripts\/|packs\/|\.github\/|\.gitignore$|README\.md$|(?:package|vercel)\.json$|public\/|src\/cms\/|media\/)/;
 /** This program's own copy of one of those, put in its place. False if it ships none. */
 function shipped(at: string, to: string): boolean {
   const from = join(STRUCTURE, to === ".gitignore" ? "gitignore" : to);
@@ -278,14 +284,19 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     // A shown record whose title, text or public details name one that isn't shown stays out whole, with all that rests on it, as on the site.
     const all = rows("src/model/records"), { idx: notes } = heldBack(all.map((x) => x.r), committedIdx);
     for (const { f, r } of all) if (!hidden.has(String(r.id)) && !wordsCleared("record", r, notes)) hidden.add(String(r.id)), w.heldBack.push(f);
-    // Words a machine read off a photograph aren't published, but they are in the record; and a file that is neither
-    // a photograph that can be reduced to its picture nor text that reads clean doesn't go, so a record that had nothing else doesn't either.
+    // Words a machine read off a photograph aren't published, so they don't go, nor does what quotes them. Neither does a file that is no
+    // photograph that can be reduced to its picture and no text that reads clean. A record that had nothing else doesn't go either.
+    const pack = packIn(at, notes);
     for (const { f, r } of all) if (!hidden.has(String(r.id))) {
-      const passages = Array.isArray(r.passages) ? (r.passages as { machine_read?: unknown; text?: unknown }[]) : [];
+      const passages = Array.isArray(r.passages) ? (r.passages as ({ id?: unknown; machine_read?: unknown } | null)[]) : [], typed = passages.filter((p) => !p?.machine_read);
       const files = Array.isArray(r.media) ? r.media.map(String) : [], fit = files.filter((m) => goes(at, m, notes));
-      if (passages.some((p) => p?.machine_read && typeof p.text === "string" && overlaps(p.text, notes)) || (files.length && !fit.length && !passages.length)) hidden.add(String(r.id)), w.heldBack.push(f);
-      else if (fit.length !== files.length) put(f, (r.media = fit, r));
+      if (((files.length || passages.length) && !fit.length && !typed.length) || pack?.untold(r.subtype)) { hidden.add(String(r.id)), w.heldBack.push(f); continue; }
+      for (const p of passages) if (p?.machine_read) hidden.add(`${String(r.id)}#${String(p.id)}`);
+      if (fit.length !== files.length) r.media = fit;
+      if (typed.length !== passages.length) r.passages = typed;
+      if (fit.length !== files.length || typed.length !== passages.length) put(f, r);
     }
+    for (const { f, r } of all) if (r.follows && hidden.has(`${String(r.found_in)}#${String(r.follows)}`)) { delete r.follows; put(f, r); }
     // What points at a record that was never given goes as what points at a retired one does (Duet's V2 of #134).
     const listed = (rel: string) => { try { const x = JSON.parse(readFileSync(join(at, rel), "utf8")) as unknown; return Array.isArray(x) ? (x as Record<string, unknown>[]) : []; } catch { return []; } };
     const pointed: [Gated, Record<string, unknown>[]][] = [["record", all.map((x) => x.r)], ["entity", rows("src/model/entities").map((x) => x.r)], ["question", rows("src/model/questions").map((x) => x.r)], ["bothstand", rows("src/model/both-stand").map((x) => x.r)], ["evidence", listed("src/model/evidence.json")], ["link", listed("src/model/links.json")]];
@@ -344,7 +355,6 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     // Only what is approved goes in (Andrew's precautions sheet, 2026-12-30): the rows a visitor may see, with the fields the program knows; the
     // photographs they name, as pictures and nothing else; the owner's pages in public/ that read clean; and this program's own tools and books.
     // Whatever else is in the folder, of any kind or name, stays out unread. (It used to be the other way round, and there was always one more kind.)
-    const pack = packIn(at);
     const named = new Set(rows("src/model/records").flatMap(({ r }) => mediaOf(r)));
     const big: string[] = [];
     for (const f of walk(at)) {
@@ -355,7 +365,6 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
         else put(f, own);
         continue;
       }
-      if (/(?:^|\/)\.gitkeep$/.test(f) && !lstatSync(file).size) continue;
       const name = f.split("/").pop()!;
       if (UPLOADED.test(f) && named.has(name)) {
         const photo = pictureIn(file);
@@ -364,7 +373,7 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
       }
       if (!f.startsWith("public/") || GENERATED.test(f)) { drop(); continue; }
       if (fromTemplate(f, readFileSync(file))) continue; // the program's own file, unchanged, is clean: nothing in it is the owner's (Andrew, 2026-12-21)
-      if (overlaps(f.slice("public/".length).replace(/\.[a-z0-9]{1,5}$/i, "").replace(/[/_%]+/g, " "), notes)) { drop(); continue; }
+      if (tells(f.slice("public/".length).replace(/\.[a-z0-9]{1,5}$/i, "").replace(/[/_%]+/g, " "), notes)) { drop(); continue; }
       const is = scanMuseumFile(at, f, notes);
       if (is === "unchecked" && !PICTURE.test(f)) { big.push(f); continue; }
       const photo = PICTURE.test(f) ? pictureIn(file) : undefined;
@@ -374,6 +383,8 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     if (big.length) throw new Unchecked(big);
     for (const f of walk(STRUCTURE).map(outPath)) if (TOOLS.test(f) && !existsSync(join(at, f))) shipped(at, f);
     if (pack) put(`packs/${pack.name}.json`, pack.data);
+    // A folder left with nothing in it still has a name.
+    for (const d of folders(at)) if (!readdirSync(join(at, d)).length) rmdirSync(join(at, d));
     if (hidden.size) {
       const shown = shownWords(at);
       for (const f of walk(at).filter((p) => p.endsWith(".json"))) {
@@ -447,7 +458,8 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
         // no counters to adjust
       }
     }
-    return execFileSync("tar", ["-czf", "-", "-C", at, "."], { maxBuffer: 1 << 30 });
+    // Without the names of the account and its group on this computer, which tar writes beside every file.
+    return execFileSync("tar", ["--numeric-owner", "-czf", "-", "-C", at, "."], { maxBuffer: 1 << 30 });
   } finally {
     rmSync(at, { recursive: true, force: true });
   }

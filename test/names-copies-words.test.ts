@@ -1,9 +1,9 @@
 /** What a second audit of the private-sums work found: everyday words held as names, files a shareable copy passed on unread, and private sums in a shown record's own words. Data: SYNTHETIC. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { crc32, deflateSync, gzipSync } from "node:zlib";
+import { crc32, deflateSync, gunzipSync, gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { onlyPicture } from "../src/media.ts";
@@ -92,7 +92,7 @@ describe("a shareable copy", () => {
   const files: Record<string, unknown> = {
     "scripts/notes.md": T, ".notes.md": T, ".github/ABOUT.md": T, "packs/my-notes.json": { x: T }, "docs/appraisal.pdf": `%PDF-1.4\n${T}`, "media/uploads/notes.jpg": Buffer.concat([jpg.subarray(0, 3), Buffer.from(T)]),
     "package.json": { ...pkg, description: T }, "vercel.json": { x: T }, "src/data/corrections/c-0001.json": { id: "c-0001", kind: "text", target: "r-0001", proposed_text: T, cites: [], reason: "", status: "proposed" },
-    "src/data/triage.json": { schema: 1, cutoffs: { stage: 1, review: 2, reshoot: 3 }, log: [], note: T }, "src/model/sealed-kept.json": [T], "meta/sequences.json": { ...seq, note: T }, "public/data/museum.json": { x: T }, [`docs/${SERIAL}-appraisal.txt`]: "x", [`public/${SERIAL}/page.html`]: "x",
+    "src/data/triage.json": { schema: 1, cutoffs: { stage: 1, review: 2, reshoot: 3 }, log: [], note: T }, "src/model/sealed-kept.json": [T], "meta/sequences.json": { ...seq, note: T }, "public/data/museum.json": { x: T }, [`docs/${SERIAL}-appraisal.txt`]: "x", [`public/${SERIAL}/page.html`]: "x", [`docs/${SERIAL}/.gitkeep`]: "", [`media/${SERIAL}/.gitkeep`]: "",
     // Packed, so nobody can read the words in them without opening them: never in a copy, wherever they are.
     ...Object.fromEntries(["docs", "public", "media/uploads"].flatMap((d) => [[`${d}/packed.pdf`, Buffer.concat([Buffer.from("%PDF-1.4\n"), deflateSync(T)])], [`${d}/packed.docx`, gzipSync(T)], [`${d}/packed.tar.gz`, gzipSync(T)], [`${d}/packed.html`, gzipSync(T)], [`${d}/packed.gif`, Buffer.concat([Buffer.from("GIF89a\0"), deflateSync(T)])]])),
   };
@@ -104,8 +104,8 @@ describe("a shareable copy", () => {
   const copy = (k?: Buffer) => {
     const at = mkdtempSync(join(tmpdir(), "copy-"));
     execFileSync("tar", ["-xzf", "-", "-C", at], { input: shareableArchive(dir, (into) => { execFileSync("sh", ["-c", `git archive HEAD | tar -x -C "${into}"`], { cwd: dir }); }, k) });
-    const list = execFileSync("sh", ["-c", "find . -type f"], { cwd: at, encoding: "utf8" }).trim().split("\n").map((f) => f.slice(2));
-    return { at, list, hits: list.filter((f) => f.includes(SERIAL) || readFileSync(join(at, f), "latin1").includes(SERIAL)) };
+    const list = execFileSync("sh", ["-c", "find . -mindepth 1"], { cwd: at, encoding: "utf8" }).trim().split("\n").map((f) => f.slice(2));
+    return { at, list, hits: list.filter((f) => f.includes(SERIAL) || (lstatSync(join(at, f)).isFile() && readFileSync(join(at, f), "latin1").includes(SERIAL))) };
   };
   it("attack: every kind of file; control: the photographs and the tools stay, and still work", () => {
     const { at, list, hits } = copy(key);
@@ -117,6 +117,31 @@ describe("a shareable copy", () => {
     assert.ok(!("shelf_mark" in kept) && kept.title === "A slab", "a field the program doesn't know stays behind");
     assert.equal(run(at, "scripts/check-model.ts").code, 0, run(at, "scripts/check-model.ts").out);
     assert.equal(run(at, "scripts/build-public.ts").code, 0, run(at, "scripts/build-public.ts").out);
+  });
+  it("attack: words a machine read off a photograph, and what quotes them; a pack of the owner's own that says something private; the account's name in the archive", () => {
+    const at = freshMuseum("copy-machine-words"), READ = "WHISPERED ON THE LABEL";
+    const own = { name: "mine", types: { slab: { label: `Slab ${SERIAL}`, fields: { grade: { type: "string" }, [`lot_${SERIAL}`]: { type: "string" } } }, [`from-${SERIAL}`]: { fields: {} } } };
+    put(at, "packs/mine.json", own);
+    const museum = JSON.parse(readFileSync(join(at, "src/model/museum.json"), "utf8")); put(at, "src/model/museum.json", { ...museum, pack: "mine" });
+    const passages = [{ id: "p1", text: "Typed by hand." }, { id: "p2", text: READ, machine_read: true }];
+    put(at, "src/model/records/r-0001.json", { id: "r-0001", ...shown, held: true, subtype: "slab", fields: { grade: "Fine" }, passages });
+    put(at, "src/model/records/r-0002.json", { id: "r-0002", ...shown, held: true, passages: [passages[1]] });
+    put(at, "src/model/records/r-0003.json", { id: "r-0003", ...shown, subtype: `from-${SERIAL}` });
+    put(at, "src/model/records/r-0004.json", { id: "r-0004", ...shown, status: "not-held", kind: "image", found_in: "r-0001", follows: "p2" });
+    const ev = { record: "r-0004", type: "supports", curator: "t", date: "2026-12-15" };
+    put(at, "src/model/evidence.json", [{ ...ev, id: "ev-001", claim: { span: "r-0001#p2", quote: "WHISPERED" } }, { ...ev, id: "ev-002", claim: { span: "r-0001#p1", quote: "Typed" } }]);
+    for (const a of [["init", "-q"], ["add", "-A", "-f"], ["commit", "-qm", "x"]]) execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: at });
+    mkdirSync(join(at, "private/register"), { recursive: true });
+    const made = createVault(at, OWNER);
+    writeRegister(at, made.key, "r-0004", { ...emptyRegister(), fields: { cert_number: SERIAL } });
+    const tar = shareableArchive(at, (into) => { execFileSync("sh", ["-c", `git archive HEAD | tar -x -C "${into}"`], { cwd: at }); }, made.key);
+    const out = mkdtempSync(join(tmpdir(), "copy-")); execFileSync("tar", ["-xzf", "-", "-C", out], { input: tar });
+    const raw = gunzipSync(tar).toString("latin1");
+    for (const w of [SERIAL, "WHISPERED", "records/r-0002.json", "records/r-0003.json", '"r-0002', '"r-0003', '"ev-001"']) assert.ok(!raw.includes(w), w);
+    for (const w of ["Typed by hand.", "ev-002", '"grade": "Fine"', "r-0004"]) assert.ok(raw.includes(w), w);
+    for (let i = 0; i + 512 <= gunzipSync(tar).length && raw[i] !== "\0"; ) { assert.equal(raw.slice(i + 265, i + 329).replace(/\0/g, ""), "", raw.slice(i, i + 60)); i += 512 + Math.ceil(parseInt(raw.slice(i + 124, i + 135), 8) / 512) * 512; }
+    assert.equal(run(out, "scripts/check-model.ts").code, 0, run(out, "scripts/check-model.ts").out);
+    assert.equal(run(out, "scripts/build-public.ts").code, 0, run(out, "scripts/build-public.ts").out);
   });
   it("a photograph cleaned is the picture alone, and one that can't be followed to its end is refused", () => {
     const clean = onlyPicture(Buffer.concat([jpg, Buffer.from(T)]), "jpg")!;
