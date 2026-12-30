@@ -93,6 +93,7 @@ export function publicSlice(base: URL) {
       return f ? { ...r, fields: Object.fromEntries(Object.entries(f).filter(([k]) => !secret.has(k))) } : r;
     })
     .map((r) => (away(r.found_in) ? { ...r, found_in: undefined } : r))
+    .map((r) => (r.found_in && r.follows && worth.gone(`${String(r.found_in)}#${String(r.follows)}`) ? { ...r, follows: undefined } : r))
     .map((r) => lessSources(r, notes))
     .map((r) => lessWorth(r).row);
   // MW-OVS-011: an alias source names the record that spells the alias; a name only a hidden record holds goes with it.
@@ -107,7 +108,7 @@ export function publicSlice(base: URL) {
         }
       : {};
   const shownText = new Map(records.map((r) => [String(r.id), wordsOf(r)]));
-  const entities = allEntities.filter((e) => wordsCleared("entity", e, notes)).map(({ note_override: _o, ...e }): Row => e).flatMap((e) => {
+  const entities = allEntities.filter((e) => wordsCleared("entity", e, notes)).flatMap((e): Row[] => { const x = worth.named(e); return x ? [x] : []; }).map(({ note_override: _o, ...e }): Row => e).flatMap((e) => {
     const anchors = (e.anchors as string[] | undefined) ?? [];
     const kept = anchors.filter((a) => !away(a));
     if (anchors.length && !kept.length) return [];
@@ -142,14 +143,15 @@ export function publicSlice(base: URL) {
     .filter((l) => !away(l.from) && !away(l.to) && !worth.tells(l) && wordsCleared("link", l, notes))
     .map(({ note_override: _o, ...l }): Row => l)
     .map((l) => (Array.isArray(l.cites) && (l.cites as unknown[]).some(cites) ? { ...l, cites: (l.cites as unknown[]).filter((c) => !cites(c)) } : l));
+  const leftOut = new Set(((allEvidence as Row[] | null) ?? []).map((e) => String(e.id)).filter((id) => !evidence.some((e) => String(e.id) === id)));
   // A question whose words mention something kept private goes, unless the owner published it anyway (gated the same way as notes).
   const asked = questions.filter((q) => cleared("question", q) && !worth.tells(q)).map(({ note_override: _o, ...q }) => q).map((q) => ({
     ...q,
     ...(Array.isArray(q.last_known_source) ? { last_known_source: (q.last_known_source as string[]).filter((x) => !away(x)) } : {}),
-    ...(Array.isArray(q.evidence) ? { evidence: (q.evidence as string[]).filter((x) => !out(x)) } : {}),
+    ...(Array.isArray(q.evidence) ? { evidence: (q.evidence as string[]).filter((x) => !out(x) && !leftOut.has(x)) } : {}),
   }));
   // An entity's note that mentions something kept private is left out (the owner's override is for a record's notes, as ruled).
-  const entityNotes = (e: Row): Row => (Array.isArray(e.notes) ? { ...e, notes: (e.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, notes)) && !worth.tells([n, e.anchors])) } : e);
+  const entityNotes = (e: Row): Row => (Array.isArray(e.notes) ? { ...e, notes: (e.notes as { note?: unknown }[]).filter((n) => !(typeof n?.note === "string" && overlaps(n.note, notes))) } : e);
   // The museum's own details, less any that name such an ID, unless the owner published them anyway.
   const { note_override: _m, ...about } = (museum ?? {}) as Row;
   const own = museum && !wordsCleared("museum", museum as Row, notes) ? lessNamed(about, notes) : museum ? about : museum;

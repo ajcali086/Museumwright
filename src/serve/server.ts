@@ -394,6 +394,17 @@ export function createMuseumServer(opts: ServeOptions) {
     });
   }
 
+  /** What "Show it, no values" would leave out of each record, worked out again only when the record changes: a refresh asks for them all. */
+  const noValuesSeen = new Map<string, { is: string; said: { noValues: string[]; noValuesTitle?: unknown } }>();
+  function noValuesOf(r: { id: string }) {
+    const is = JSON.stringify(r), was = noValuesSeen.get(r.id);
+    if (was?.is === is) return was.said;
+    const x = lessWorth<Record<string, unknown>>({ ...r, visibility: "public-no-value" });
+    const said = { noValues: x.left, ...(x.left.includes("title") ? { noValuesTitle: x.row.title } : {}) };
+    noValuesSeen.set(r.id, { is, said });
+    return said;
+  }
+
   function state(who: string, keyed = true, limited = false, seesPrivate = true, phone = false, own: Set<string> = new Set(), key?: Buffer) {
     if (!isMuseum(dir)) return { who, museum: null, path: dir };
     const full = readMuseum(dir);
@@ -509,7 +520,7 @@ export function createMuseumServer(opts: ServeOptions) {
         .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || ((b as { rank?: number }).rank ?? 0) - ((a as { rank?: number }).rank ?? 0) || a.id.localeCompare(b.id, "en", { numeric: true })),
       collector: museumIntake(dir) === "item",
       triage: { ...cutoffsOf(dir), changes: readTriage(dir).log.length },
-      records: m.records.map((r) => ({ ...r, ...((x) => ({ noValues: x.left, ...(x.left.includes("title") ? { noValuesTitle: x.row.title } : {}) }))(lessWorth<Record<string, unknown>>({ ...(r as unknown as Record<string, unknown>), visibility: "public-no-value" })), ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, "").replace(/^media\/uploads\//, "images/uploads/"))) })),
+      records: m.records.map((r) => ({ ...r, ...noValuesOf(r), ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, "").replace(/^media\/uploads\//, "images/uploads/"))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,

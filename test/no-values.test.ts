@@ -23,10 +23,24 @@ describe("what says what a thing is worth", () => {
     for (const t of ["1952 Topps #311", "Mickey Mantle, New York Yankees", "Bought in 1991 from a dealer in Ohio", "A gift from my uncle", "14k gold ring", "Scanned at 600 dpi", "Number 48 of the set", "Wins 20 games for the Yankees", "Grand Canyon, 1933", "She went to school in 1920", "Two boys on a porch"])
       assert.ok(!tellsWorth(t), t);
   });
+  it("attack: everyday wording, grades either way round, and file names with any sign in them (Duet's V2 of #136)", () => {
+    for (const t of ["graded 8 by PSA", "Came back an 8 from the graders", "an eight from PSA", "Gem Mint 10", "graded 10", "grade: 9", "Beckett 9.5", "PCGS MS65", "NGC MS 63", "ANACS 40", "picked up for 40", "it fetched 900 at auction", "cost me a grand", "two grand", "got it at 40", "brought 900", "PSA <b>8</b>", "\u0420SA 8", "beckett-9.jpg", "gem-mint-10.jpg", "graded10.jpg", "pcgs-ms65.jpg", "ngc_ms63.jpg", "sold-for-900.jpg", "fetched900.jpg", "SoldFor900.jpg", "psa.7.jpg", "psa(7).jpg", "psa+7.jpg", "psa=7.jpg", "psa~7.jpg", "PSA%5F7.jpg", "psa%2E7.jpg", "PSA%255F7.jpg", "PSA came back with a 7", "BGS Black Label 10", "sealed in a 9 holder", "a gem ten", "asked 40 for it", "spent 900 on it", "set me back 900", "shelled out 900", "five figures", "comped at 900", "2.5M sale"]) assert.ok(tellsWorth(t), t);
+    for (const t of ["A grand piano in the parlor", "Brought back from France in 1944", "Made in 1931", "Listed in the 1920 census", "Their house at 12 Main Street", "Hit 60 home runs", "photo_1952_porch.jpg", "IMG_2041.jpg", "Player: Willie Mays, card 261", "Received in 1944", "He dropped 2 passes", "Upgraded in 1990", "It took 3 days", "5 figures in the photograph"]) assert.ok(!tellsWorth(t), t);
+    const left = (caption: string) => lessWorth({ id: "r-0001", kind: "object", visibility: "public-no-value", title: "x", caption, fields: { grader: "PSA", grade: "8", condition_note: "Light crease top left" } }).left.includes("caption");
+    for (const t of ["Came back an 8", "It got an eight", "8, says PSA", "A light crease on the top left corner"]) assert.ok(left(t), t);
+    for (const t of ["8 players on the field", "Top row, left to right", "Card 8 of the set"]) assert.ok(!left(t), t);
+    const named = lessWorth({ id: "r-0001", kind: "object", visibility: "public-no-value", title: "x", fields: { "PSA 8": "yes", paid_usd: 500, card_number: 311 } });
+    assert.deepEqual(named.row.fields, { card_number: 311 });
+    assert.ok(lessWorth({ id: "r-0001", kind: "object", visibility: "public-no-value", title: "x", fields: { grading: { by: "PSA", num: 8 } } }).left.includes("fields.grading"), "written in parts");
+    assert.ok(lessWorth({ id: "r-0001", kind: "object", visibility: "public-no-value", title: "x", caption: "came back eight and a half", fields: { grade: "8.5" } }).left.includes("caption"), "a half");
+    const at = performance.now();
+    for (const u of ["sold for ", "psa gem ", "9 a ", "graded a ", "<", "%25"]) tellsWorth(u.repeat(200_000 / u.length));
+    assert.ok(performance.now() - at < 10_000, "seconds, not minutes");
+  });
   it("its own grade and condition note are found in its other words; a title that tells is replaced; nothing is taken from any other record", () => {
     const r = { id: "r-abcd2345", kind: "object", subtype: "card", title: "Mantle, Beckett 9", caption: "Soft corners all round", credit: "", notes: [{ date: "2026-01-01", note: "Beckett: 9" }, { date: "2026-01-01", note: "From the attic." }], fields: { player: "M. Mantle", grader: "Beckett", grade: "9", condition_note: "soft corners" }, source: { file: "a.jpg", url: "https://example.org/sold-for-90", input_hash: "48000" } };
     const { row, left } = lessWorth({ ...r, visibility: "public-no-value" });
-    assert.deepEqual([...left].sort(), ["caption", "fields.condition_note", "fields.grade", "fields.grader", "notes", "title"]);
+    assert.deepEqual([...left].sort(), ["caption", "fields.condition_note", "fields.grade", "fields.grader", "notes", "source.url", "title"]);
     assert.deepEqual([row.title, row.caption, row.fields, row.notes], ["Card", "", { player: "M. Mantle" }, [r.notes[1]]]);
     const named = lessWorth({ ...r, visibility: "public-no-value", source: { file: "beckett-9.jpg" }, media: ["media/uploads/Beckett_9.jpg", "media/uploads/r-abcd2345-2.jpg", "media/uploads/porch.jpg"] });
     assert.deepEqual([named.row.source, named.row.media], [{}, ["media/uploads/r-abcd2345-2.jpg", "media/uploads/porch.jpg"]]);
@@ -36,7 +50,7 @@ describe("what says what a thing is worth", () => {
 
 describe("a museum with one item shown and one shown with no values", () => {
   let dir: string, b: Box, c: ReturnType<typeof client>;
-  const SECRET = /ZQGRADER|ZQCOND|61\.5|9,123|8,234|7,345|6,456|5,567|4,678|3,789/;
+  const SECRET = /ZQGRADER|ZQCOND|61\.5|9,123|8,234|7,345|6,456|5,567|4,678|4,679|2,789|3,789|PSA 8/;
   const slice = () => { const r = run(dir, "scripts/build-public.ts"); assert.equal(r.code, 0, r.out); return ["data/museum.json", "data/cite.json", "archive.html"].map((f) => readFileSync(join(dir, "public", f), "utf8")).join("\n"); };
   const set = (visibility: string) => { for (const id of ["r-abcd2345", "r-abcd2346"]) write(dir, `src/model/records/${id}.json`, { ...JSON.parse(readFileSync(join(dir, `src/model/records/${id}.json`), "utf8")), visibility }); };
 
@@ -49,7 +63,7 @@ describe("a museum with one item shown and one shown with no values", () => {
     writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), pack: "collector", media_policy: "strip" }, null, 2) + "\n");
     const base = { rights_holder: "unknown", held: true, status: "verified", credit: "" };
     write(dir, "src/model/records/r-abcd2345.json", { ...base, held: false, status: "not-held", id: "r-abcd2345", kind: "object", subtype: "card", title: "A card", caption: "Paid $9,123", visibility: "public-no-value", fields: { player: "Shown Player", grader: "ZQGRADER", grade: "61.5", condition_note: "ZQCOND" }, notes: [{ date: "2026-01-01", note: "Worth 8,234 now." }, { date: "2026-01-01", note: "Found in the attic." }] });
-    write(dir, "src/model/records/r-abcd2346.json", { ...base, id: "r-abcd2346", kind: "document", title: "A bill", visibility: "public-no-value", passages: [{ id: "p1", text: "Total paid 7,345 in all." }, { id: "p2", text: "Delivered on a Tuesday." }] });
+    write(dir, "src/model/records/r-abcd2346.json", { ...base, id: "r-abcd2346", kind: "document", title: "A bill", visibility: "public-no-value", passages: [{ id: "p1", text: "Total paid 7,345 in all." }, { id: "p2", text: "Delivered on a Tuesday." }, { id: "p3", text: "Mr PSA 8 signed for it." }] });
     write(dir, "src/model/records/r-abcd2347.json", { ...base, id: "r-abcd2347", kind: "document", title: "A letter", visibility: "public", passages: [{ id: "p1", text: "The other letter cost $5." }] });
     const ev = { record: "r-abcd2347", type: "supports", curator: "t", date: "2026-12-15" };
     write(dir, "src/model/evidence.json", [
@@ -58,7 +72,8 @@ describe("a museum with one item shown and one shown with no values", () => {
       { ...ev, id: "ev-003", claim: { span: "r-abcd2346#p2", quote: "Delivered" }, note: "Sold for 6,456." },
     ]);
     write(dir, "src/model/both-stand/which.json", { id: "which", title: "Was it $5,567", claim_a: { span: "r-abcd2346#p2", quote: "Tuesday" }, claim_b: { span: "r-abcd2347#p1", quote: "letter" }, status: "standing", opened_by: "t", opened_on: "2026-12-15", released: true });
-    write(dir, "src/model/entities/a-shop.json", { id: "0a1b2c3d", slug: "a-shop", kind: "place", label: "Delivered", aliases: [], anchors: ["r-abcd2346"], notes: [{ date: "2026-01-01", note: "Charged me $4,678." }] });
+    write(dir, "src/model/entities/a-shop.json", { id: "0a1b2c3d", slug: "a-shop", kind: "place", label: "Delivered", anchors: ["r-abcd2346"], aliases: ["The $4,679 shop"], description: "His PSA 8 rookie sold for 2,789 dollars", notes: [{ date: "2026-01-01", note: "Charged me $4,678." }] });
+    write(dir, "src/model/entities/a-grade.json", { id: "0a1b2c3e", slug: "a-grade", kind: "person", label: "Mr PSA 8", aliases: [], anchors: ["r-abcd2346"] });
     write(dir, "src/data/corrections/c-0001.json", { id: "c-0001", target: "r-abcd2346#p2", kind: "name", proposed_text: "Tuesday", reason: "Sold for 3,789", proposed_by: "machine", date: "2026-12-16", status: "proposed" });
     git(dir, "init", "-q"); git(dir, "add", "-A"); git(dir, "commit", "-qm", "fixture");
     b = await box(dir, tmp("no-values-state"));

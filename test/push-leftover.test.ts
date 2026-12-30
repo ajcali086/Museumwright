@@ -45,12 +45,13 @@ async function open(p: Place) {
   return { c, url, code, o: client(url) };
 }
 const kill = async (c: ChildProcess, sig: NodeJS.Signals = "SIGKILL") => { const gone = new Promise((ok) => c.once("exit", ok)); c.kill(sig); await gone; };
-/** Waits for the private record to be on disk, unpacked, anywhere outside the museum. */
+const there = (f: string) => { try { return readFileSync(f, "latin1").includes(WORDS); } catch { return false; } };
+/** Waits for the private record to be on disk, unpacked and with its words in it (git makes the file first, then writes it), anywhere outside the museum. */
 async function unpacked(p: Place, over: () => boolean) {
   const roots = [p.temp, join(p.state, "checking")];
   for (;;) {
     for (const r of [...roots, ...(existsSync(join(p.home, "museumwright")) ? readdirSync(join(p.home, "museumwright")).map((d) => join(p.home, "museumwright", d, "checking")) : [])])
-      if (existsSync(r)) for (const f of readdirSync(r)) if (f.startsWith("mw-push-") && existsSync(join(r, f, "museum", HIDDEN))) return join(r, f);
+      if (existsSync(r)) for (const f of readdirSync(r)) if (f.startsWith("mw-push-") && there(join(r, f, "museum", HIDDEN))) return join(r, f);
     assert.ok(!over(), "the check ended before it could be killed: nothing proven");
     await sleep(1);
   }
