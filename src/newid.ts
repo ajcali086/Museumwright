@@ -5,7 +5,8 @@
  * records are private. IDs already given (r-0001 and the like) are kept, so links, QR codes and history never break.
  *
  * Eight characters of Crockford's base32, lowercase (no i, l, o or u): about 1.1 × 10^12 of them. One made only of digits is drawn
- * again, so a new ID is never mistaken for a sequence number.
+ * again, so a new ID is never mistaken for a sequence number. So is one with an "r" and three digits in it ("ev-s26r2652"): the notes gate
+ * would read a record's ID there, and hold back whatever names it.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -16,7 +17,7 @@ const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 export function randomId(prefix: string, taken: Set<string>): string {
   for (;;) {
     const id = prefix + [...randomBytes(8)].map((b) => ALPHABET[b & 31]).join("");
-    if (!/^\d+$/.test(id.slice(prefix.length)) && !taken.has(id)) return taken.add(id), id;
+    if (!/^\d+$|r\d{3}/.test(id.slice(prefix.length)) && !taken.has(id)) return taken.add(id), id;
   }
 }
 

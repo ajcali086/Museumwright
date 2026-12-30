@@ -510,8 +510,10 @@ export function namesKept(raw: string, { ids: { whole, starts }, random, held }:
 }
 /** Plain letters, figures and signs with no "r" among them, and nothing that spells one: no ID can be in it. */
 const NO_R = /^[a-qs-zA-QS-Z0-9 .,:;'"()/_-]*$/;
+/** The random ID of an evidence link, a link or a proposal, and nothing else: an "r" and figures inside one are chance. Too short to hold a record's random ID. */
+const OTHERS_ID = /^(?:ev|ln|c)-(?!\d{8}$)[0-9a-hjkmnp-tv-z]{8}$/;
 function namesUnshown(raw: string, { shownIds: shown, random, held }: NoteIndex): boolean {
-  if (!shown || NO_R.test(raw)) return false;
+  if (!shown || NO_R.test(raw) || OTHERS_ID.test(raw)) return false;
   const forms = idForms(raw), shownAs = lessTags(raw);
   if (shownAs) for (const f of idForms(shownAs)) forms.add(f);
   if (namesRandom(forms, random) || (held && namesRandom(forms, held))) return true;

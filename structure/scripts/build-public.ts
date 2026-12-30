@@ -10,6 +10,7 @@ import { createCite, type Slice } from "./lib/cite.ts";
 import { namesKept } from "./lib/notescan.ts";
 import { noteGateIndex, publicSlice } from "./lib/public.ts";
 import { checkPublic, listedNames, oddFiles, publicFiles, sayRefused, sinceChecked } from "./lib/publicfiles.ts";
+import { asShipped } from "./lib/shipped.ts";
 
 const root = new URL("../", import.meta.url);
 const museum = fileURLToPath(root);
@@ -30,7 +31,7 @@ if (process.argv.includes("--deploy")) {
 
 // The notes gate (Andrew, 2026-12-21): a page put straight into public/ by hand is published as it is, so one that mentions something kept
 // private stops the build, named by the page, never by what it matched. The pages this build writes come from the slice, already gated.
-const checked = checkPublic(museum, noteGateIndex(root), "cleared", undefined, publicFiles(museum, "cleared"));
+const checked = checkPublic(museum, noteGateIndex(root), "cleared", asShipped, publicFiles(museum, "cleared"));
 {
   const held = checked.mentions;
   // Never passed over in silence: a file the gate can't read is named, and the site waits (Andrew, 2026-12-22).
