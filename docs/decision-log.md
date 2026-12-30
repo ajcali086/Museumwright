@@ -501,3 +501,7 @@ Verification scope: Linux harness only, built public output scanned for a plante
 ## 2026-12-30 (A copy taken without the passcode)
 
 - **It holds none of the owner's own pages or texts (Andrew, 2026-12-30: "yes, include the copy fix in the leak PR").** They can't be checked against what is sealed without the key, so they went out unchecked: a page that gave a sealed serial number was in an operator's copy. With the passcode, only the ones that give something away are left out, as before. Records, photographs, tools and settings are in both.
+
+## 2026-12-30 (#136 merged)
+
+- **Pull request 136 (the desk's privacy fixes) is merged (Andrew: "yes, merge #136 at f0afc90"),** after Duet's V2 pass on that version and 13 of 13 checks. Main is afd5991, the same files as the version tested. Duet's four small points (S3) wait until after 0.1.18.
