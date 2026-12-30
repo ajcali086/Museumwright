@@ -84,10 +84,11 @@ describe("notes gate: a private title or passage hidden by markup (MW-OVS-041)",
     for (const [name, text] of [
       ["a.html", `<!doctype html><title>The mill</title><style>a::before{content:"\\2192"}</style><p>The <b>Quill</b> and the <i>feather</i>: letters&nbsp;from L&eacute;on, caf&eacute; &amp; bar.</p><script>if (a<b && c>d) x("\\u00e9")</script>`],
       ["b.html", `<ul><li>The Quill<li>feather Letters</ul>`], ["c.html", `<p>The Quill</p><p>feather Letters</p>`], ["c2.html", `<div>The Quill</div>feather Letters`], ["c3.html", `The Quill<br>feather Letters`], ["c4.html", `<table><tr><td>The Quill<td>feather Letters</table>`], ["c5.html", `<table><tr><td>The Quill</td></tr><tr><td>feather Letters</td></tr></table>`], ["c6.html", `<dl><dt>The Quill<dd>feather Letters</dl>`], ["c7.html", `<section><h2>The Quill</h2>feather <div>Letters</div></section>`], ["c9.html", `<form><label>The mill <input value="Quill"></label><p><input placeholder="feather Letters"></p><img src="a.jpg" alt="The Quill"><p>Letters</form>`], ["c10.html", `<p>The <select><option>Quill<option>feather</select> Letters`], ["c8.html", `<select><option>The Quill<option>feather Letters</select>`], ["d.html", `<bdo dir="rtl">llim ehT</bdo> <a href="/a%20b.html">100% wool, 5 < 6 > 4</a>`],
-      ["e.html", `<p dir="rtl">${back(T)}</p>`], ["f.html", `<p>${back(T)}</p>`], ["g.svg", `<svg><path d="M0 0L10 10"/><text>Mill</text></svg>`], ["h.html", `<img src="data:image/png;base64,${b64(T)}">`],
+      ["e.html", `<p dir="rtl">${back(T)}</p>`], ["f.html", `<p>${back(T)}</p>`], ["g.svg", `<svg><path d="M0 0L10 10"/><text>Mill</text></svg>`], ["h.html", `<img src="data:image/png;base64,${b64("The mill by the river")}">`],
       ["i.html", `<iframe srcdoc="<p>The mill</p>"></iframe>`], ["j.txt", "a < b, &unknown; & so on \\ 50%"], ["k.html", ""],
     ] as const) assert.equal(scan(text, name), "clean", name);
   });
+  it("attack: a title inside a picture written into a page: passed over until Duet's V2 of #138", () => assert.equal(scan(`<img src="data:image/png;base64,${b64(T)}">`, "h.html"), "mentions"));
   it("a note's free text is shown as it was typed, so it is judged as before", () => assert.equal(overlaps("L&eacute;a Moreau", idx), false));
   it("attack: a huge file made to stall the gate is still judged, and soon", () => {
     const n = 1 << 20, hit = "The Quill<b></b>feather Letters";
