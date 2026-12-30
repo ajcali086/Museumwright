@@ -12,6 +12,7 @@ import { box, client, type Box } from "./admin/box.ts";
 import { describeBreaches } from "../src/notegate.ts";
 import { committedHidden, noteIndex, scanFile, wordsCleared, wordsPrint } from "../src/notescan.ts";
 import { pushBreaches } from "../src/pushcheck.ts";
+import { unlockOwner } from "../src/vault.ts";
 import { shareableArchive } from "../src/serve/shareable.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
 
@@ -134,7 +135,7 @@ describe("everything the site publishes", () => {
         assert.ok(st.status === 200 && t.includes("Shown 0001"), "control");
         assert.ok(!t.includes(MARK), `${who}: ${rel} ${path.join(".")}`);
       }
-      const tar = shareableArchive(dir, (to) => { execFileSync("cp", ["-r", ...["src", "meta", "packs", "scripts", "public"].map((x) => join(dir, x)), to]); });
+      const tar = shareableArchive(dir, (to) => { execFileSync("cp", ["-r", ...["src", "meta", "packs", "scripts", "public"].map((x) => join(dir, x)), to]); }, unlockOwner(dir, "owner passcode ok"));
       const into = tmp("public-words-copy"); writeFileSync(join(into, "c.tgz"), tar); mkdirSync(join(into, "x")); execFileSync("tar", ["-xzf", join(into, "c.tgz"), "-C", join(into, "x")]);
       const kept = readdirSync(join(into, "x"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".json")).map((f) => readFileSync(join(into, "x", f), "utf8")).join("\n");
       assert.ok(kept.includes("Shown 0001"), "control");
@@ -150,7 +151,7 @@ describe("everything the site publishes", () => {
   const surfaces = async (): Promise<[string, string][]> => {
     const out: [string, string][] = [["site", slice()]];
     for (const [who, st] of [["family", await fam.req("state")], ["phone", await o.req("state", undefined, { "x-test-away": "1" })]] as const) { const { check: _c, ...body } = st.body as Row; out.push([who, JSON.stringify(body)]); }
-    const tar = shareableArchive(dir, (to) => { execFileSync("cp", ["-r", ...["src", "meta", "packs", "scripts", "public"].map((x) => join(dir, x)), to]); });
+    const tar = shareableArchive(dir, (to) => { execFileSync("cp", ["-r", ...["src", "meta", "packs", "scripts", "public"].map((x) => join(dir, x)), to]); }, unlockOwner(dir, "owner passcode ok"));
     const into = tmp("public-words-all"); writeFileSync(join(into, "c.tgz"), tar); mkdirSync(join(into, "x")); execFileSync("tar", ["-xzf", join(into, "c.tgz"), "-C", join(into, "x")]);
     out.push(["copy", readdirSync(join(into, "x"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".json")).map((f) => readFileSync(join(into, "x", f), "utf8")).join("\n")]);
     for (const [who, t] of out) assert.ok(t.includes("Shown 0001"), `control: ${who}`);

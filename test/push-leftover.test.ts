@@ -79,7 +79,7 @@ describe("a push killed while it is being checked", () => {
     // while it is there, it goes into no backup and no copy to share
     const back = tmp("pl-desk-back"); restoreBackup(makeBackup(p.dir, unlockOwner(p.dir, PASS)), back, { passcode: PASS });
     assert.ok(!all(back).some((f) => f.includes("mw-push-")));
-    assert.ok(!execFileSync("tar", ["-tzf", "-"], { input: shareableArchive(p.dir, (into) => extractHead(p.dir, into), undefined, undefined, join(p.state, "copying")), encoding: "utf8" }).includes("mw-push-"));
+    assert.ok(!execFileSync("tar", ["-tzf", "-"], { input: shareableArchive(p.dir, (into) => extractHead(p.dir, into), undefined, undefined, join(p.state, "copying"), unlockOwner(p.dir, PASS)), encoding: "utf8" }).includes("mw-push-"));
 
     b = await open(p);
     assert.deepEqual(outside(p), [], "after the restart");

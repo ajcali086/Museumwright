@@ -58,7 +58,7 @@ import * as F from "../faces.ts";
 import { describeSealed, newEntryId, pairKey as pairKeyHeld, RANDOM_ID, toMove, routePairs, withPairKey, writeSealed } from "./sealedpairs.ts";
 import { planUploadsMove, uploadsNeedMoving } from "./uploadsmove.ts";
 import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidden, repoVisibility, withheldToSend } from "./withheld.ts";
-import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
+import { Locked, nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { clearUnfinished } from "../unfinished.ts";
 import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, WORDS_OVERRIDE_LABEL, WORDS_REFUSAL, overridden, wordsCleared, wordsPrint, wordsRefusal, lessNamed, lessSources, lessWorth, publicWords, NEVER, SOURCES, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
 import { committedIndex, describeBreaches, firstBytes, hiddenSignature, museumIndex, needKeyFile, sealedSignature, secretFields, Unreadable, UNREADABLE } from "../notegate.ts";
@@ -1562,9 +1562,10 @@ export function createMuseumServer(opts: ServeOptions) {
       // MW-OVS-016: a shareable copy also drops every row and file that quotes or names a held-back record, not just its own file.
       let copy: ReturnType<typeof G.archive>;
       try {
-        copy = shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into), desk.key(token), table(dir, hkey, { keepPrefix: true }), copyRoot) : G.archive(dir);
+        copy = shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into), desk.key(token), table(dir, hkey, { keepPrefix: true }), copyRoot, desk.key(token) ?? desk.unlockedKey()) : G.archive(dir);
       } catch (e) {
         if (e instanceof Unreadable) throw new DeskError(409, tier === "owner" && atLaptop(req, token, tier) ? e.message : UNREADABLE);
+        if (e instanceof Locked) throw new DeskError(423, tier === "owner" ? "A copy to share is checked against your private details first, and they are locked for this sign-in. Sign in with your passcode at the laptop, then try again." : "A copy has to be checked before it is made, and that needs the owner. Ask them to sign in at the laptop with their passcode, then try again.");
         if (!(e instanceof Unchecked)) throw e;
         // Only the owner is told which file: its name may say something too.
         throw new DeskError(409, tier === "owner" && e.links ? `${e.files.slice(0, 12).join(", ")} ${e.files.length === 1 ? "is a link" : "are links"} where the museum keeps its own files, so no copy was made. Put the real ${e.files.length === 1 ? "file or folder" : "files or folders"} there instead.` : tier === "owner" ? `${tooBig(e.files.slice(0, 12))}, so no copy was made. Make ${e.files.length === 1 ? "it" : "them"} smaller, or take ${e.files.length === 1 ? "it" : "them"} out of the museum.` : "No copy can be made just now. The owner has a file to see to first.");

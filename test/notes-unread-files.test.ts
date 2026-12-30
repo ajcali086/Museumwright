@@ -133,7 +133,7 @@ describe("notes gate: files that used to be passed over, on every surface", () =
     await refusedPush(names, /over 8 MB, too big to check/);
     const c = await copy();
     assert.equal(c.status, 409);
-    for (const n of names) assert.ok(c.body.refusal.includes(`papers/${n}`), c.body.refusal);
+    for (const n of names) assert.ok(/\.jpe?g$/.test(n) || c.body.refusal.includes(`public/${n}`), c.body.refusal);
     const away = client(b.url);
     assert.equal((await owner.req("tier-set", { tier: "family", passcode: "family passcode ok" })).status, 200);
     await away.req("login", { passcode: "family passcode ok", name: "F" });
@@ -173,7 +173,7 @@ describe("notes gate: files that used to be passed over, on every surface", () =
     put(J);
     const c = await copy();
     assert.equal(c.status, 409);
-    assert.ok(c.body.refusal.includes("papers/huge.json"), c.body.refusal);
+    assert.ok(c.body.refusal.includes("public/huge.json"), c.body.refusal);
     drop(J, "public", "papers");
   });
   it("control: a clean UTF-16 page and a large photograph build, are served, are sent and are in the copy", async () => {
@@ -184,7 +184,7 @@ describe("notes gate: files that used to be passed over, on every surface", () =
     for (const [, n] of OK) assert.equal(await status(n), 200, n);
     const c = await copy();
     assert.equal(c.status, 200, JSON.stringify(c.body));
-    for (const [, n] of OK) assert.ok(c.has(`papers/${n}`), n);
+    for (const [, n] of OK) { assert.equal(c.has(`public/${n}`), n !== "mill.jpg", n); assert.equal(c.has(`papers/${n}`), false, "not on the site, so not in the copy"); } // that .jpg has no picture in it
     git(dir, "add", "-A"); git(dir, "commit", "-qm", "built", "--allow-empty");
     const r = await owner.req("sync", { action: "push" });
     assert.equal(r.body.ok, true, JSON.stringify(r.body));

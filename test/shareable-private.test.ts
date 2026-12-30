@@ -76,7 +76,7 @@ describe("a copy the box was killed in the middle of", () => {
     assert.ok(seen.startsWith(work));
     assert.deepEqual(readdirSync(work), []);
     const src = readFileSync(new URL("../src/serve/server.ts", import.meta.url), "utf8");
-    assert.match(src, /shareableArchive\(dir, .*copyRoot\)/);
+    assert.match(src, /shareableArchive\(dir, .*copyRoot, /);
   });
   it("an older version's leftover in the temporary folder goes; a fresh one, a link and other files stay", () => {
     const temp = tmp("sp-temp"), own = tmp("sp-own");

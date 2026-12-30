@@ -7,6 +7,7 @@ import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 import { describeBreaches } from "../src/notegate.ts";
 import { pushBreaches } from "../src/pushcheck.ts";
+import { unlockOwner } from "../src/vault.ts";
 import { shareableArchive } from "../src/serve/shareable.ts";
 import { committedHidden, heldBack, noteIndex, notesPrint, recordCleared, scanFile, wordsPrint, WORDS_REFUSAL } from "../src/notescan.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
@@ -137,7 +138,7 @@ describe("the same on every surface", () => {
   it("attack: the shareable copy leaves it out, and what the one that names it says", () => {
     for (const [what, more] of ways) {
       write(rec("r-0003", more));
-      const into = tmp("words-copy"), tar = shareableArchive(dir, (to) => { execFileSync("cp", ["-r", ...["src", "meta", "packs", "scripts", "public"].map((x) => join(dir, x)), to]); });
+      const into = tmp("words-copy"), tar = shareableArchive(dir, (to) => { execFileSync("cp", ["-r", ...["src", "meta", "packs", "scripts", "public"].map((x) => join(dir, x)), to]); }, unlockOwner(dir, "owner passcode ok"));
       writeFileSync(join(into, "c.tgz"), tar);
       mkdirSync(join(into, "x")); execFileSync("tar", ["-xzf", join(into, "c.tgz"), "-C", join(into, "x")]);
       const recs = readdirSync(join(into, "x"), { recursive: true, encoding: "utf8" }).filter((f) => /src\/model\/.*\.json$/.test(f)).map((f) => readFileSync(join(into, "x", f), "utf8")).join("\n");

@@ -217,7 +217,7 @@ describe("notes S1: the desk, phones, the family and the shareable copy", () => 
     execFileSync("tar", ["-xzf", join(at, "x.tar.gz"), "-C", into]);
     carriesNothing("the shareable copy", allText(into));
     assert.equal(existsSync(join(into, "NOTES.md")), false, "the Markdown note naming the private record is left out");
-    assert.equal(existsSync(join(into, "TODO.md")), true, "a Markdown note that names nothing private stays");
+    assert.equal(existsSync(join(into, "TODO.md")), false, "nor any other note of the owner's: only what a visitor could see is in the copy (2026-12-30)");
     const named = `src/model/records/r-${(await handleIn(b, "r-0001")).slice(2)}.json`; // the copy renames every ID (Shuck, 2026-12-21)
     assert.ok(existsSync(join(into, named)), "the record stays, without its notes");
     assert.equal(read(into, named).notes, undefined);

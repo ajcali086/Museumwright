@@ -388,7 +388,7 @@ describe("beside Chief's re-V2 of #119: a private record filed, or listing its p
     save(dir);
     const tgz = shareableArchive(dir, (into) => extractHead(dir, into));
     const files = execFileSync("tar", ["-tzf", "-"], { input: tgz, encoding: "utf8" });
-    assert.ok(files.includes("uploads/mill.jpg") && !files.includes("uploads/scan"), files);
+    assert.ok(files.includes("src/model/museum.json") && !files.includes("uploads/scan"), files);
   });
 
   it("attack: a shown photograph with # in its name is looked at for a camera's data too", () => {

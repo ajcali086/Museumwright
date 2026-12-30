@@ -238,8 +238,8 @@ export const everyday = (w: string): boolean => { const x = w.toLowerCase().repl
 const distinctive = (w: string, raw: string) => !COMMON.has(w) && (w.length >= 4 || /\d/.test(w) || /\p{Lu}/u.test(raw));
 
 /** `shownIds`: every record visitors may see. `hiddenIds`: the ones there are and they may not. `goneIds`: the ones retired. */
-export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[]; goneIds?: string[]; secret?: Set<string>; /** Private numbers and sums, which no word of a shown row may give either. */ values?: string[] };
-export type NoteIndex = { values?: { numbers: Numbers; /** Those that say something without a word about money. */ plain: Numbers; /** Those a word like "paid" is enough for: any but a year. */ small: Numbers; sums: number[] }; titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; sums?: number[]; shownIds?: Set<string>; ids: Numbers; random: Set<string>; held?: Set<string>; secret?: Set<string> };
+export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[]; goneIds?: string[]; secret?: Set<string>; /** Private numbers and sums, which no word of a shown row may give either. */ values?: string[]; /** Names of people and places kept private, which no word of a shown row may give either. */ names?: string[] };
+export type NoteIndex = { values?: { numbers: Numbers; /** Those that say something without a word about money. */ plain: Numbers; /** Those a word like "paid" is enough for: any but a year. */ small: Numbers; sums: number[]; names: Numbers }; titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; sums?: number[]; shownIds?: Set<string>; ids: Numbers; random: Set<string>; held?: Set<string>; secret?: Set<string> };
 
 const M = 1_000_000_007, B = 131, W = 40;
 let BW = 1;
@@ -364,25 +364,26 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
   const kept = [...(hidden.hiddenIds ?? []), ...(hidden.goneIds ?? [])].map((x) => x.toLowerCase()).filter((x) => x && !shownIds?.has(x));
   const random = randomOf(kept);
   // Joined with a separator no normalized text holds, so a hash that hits is confirmed within one record's text.
-  return { titles, numbers: numbersOf([...titles, ...centless(hidden.titles)]), runs, hashes, chars: all.join("\u0000"), sums: sumsOf(hidden.titles), shownIds, ids: startsOf(kept.map(tightId)), random, secret: hidden.secret, ...(hidden.values?.length ? { values: valueIndex(hidden.values) } : {}) };
+  return { titles, numbers: numbersOf([...titles, ...centless(hidden.titles)]), runs, hashes, chars: all.join("\u0000"), sums: sumsOf(hidden.titles), shownIds, ids: startsOf(kept.map(tightId)), random, secret: hidden.secret, ...(hidden.values?.length || hidden.names?.length ? { values: valueIndex(hidden.values ?? [], hidden.names ?? []) } : {}) };
 }
 const PAID = /\b(?:paid|pay|bought|buy|cost|costs|price|priced|sold|sell|asking|asked|spent|worth|valued|value|offer|offered)\b/i;
 /** Private numbers and sums. A date alone, or a year, is in everybody's captions. */
-function valueIndex(values: string[]): NonNullable<NoteIndex["values"]> {
+function valueIndex(values: string[], names: string[]): NonNullable<NoteIndex["values"]> {
   const own = values.filter((v) => /\d/.test(v) && !/^\s*(?:1[5-9]|20)\d\d(?:[-/.]\d\d?){1,2}\s*$/.test(v));
   const numbers = numbersOf([...own, ...centless(own)].flatMap(readings).filter((t) => t.split(" ").length <= 6));
   const says = (x: string) => (x.replace(/\D/g, "").length >= 4 && !/^(?:1[5-9]|20)\d\d$/.test(x)) || (x.length >= 5 && /\D/.test(x));
-  return { numbers, plain: startsOf([...numbers.whole].filter(says)), small: startsOf([...numbers.whole].filter((x) => !/^(?:1[5-9]|20)\d\d$/.test(x))), sums: sumsOf(own) };
+  return { numbers, plain: startsOf([...numbers.whole].filter(says)), small: startsOf([...numbers.whole].filter((x) => !/^(?:1[5-9]|20)\d\d$/.test(x))), sums: sumsOf(own), names: startsOf(names.flatMap(readings).map((t) => t.replaceAll(" ", "")).filter((t) => t.length >= 3 && t.length <= 200)) };
 }
 /**
- * Do the words a shown row is published with give a private number or sum (Duet's V2 of #137)? A title or a caption is full of small numbers and
+ * Do the words a shown row is published with give a private number or sum, or name who an item came from or where it is kept (Duet's V2 of #137)? A title or a caption is full of small numbers and
  * years ("1975 Topps #75"), so one of fewer than four digits, or a year, counts only where the words speak of money.
  */
 export function givesValue(text: string, idx: NoteIndex): boolean {
   if (!idx.values || !/[\p{N}\p{L}]/u.test(text)) return false;
-  const { numbers, plain: plainly, small, sums } = idx.values;
-  if (!numbers.whole.size && !sums.length) return false;
+  const { numbers, plain: plainly, small, sums, names } = idx.values;
+  if (!numbers.whole.size && !sums.length && !names.whole.size) return false;
   const all = readings(text).map((t) => t.split(" "));
+  if (all.some((w) => numberIn(w, names))) return true;
   if (all.some((w) => numberIn(w, plainly))) return true;
   if (!saysSum(text)) return PAID.test(text) && all.some((w) => numberIn(w, small));
   return all.some((w) => numberIn(w, numbers) || sumIn(w, sums));
@@ -793,7 +794,7 @@ export function committedHidden(records: Record<string, unknown>[], opts: { both
 /** Two lists of hidden text as one. A record counts as shown only where every list that knows of records shows it. */
 export function joinHidden(...h: HiddenText[]): HiddenText {
   const known = h.flatMap((x) => (x.shownIds ? [new Set(x.shownIds)] : []));
-  return { titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts), shownIds: known.length ? [...known[0]].filter((id) => known.every((k) => k.has(id))) : undefined, hiddenIds: h.flatMap((x) => x.hiddenIds ?? []), goneIds: h.flatMap((x) => x.goneIds ?? []), secret: new Set(h.flatMap((x) => [...(x.secret ?? [])])), values: h.flatMap((x) => x.values ?? []) };
+  return { titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts), shownIds: known.length ? [...known[0]].filter((id) => known.every((k) => k.has(id))) : undefined, hiddenIds: h.flatMap((x) => x.hiddenIds ?? []), goneIds: h.flatMap((x) => x.goneIds ?? []), secret: new Set(h.flatMap((x) => [...(x.secret ?? [])])), values: h.flatMap((x) => x.values ?? []), names: h.flatMap((x) => x.names ?? []) };
 }
 
 /** A hand-written text file bigger than this isn't read: it is refused by name, never passed over. */
@@ -802,31 +803,6 @@ export const SCAN_LIMIT = 8 << 20;
 const MEDIA_NAME = /\.(?:jpe?g|png|gif|webp|avif|hei[cf]|bmp|tiff?|ico|mp[34]|m4[av]|mov|dng|cr[23]|nef|arw|psd|3gp|webm|mkv|avi|og[agv]|opus|flac|aac|wav|woff2?|ttf|otf|ttc|pdf|zip|gz|tgz|docx|xlsx|pptx|epub|odt|ods|wasm|glb)$/i;
 const MEDIA_START = /^(?:\xff\xd8\xff|\x89PNG|GIF8|RIFF|BM|II\*\0|MM\0\*|\0\0\x01\0|[^]{4}(?:ftyp|moov|mdat|wide|free|skip)|\x1a\x45\xdf\xa3|OggS|ID3|\xff[\xe0-\xff]|fLaC|8BPS|wOFF|wOF2|\0\x01\0\0|true|OTTO|ttcf|%PDF|PK\x03\x04|\x1f\x8b|\0asm|glTF)/;
 export const isMedia = (name: string, start: Uint8Array) => MEDIA_NAME.test(name) && MEDIA_START.test(Array.from(start.subarray(0, 12), (c) => String.fromCharCode(c)).join(""));
-
-/**
- * What can be read in a photograph, a film or another packed file as it lies there: words in its details, or put after its end (Duet's V2 of
- * #137). Chance gives a few short runs of letters, so only longer ones count.
- */
-export function wordsInside(b: Uint8Array): string {
-  const out: string[] = [], plain = (c: number) => c >= 0x20 && c <= 0x7e;
-  const text = new TextDecoder("latin1");
-  // Read by hand: a film is far longer than a pattern can be matched over.
-  for (let i = 0; i < b.length; ) {
-    if (!plain(b[i])) { i++; continue; }
-    let end = i + 1;
-    if (b[end] === 0) { // two bytes a letter
-      while (end + 1 < b.length && plain(b[end + 1]) && b[end + 2] === 0) end += 2;
-      if (end - i >= 15) out.push(text.decode(b.subarray(i, end)).replaceAll("\0", ""));
-    } else {
-      while (end < b.length && plain(b[end])) end++;
-      if (end - i >= 8) out.push(text.decode(b.subarray(i, end)));
-      if (b[end] === 0 && plain(b[end + 1] ?? 0) && b[end + 2] === 0) end--; // its last letter may begin wide ones
-      if (end === i) end++;
-    }
-    i = end;
-  }
-  return out.join("\n");
-}
 
 /**
  * The texts a file may be read as. Plain UTF-8 is one. A file with a zero byte, a UTF-16 mark at its start, or bytes that aren't UTF-8 is
