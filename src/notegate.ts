@@ -10,7 +10,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { join } from "node:path";
 import { readState } from "./faces.ts";
 import { STRUCTURE } from "./init.ts";
-import { committedHidden, hiddenEntry, joinHidden, noteIndex, heldBack, overlaps, recordCleared, rowCleared, wordsCleared, scanFile, SCAN_LIMIT, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
+import { committedHidden, everyday, hiddenEntry, joinHidden, noteIndex, heldBack, overlaps, recordCleared, rowCleared, wordsCleared, scanFile, SCAN_LIMIT, visitorHidden, recordTexts, type HiddenText, type NoteIndex } from "./notescan.ts";
 import { readOcr } from "./ocrstore.ts";
 import { packFor } from "./pack.ts";
 import { checkPublic, sayRefused } from "./publicfiles.ts";
@@ -67,7 +67,7 @@ function partyTitles(name: string, known: Set<string>): string[] {
   const words = name.match(/\p{L}[\p{L}'\u2019]*/gu) ?? [];
   if (!words.length || words.every((w) => known.has(w.toLowerCase()))) return [];
   const person = words.length <= 4 && !/\d/.test(name) && !words.some((w) => TRADE.has(w.toLowerCase()));
-  return [name, ...(person ? words.filter((w) => w.length >= 3 && /^\p{Lu}/u.test(w) && !known.has(w.toLowerCase())) : [])];
+  return [name, ...(person ? words.filter((w) => w.length >= 3 && /^\p{Lu}/u.test(w) && !everyday(w) && !known.has(w.toLowerCase())) : [])];
 }
 
 /** The pack's private fields, by name (their values count as hidden wherever they appear). */
@@ -89,6 +89,7 @@ export function sealedHidden(dir: string, key: Buffer | undefined): HiddenText {
   if (!key) return NONE;
   const titles: string[] = [];
   const texts: string[] = [];
+  const values: string[] = []; // the numbers and sums among them, which no title or caption may give either
   const bad: string[] = [];
   const known = knownNames(dir);
   for (const r of folder(dir, "src/model/records")) {
@@ -110,15 +111,15 @@ export function sealedHidden(dir: string, key: Buffer | undefined): HiddenText {
     if (id === "_locations") continue; // read just above
     try {
       const reg = readRegister(dir, key, id);
-      for (const v of Object.values(reg.fields ?? {})) if (typeof v === "string" || typeof v === "number") titles.push(String(v));
+      for (const v of Object.values(reg.fields ?? {})) if (typeof v === "string" || typeof v === "number") titles.push(String(v)), values.push(String(v));
       // What was paid and what it was worth, each time, and who it came from or went to.
-      for (const p of reg.provenance ?? []) { if (typeof p.price === "number") titles.push(String(p.price)); if (p.counterparty) titles.push(...partyTitles(p.counterparty, known)); }
-      for (const v of reg.values ?? []) if (typeof v.amount === "number") titles.push(String(v.amount));
+      for (const p of reg.provenance ?? []) { if (typeof p.price === "number") titles.push(String(p.price)), values.push(String(p.price)); if (p.counterparty) titles.push(...partyTitles(p.counterparty, known)); }
+      for (const v of reg.values ?? []) if (typeof v.amount === "number") titles.push(String(v.amount)), values.push(String(v.amount));
       texts.push(...recordTexts({ x: reg as unknown }));
     } catch { bad.push(`the private details of ${id}`); }
   }
   if (bad.length) throw new Unreadable(bad);
-  return { titles, texts };
+  return { titles, texts, values };
 }
 
 /** The IDs retired in this museum. Without the list nothing can be checked, so nothing passes. */

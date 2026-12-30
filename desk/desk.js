@@ -225,6 +225,7 @@ function gateForm(configured) {
     notice.hidden = true;
     if (r.recovery) return view.replaceChildren(h("h1", {}, "One thing before you start"), recoveryCard(r.recovery, () => refresh()));
     await refresh();
+    if (r.warning) say({ ok: false, refusal: r.warning });
   });
   view.className = "narrow";
   const recover = configured ? h("details", { class: "card" }, h("summary", {}, "Lost your passcode? Use your recovery code"),

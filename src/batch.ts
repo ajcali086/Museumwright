@@ -15,7 +15,7 @@ import { fail as breakerFail, heldHashes, ok as breakerOk } from "./breaker.ts";
 import { ocrAvailable, readWords, type OcrReport } from "./ocr.ts";
 import { museumIntake, museumWantsOcr, packFor } from "./pack.ts";
 import { attach, clearOpenFieldProposals, itemHolding, itemsIn } from "./items.ts";
-import { canSealMedia } from "./vault.ts";
+import { cannotSeal } from "./vault.ts";
 import { readPdf } from "./pdf.ts";
 import { readOcr, sealOcr } from "./ocrstore.ts";
 import { documentItem, imageItem, itemItem, logItem, type Provenance } from "./records.ts";
@@ -103,7 +103,8 @@ export async function batch(dir: string, folder: string, opts: BatchOptions, log
   const titles = new Map<string, string>();
   const pageOf = new Set<string>();
   const asItems = museumIntake(dir) === "item" || opts.attach !== undefined;
-  if (asItems && !canSealMedia(dir)) throw new Error("Photographs are sealed as they are kept, and this museum has no sealed storage yet: the owner signs in once to turn it on.");
+  const unsealable = asItems ? cannotSeal(dir) : undefined;
+  if (unsealable) throw new Error(unsealable);
   const attaching: { bytes: Uint8Array; ext: string; hash: string; words?: string }[] = [];
 
   const dotted: string[] = [];

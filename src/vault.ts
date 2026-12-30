@@ -194,7 +194,9 @@ export function createVault(dir: string, passcode: string): { key: Buffer; recov
   const key = randomBytes(32);
   const kdf = defaultKdf();
   const recovery = newRecoveryCode();
-  writeVault(dir, { v: 2, kdf, owner: wrap("owner", passcode, kdf, key), recovery: wrap("recovery", normalizeRecovery(recovery), kdf, key), tiers: {}, media: newMediaKeys(key) });
+  const media = newMediaKeys(key);
+  writeVault(dir, { v: 2, kdf, owner: wrap("owner", passcode, kdf, key), recovery: wrap("recovery", normalizeRecovery(recovery), kdf, key), tiers: {}, media });
+  writeAtomic(join(dir, KEY_ID), keyId(media.pub));
   return { key, recovery };
 }
 
@@ -724,6 +726,9 @@ const unwrapFor = (v: VaultFile, secret: { passcode?: string; recovery?: string 
   secret.recovery ? unwrap("recovery", normalizeRecovery(secret.recovery), v.kdf, v.recovery) : unwrap("owner", secret.passcode ?? "", v.kdf, v.owner);
 const jsonOf = <T>(b: Buffer): T => { try { return JSON.parse(b.toString("utf8")) as T; } catch { throw new VaultError("The backup has been changed or is damaged."); } };
 
+/** What a backup holds was sealed under its own key file, so that one is the museum's. */
+const putKeyId = (put: (rel: string, data: Buffer) => void, vaultBytes: Buffer) => { const pub = jsonOf<VaultFile>(vaultBytes).media?.pub; if (pub) put(KEY_ID, Buffer.from(keyId(pub))); };
+
 /** The first two formats: the whole file in memory (each is under 384 MiB: they could hold no more). */
 function restoreWhole(file: Buffer, magic: string, dir: string, secret: { passcode?: string; recovery?: string }) {
   const n = file.readUInt32BE(MAGIC.length);
@@ -749,6 +754,7 @@ function restoreWhole(file: Buffer, magic: string, dir: string, secret: { passco
   }
   const files = intoStaging(dir, (put) => {
     put("private/vault.json", vaultFromBackup(vaultBytes));
+    putKeyId(put, vaultBytes);
     for (const f of out) put(f.rel, f.bytes);
     return out.length;
   });
@@ -805,6 +811,7 @@ function restoreV3(src: Source, dir: string, secret: { passcode?: string; recove
   const done = (): boolean => { while (pos >= buf.length) if (!more()) return true; return false; };
   const files = intoStaging(dir, (put) => {
     put("private/vault.json", vaultFromBackup(vaultBytes));
+    putKeyId(put, vaultBytes);
     const seen = new Set<string>();
     let count = 0;
     while (!done()) {
@@ -845,19 +852,60 @@ function newMediaKeys(vaultKey: Buffer): NonNullable<VaultFile["media"]> {
 }
 /** A vault made before photographs were sealed gets its media keys the first time it is opened. */
 export function ensureMediaKeys(dir: string, vaultKey: Buffer) {
+  if (keyInPlace(dir) === "other") return;
+  if (!existsSync(join(dir, KEY_ID)) && !opensMost(dir, vaultKey)) return;
   const v = readVault(dir);
-  if (v.media) return;
-  v.media = newMediaKeys(vaultKey);
-  writeVault(dir, v);
+  if (!v.media) {
+    v.media = newMediaKeys(vaultKey);
+    writeVault(dir, v);
+  }
+  if (!existsSync(join(dir, KEY_ID))) writeAtomic(join(dir, KEY_ID), keyId(v.media.pub));
 }
-export const canSealMedia = (dir: string) => vaultExists(dir) && !!readVault(dir).media;
+
+/**
+ * Which key file is this museum's (Duet's V2 of #137)? Sealing needs only what the key file says openly, so with another museum's in place a
+ * photograph was sealed to a key nobody here has, and lost once the right file was back. The fingerprint of the museum's own is kept beside it,
+ * and nothing is sealed under any other. A museum from before this gets its fingerprint when a sign-in has opened what is sealed here.
+ */
+const KEY_ID = "private/key-id";
+const keyId = (pub: string) => createHash("sha256").update(`mw-key-id|${pub}`).digest("hex") + "\n";
+export function keyInPlace(dir: string): "ours" | "other" | "unknown" {
+  if (!existsSync(join(dir, KEY_ID))) return "unknown";
+  const pub = readVault(dir).media?.pub;
+  return pub && readFileSync(join(dir, KEY_ID), "utf8") === keyId(pub) ? "ours" : "other";
+}
+export const OTHER_KEY = "The key file here (private/vault.json) isn't this museum's, so nothing private can be opened or added. Put this museum's own key file back, or restore from a backup.";
+/** Does this key open most of what is sealed here, going by a few of each kind? One damaged file doesn't settle it, nor one sealed by mistake. */
+function opensMost(dir: string, key: Buffer): boolean {
+  let yes = 0, no = 0;
+  const v = readVault(dir);
+  const each = (d: string, opens: (name: string) => boolean | undefined) => {
+    let n = 0;
+    for (const f of existsSync(join(dir, d)) ? readdirSync(join(dir, d)).sort() : []) {
+      if (n >= 8) return;
+      let ok: boolean | undefined;
+      try { ok = opens(f); } catch { ok = false; }
+      if (ok !== undefined) n++, ok ? yes++ : no++;
+    }
+  };
+  each("private/register", (f) => (f.endsWith(".enc") ? (open(key, regAad(f.slice(0, -4)), JSON.parse(readFileSync(join(dir, "private/register", f), "utf8")) as Sealed), true) : undefined));
+  for (const d of BOXES) each(d, (f) => { if (/\.(?:next|tmp)$/.test(f)) return undefined; const b = readFileSync(join(dir, d, f)); return isSealed(b) ? (openMediaV(v, key, b), true) : undefined; });
+  return yes > no || yes + no === 0;
+}
+/** Why nothing can be sealed here now, if it can't. */
+export function cannotSeal(dir: string): string | undefined {
+  if (!vaultExists(dir) || !readVault(dir).media) return "Photographs are sealed before they are kept, and this museum has no sealed storage yet: the owner signs in once to turn it on.";
+  const is = keyInPlace(dir);
+  return is === "other" ? OTHER_KEY : is === "unknown" ? "Before anything more is sealed, the owner signs in once, so the key file here can be checked against what it has to open." : undefined;
+}
+export const canSealMedia = (dir: string) => cannotSeal(dir) === undefined;
 
 const mediaKey = (shared: Buffer, epk: Buffer, pub: Buffer) => Buffer.from(hkdfSync("sha256", shared, Buffer.concat([epk, pub]), "mw-media", 32));
 
 export function sealMedia(dir: string, bytes: Uint8Array): Buffer {
-  const m = canSealMedia(dir) ? readVault(dir).media! : undefined;
-  if (!m) throw new VaultError("Photographs are sealed before they are kept, and this museum has no sealed storage yet: the owner signs in once to turn it on.");
-  return sealTo(unb64(m.pub), bytes);
+  const why = cannotSeal(dir);
+  if (why) throw new VaultError(why);
+  return sealTo(unb64(readVault(dir).media!.pub), bytes);
 }
 function sealTo(pub: Buffer, bytes: Uint8Array): Buffer {
   const eph = generateKeyPairSync("x25519");
@@ -908,6 +956,7 @@ export function migrateMedia(dir: string, vaultKey: Buffer, opts: { stopAfter?: 
   const folder = join(dir, "private/media");
   if (!existsSync(folder)) return 0;
   ensureMediaKeys(dir, vaultKey);
+  if (!canSealMedia(dir)) return 0;
   let done = 0;
   for (const f of readdirSync(folder)) {
     const path = join(folder, f);
@@ -940,8 +989,10 @@ export function migrateMedia(dir: string, vaultKey: Buffer, opts: { stopAfter?: 
  * the old state whole and the strays are deleted.
  */
 const MARKER = "private/rotation.pending";
-const NEXT_DIRS = ["private/register", "private/media", "private/ocr", "private/faces"];
-const nextFiles = (dir: string) => [...NEXT_DIRS.flatMap((d) => (existsSync(join(dir, d)) ? readdirSync(join(dir, d)).filter((f) => f.endsWith(".next")).map((f) => `${d}/${f}`) : [])), ...(existsSync(`${vaultFile(dir)}.next`) ? ["private/vault.json.next"] : [])];
+/** Every folder of sealed boxes. One left out of a change of key could never be opened again. */
+const BOXES = ["private/media", "private/ocr", "private/faces", "private/both-stand", "private/originals"];
+const NEXT_DIRS = ["private/register", ...BOXES];
+const nextFiles = (dir: string) => [...NEXT_DIRS.flatMap((d) => (existsSync(join(dir, d)) ? readdirSync(join(dir, d)).filter((f) => f.endsWith(".next")).map((f) => `${d}/${f}`) : [])), ...(existsSync(join(dir, `${KEY_ID}.next`)) ? [`${KEY_ID}.next`] : []), ...(existsSync(`${vaultFile(dir)}.next`) ? ["private/vault.json.next"] : [])];
 
 export function recoverRotation(dir: string) {
   const files = nextFiles(dir);
@@ -955,6 +1006,7 @@ export function rotateVault(dir: string, oldKey: Buffer, opts: { stopAfter?: "st
   recoverRotation(dir);
   const v = readVault(dir);
   if (!v.media) throw new VaultError("Turn the register on and sign in once before rotating.");
+  if (keyInPlace(dir) === "other") throw new VaultError(OTHER_KEY);
   open(oldKey, "mw-media-priv", v.media.priv); // fails closed unless this really is the vault key
   const key = randomBytes(32);
   const media = newMediaKeys(key);
@@ -964,11 +1016,12 @@ export function rotateVault(dir: string, oldKey: Buffer, opts: { stopAfter?: "st
     put(`private/register/${id}.enc`, JSON.stringify(seal(key, regAad(id), open(oldKey, regAad(id), raw))));
   }
   // Photographs and the words read from them are sealed boxes: each is opened with the old key and sealed to the new media key.
-  for (const d of ["private/media", "private/ocr", "private/faces"]) {
+  for (const d of BOXES) {
     const mdir = join(dir, d);
     for (const f of existsSync(mdir) ? readdirSync(mdir) : []) {
       if (f.endsWith(".next") || f.endsWith(".tmp")) continue;
       const bytes = readFileSync(join(mdir, f));
+      if (!isSealed(bytes) && (d === "private/originals" || d === "private/both-stand")) continue; // kept as it is: nothing there was under the old key
       put(`${d}/${f}`, sealTo(unb64(media.pub), isSealed(bytes) ? openMediaV(v, oldKey, bytes) : bytes));
     }
   }
@@ -981,6 +1034,7 @@ export function rotateVault(dir: string, oldKey: Buffer, opts: { stopAfter?: "st
   };
   delete nv.older_way_in;
   if (v.owner_next) nv.owner_next = rewrap("owner", v.kdf, v.owner_next, key);
+  put(KEY_ID, keyId(media.pub));
   put("private/vault.json", JSON.stringify(nv, null, 2) + "\n");
   if (opts.stopAfter === "staged") throw new VaultError("interrupted (test)");
   writeFileSync(join(dir, MARKER), new Date().toISOString(), { mode: 0o600 });

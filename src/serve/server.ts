@@ -36,7 +36,7 @@ import { DEFAULT_MODEL_URL as DEFAULT_MODEL, reach } from "../propose.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
 import { createServer as createHttps } from "node:https";
-import { readVault, olderWayIn, auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, sealedHere, ensureMediaKeys, backupFailure, writeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { keyInPlace, OTHER_KEY, readVault, olderWayIn, auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, sealedHere, ensureMediaKeys, backupFailure, writeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
 import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
 import { museumIntake, packFor } from "../pack.ts";
@@ -669,6 +669,14 @@ export function createMuseumServer(opts: ServeOptions) {
       if (!opts.quiet) console.error(`Sealing photographs: ${(e as Error).message}`);
     }
   }
+  /** Said to the owner at sign-in when the key file in place isn't the museum's, or their passcode doesn't open it. */
+  function keyWarning(key: Buffer | undefined): string | undefined {
+    if (!isMuseum(dir) || !vaultExists(dir)) return undefined;
+    let is: ReturnType<typeof keyInPlace>;
+    try { is = keyInPlace(dir); } catch { return "The key file here (private/vault.json) can't be read, so nothing private can be opened or added. Restore that file from a backup."; }
+    if (is === "other" || (key && is === "unknown")) return OTHER_KEY;
+    return key ? undefined : "Your passcode doesn't open the key file here (private/vault.json), so nothing private can be opened. If that file was changed or replaced, put this museum's own back, or restore from a backup.";
+  }
   /** A collection's photographs are sealed from the first one, so its vault is made when the owner first signs in with a passcode; the recovery code is shown once. */
   function vaultForCollection(token: string, passcode: string): string | undefined {
     if (!isMuseum(dir) || museumIntake(dir) !== "item" || vaultExists(dir) || desk.tier(token) !== "owner") return undefined;
@@ -1114,6 +1122,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const q = new URL(req.url ?? "", "http://x").searchParams;
       const keyed = () => {
         const k = desk.key(token);
+        if (vaultExists(dir)) { let other = false; try { other = keyInPlace(dir) === "other"; } catch { /* a damaged one is told of below */ } if (other) throw new DeskError(409, OTHER_KEY); }
         if (!k) throw new DeskError(423, vaultExists(dir) ? "The register is locked for this sign-in. Sign in with the owner passcode." : "There is no vault yet: turn on the private register first.");
         return k;
       };
@@ -1465,7 +1474,8 @@ export function createMuseumServer(opts: ServeOptions) {
       afterUnlock(desk.key(t));
       if (vaultExists(dir)) audit(dir, { who: String(b.name).slice(0, 80), tier: desk.tier(t) ?? "?", action: "sign-in" });
       setCookie(res, t, 12 * 3600);
-      return send(res, 200, { ok: true, ...(recovery ? { recovery } : {}) });
+      const warning = desk.tier(t) === "owner" ? keyWarning(desk.key(t)) : undefined;
+      return send(res, 200, { ok: true, ...(recovery ? { recovery } : {}), ...(warning ? { warning } : {}) });
     }
     if (path === "recover" && method === "POST") {
       const b = await readJson(req);

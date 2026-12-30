@@ -119,3 +119,58 @@ export function stripMetadata(bytes: Uint8Array, ext: string): Uint8Array {
 }
 
 export const isStrippable = (ext: string) => ["jpg", "jpeg", "png", "webp"].includes(ext.toLowerCase().replace(/^\./, ""));
+
+/**
+ * The picture alone: no details, no chunk or segment this doesn't know, and nothing after its end. Undefined if it can't be followed to its
+ * end, or is of a kind that can't be cleaned.
+ */
+export function onlyPicture(bytes: Uint8Array, ext: string): Uint8Array | undefined {
+  const b = stripMetadata(bytes, ext), kind = ext.toLowerCase().replace(/^\./, "");
+  if (kind === "jpg" || kind === "jpeg") {
+    if (b[0] !== 0xff || b[1] !== 0xd8) return undefined;
+    const keep: Uint8Array[] = [b.subarray(0, 2)];
+    for (let at = 2, seen = false; at + 2 <= b.length; ) {
+      if (b[at] !== 0xff) return undefined;
+      const marker = b[at + 1];
+      if (marker === 0xff) { at++; continue; } // padding
+      if (marker === 0xd9) return seen ? cat([...keep, b.subarray(at, at + 2)]) : undefined;
+      if (at + 4 > b.length) return undefined;
+      let end = at + 2 + u16(b, at + 2);
+      if (marker === 0xda) { // the picture itself runs to the next marker
+        seen = true;
+        while (end + 1 < b.length && !(b[end] === 0xff && b[end + 1] !== 0 && !(b[end + 1] >= 0xd0 && b[end + 1] <= 0xd7))) end++;
+      }
+      if (end > b.length) return undefined;
+      const extra = (marker >= 0xe0 && marker <= 0xef && ![0xe0, 0xe2, 0xee].includes(marker) && !(marker === 0xe1 && ascii(b, at + 4, 6) === "Exif\0\0" && end - at <= 40)) || marker === 0xfe;
+      if (!extra) keep.push(b.subarray(at, end));
+      at = end;
+    }
+    return undefined;
+  }
+  if (kind === "png") {
+    if (ascii(b, 1, 3) !== "PNG") return undefined;
+    const keep: Uint8Array[] = [b.subarray(0, 8)];
+    for (let at = 8; at + 12 <= b.length; ) {
+      const type = ascii(b, at + 4, 4), end = at + 12 + u32(b, at);
+      if (end > b.length) return undefined;
+      if (["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "bKGD", "pHYs", "sBIT", "acTL", "fcTL", "fdAT", "cICP"].includes(type)) keep.push(b.subarray(at, end));
+      if (type === "IEND") return cat(keep);
+      at = end;
+    }
+    return undefined;
+  }
+  if (kind === "webp") {
+    if (ascii(b, 0, 4) !== "RIFF" || ascii(b, 8, 4) !== "WEBP") return undefined;
+    const keep: Uint8Array[] = [];
+    const told = Math.min(b.length, 8 + (bytes[4] | (bytes[5] << 8) | (bytes[6] << 16) | (bytes[7] << 24)));
+    for (let at = 12; at + 8 <= told; ) {
+      const end = at + 8 + (b[at + 4] | (b[at + 5] << 8) | (b[at + 6] << 16) | (b[at + 7] << 24));
+      if (end > b.length || end < at) return undefined;
+      if (["VP8 ", "VP8L", "VP8X", "ALPH", "ANIM", "ANMF", "ICCP"].includes(ascii(b, at, 4))) keep.push(b.subarray(at, end), new Uint8Array((end - at) & 1));
+      at = end + ((end - at) & 1);
+    }
+    const body = cat(keep), size = body.length + 4;
+    return body.length ? cat([b.subarray(0, 4), Uint8Array.from([size & 0xff, (size >> 8) & 0xff, (size >> 16) & 0xff, (size >> 24) & 0xff]), b.subarray(8, 12), body]) : undefined;
+  }
+  return undefined;
+}

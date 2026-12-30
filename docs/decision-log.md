@@ -505,3 +505,12 @@ Verification scope: Linux harness only, built public output scanned for a plante
 ## 2026-12-30 (#136 merged)
 
 - **Pull request 136 (the desk's privacy fixes) is merged (Andrew: "yes, merge #136 at f0afc90"),** after Duet's V2 pass on that version and 13 of 13 checks. Main is afd5991, the same files as the version tested. Duet's four small points (S3) wait until after 0.1.18.
+
+## 2026-12-30 (Duet's V2 of pull request 137, and what is added to it)
+
+- **All five findings are fixed in pull request 137 before it merges (Andrew's precautions sheet), and the change-of-key fault with them (Andrew: "yes, include the vault key change fix in #137").** It then needs fresh checks, Duet's V2 of that exact version, and Andrew's own merge word.
+- **A part of a name that is an everyday word isn't held on its own.** "Brown", "Hall" and "Park" are in everybody's captions. The whole name still is, and so is a part that is only a name.
+- **A copy taken without the passcode is made from what is allowed, not from what is left:** the records and the photographs they name, and this program's own tools and settings. In a copy taken with it, the program's own books keep only their known contents, a waiting proposal that gives something away goes, file names are checked, and a photograph with readable words in it is reduced to its picture or left out.
+- **A shown record's own words are judged for private numbers and sums, as its notes are.** A small number counts only beside a word about money, and a year only beside a sum.
+- **Nothing is sealed under a key file that isn't the museum's own.** The fingerprint of its key is kept beside it (`private/key-id`). A museum from before this gets one when a sign-in has opened what is sealed there. *Rejected:* keeping an unsealed original until the sealed one has been opened again (it would lie on the disk in the clear).
+- **A change of key takes private Both Stand entries and sealed originals with it.** They were left under the old key, which is thrown away.

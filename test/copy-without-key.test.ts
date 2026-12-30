@@ -12,7 +12,7 @@ process.env.MW_VAULT_FAST = "1";
 it("attack: a hand-written page and a text that give a sealed serial number; control: with the key only those go, and with no vault none do", () => {
   const dir = freshMuseum("copy-without-key");
   for (const d of ["private/register", "media/uploads", "docs"]) mkdirSync(join(dir, d), { recursive: true });
-  writeFileSync(join(dir, "src/model/records/r-0001.json"), JSON.stringify({ id: "r-0001", kind: "object", title: "A slab", status: "verified", visibility: "public", held: false, credit: "", rights_holder: "unknown" }));
+  writeFileSync(join(dir, "src/model/records/r-0001.json"), JSON.stringify({ id: "r-0001", kind: "object", title: "A slab", status: "verified", visibility: "public", held: false, credit: "", rights_holder: "unknown", media: ["media/uploads/porch.jpg"] }));
   const says = ["public/zz-page.html", "docs/notes.md", "docs/list.csv", "docs/own.json"], plain = ["public/zz-clean.html", "docs/plain.txt"];
   for (const f of says) writeFileSync(join(dir, f), f.endsWith("json") ? '{"serial":"ZR-4418"}' : "Our slab, serial ZR-4418.");
   for (const f of plain) writeFileSync(join(dir, f), "Welcome.");

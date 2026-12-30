@@ -217,12 +217,29 @@ const COMMON = new Set(("a about above after again against all also am an and an
   "year years you your yours yourself yourselves untitled unknown family home group portrait view building church school town city road front " +
   "side left right top bottom inside outside letter card note page album box").split(" "));
 
+/** Names that are everyday words too: on its own, one of these says nothing of who somebody is ("a brown case", "the town hall"). */
+const EVERYDAY = new Set(("abbey ace amber angel april archer ash august autumn bailey baker ball bank banks barber barn baron bay beach bell belle berry best bird bishop black blossom blue bond book booth bow " +
+  "bowl bowler branch brand bridge bridges bright brook brooks brown buck bull bush butcher butler camp cannon canon carpenter carter cash castle chance chase chapel chapman charity cherry chip christian church clay cliff coach " +
+  "cole constant cook cooper coral cotton court cross crow crystal curry daisy dale dawn day dean deal diamond dolly drew duke dusty early east eden english faith falls farmer field fields finch fish fisher flint flower " +
+  "flowers fly foot ford forest fort foster fox frank freeman french friend frost gale garden gardener gay gene gentry gift glass glen gold golden good grace grant gray green grey grove gunner guy hand hardy harper hart " +
+  "harvest hawk hay hazel head heath heather herb hill hills hope horn house hunt hunter iris iron ivy jack jade jay jewel john joy judge june just justice keen key king kitchen knight lake lamb lance land lane large lark " +
+  "law lawn leaf lily lock long lord love low major mark marks market marsh marshal marshall mason master may meadow mercy merry mill miller mills miles moon moor moore more moss mount mountain myrtle nail nelson new nick night noble north " +
+  "oak ocean olive page paige painter palm park parker parks parson parsons patience pearl penny pepper peter piper pit pitcher place plant pole pond pool poole pope porter post potter power powers price priest prince prior quick rain ranger " +
+  "ray read reed rice rich ridge river rivers rob robin rock rocky roman root rose rosemary rowan royal ruby rusk rush russet rusty saddler sage sailor sand sands savage scarlet sharp shepherd ship shoemaker short silver singer sky skipper " +
+  "small smart smith snow south spring star steel stern sterling stone storm street strong sue summer summers swan sweet swift taylor temple tiger tile tim tanner thatcher tower town trip troy true tucker turner valentine vale van victor viola violet " +
+  "waiter walker wall waller ward warden waters wave weaver webb wells west wheat wheeler white wild will willow winner winter winters wise wolf wood woods worth wren wright yard yellow york young zone art bill bob carol chuck " +
+  "dick don earl eve gable harry holly hood hook hooks jean jet josh juniper lee ken kit lark lot mat matt max mike miner nova pat pierce pike pine poppy ralph rod roger sally sandy sawyer sear skip sonny sunny sunday teddy tom tony trader wade wayne woody hall hale ham hammer hazard holiday honey hull hurt kind lace lodge marble mint money monday moody " +
+  "morning needle nut orange organ pack paper person pick pickle plum points prime pride prudence purple quill race reader records rider salt scales seal self sells shade shoe silk skinner sparrow spear speed " +
+  "square staff stamp stand still stock stout sugar tailor tan test thorn tree trout truth usher vault verse view walls wax weeks well wheel whip wick wine wing wonder wool word words workman yeoman young").split(" "));
+/** Is this word, on its own, an everyday one rather than somebody's name? */
+export const everyday = (w: string): boolean => { const x = w.toLowerCase().replace(/['\u2019]s?$/, ""); return EVERYDAY.has(x) || COMMON.has(x); };
+
 /** A single-word title blocks when it is distinctive: not a common word, and four or more letters, or written with a capital or a digit. */
 const distinctive = (w: string, raw: string) => !COMMON.has(w) && (w.length >= 4 || /\d/.test(w) || /\p{Lu}/u.test(raw));
 
 /** `shownIds`: every record visitors may see. `hiddenIds`: the ones there are and they may not. `goneIds`: the ones retired. */
-export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[]; goneIds?: string[]; secret?: Set<string> };
-export type NoteIndex = { titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; sums?: number[]; shownIds?: Set<string>; ids: Numbers; random: Set<string>; held?: Set<string>; secret?: Set<string> };
+export type HiddenText = { titles: string[]; texts: string[]; shownIds?: string[]; hiddenIds?: string[]; goneIds?: string[]; secret?: Set<string>; /** Private numbers and sums, which no word of a shown row may give either. */ values?: string[] };
+export type NoteIndex = { values?: { numbers: Numbers; /** Those that say something without a word about money. */ plain: Numbers; /** Those a word like "paid" is enough for: any but a year. */ small: Numbers; sums: number[] }; titles: string[]; numbers: Numbers; runs: Set<string>; hashes: Set<number>; chars: string; sums?: number[]; shownIds?: Set<string>; ids: Numbers; random: Set<string>; held?: Set<string>; secret?: Set<string> };
 
 const M = 1_000_000_007, B = 131, W = 40;
 let BW = 1;
@@ -253,7 +270,7 @@ type Numbers = { whole: Set<string>; starts: Set<string> };
 const ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
 const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
 const SPOKEN = new Map<string, number>([...ONES.map((w, i): [string, number] => [w, i]), ...TENS.flatMap((w, i): [string, number][] => [[w, 20 + 10 * i], ...ONES.slice(1, 10).map((o, j): [string, number] => [w + o, 21 + 10 * i + j])]), ["fourty", 40]]);
-const SCALE = new Map<string, number>([["hundred", 100], ["k", 1000], ["thousand", 1000], ["thousands", 1000], ["grand", 1000], ["m", 1e6], ["mil", 1e6], ["million", 1e6]]);
+const SCALE = new Map<string, number>([["hundred", 100], ["k", 1000], ["thousand", 1000], ["thousands", 1000], ["grand", 1000], ["thou", 1000], ["m", 1e6], ["mm", 1e6], ["mil", 1e6], ["million", 1e6]]);
 const PART = new Map([["half", 0.5], ["quarter", 0.25]]);
 const MONEY = new Set("dollar dollars buck bucks usd euro euros eur pound pounds gbp peso pesos".split(" "));
 /** A sum kept with its cents is said without them too: $350.00 is 350. */
@@ -347,7 +364,28 @@ export function noteIndex(hidden: HiddenText): NoteIndex {
   const kept = [...(hidden.hiddenIds ?? []), ...(hidden.goneIds ?? [])].map((x) => x.toLowerCase()).filter((x) => x && !shownIds?.has(x));
   const random = randomOf(kept);
   // Joined with a separator no normalized text holds, so a hash that hits is confirmed within one record's text.
-  return { titles, numbers: numbersOf([...titles, ...centless(hidden.titles)]), runs, hashes, chars: all.join("\u0000"), sums: sumsOf(hidden.titles), shownIds, ids: startsOf(kept.map(tightId)), random, secret: hidden.secret };
+  return { titles, numbers: numbersOf([...titles, ...centless(hidden.titles)]), runs, hashes, chars: all.join("\u0000"), sums: sumsOf(hidden.titles), shownIds, ids: startsOf(kept.map(tightId)), random, secret: hidden.secret, ...(hidden.values?.length ? { values: valueIndex(hidden.values) } : {}) };
+}
+const PAID = /\b(?:paid|pay|bought|buy|cost|costs|price|priced|sold|sell|asking|asked|spent|worth|valued|value|offer|offered)\b/i;
+/** Private numbers and sums. A date alone, or a year, is in everybody's captions. */
+function valueIndex(values: string[]): NonNullable<NoteIndex["values"]> {
+  const own = values.filter((v) => /\d/.test(v) && !/^\s*(?:1[5-9]|20)\d\d(?:[-/.]\d\d?){1,2}\s*$/.test(v));
+  const numbers = numbersOf([...own, ...centless(own)].flatMap(readings).filter((t) => t.split(" ").length <= 6));
+  const says = (x: string) => (x.replace(/\D/g, "").length >= 4 && !/^(?:1[5-9]|20)\d\d$/.test(x)) || (x.length >= 5 && /\D/.test(x));
+  return { numbers, plain: startsOf([...numbers.whole].filter(says)), small: startsOf([...numbers.whole].filter((x) => !/^(?:1[5-9]|20)\d\d$/.test(x))), sums: sumsOf(own) };
+}
+/**
+ * Do the words a shown row is published with give a private number or sum (Duet's V2 of #137)? A title or a caption is full of small numbers and
+ * years ("1975 Topps #75"), so one of fewer than four digits, or a year, counts only where the words speak of money.
+ */
+export function givesValue(text: string, idx: NoteIndex): boolean {
+  if (!idx.values || !/[\p{N}\p{L}]/u.test(text)) return false;
+  const { numbers, plain: plainly, small, sums } = idx.values;
+  if (!numbers.whole.size && !sums.length) return false;
+  const all = readings(text).map((t) => t.split(" "));
+  if (all.some((w) => numberIn(w, plainly))) return true;
+  if (!saysSum(text)) return PAID.test(text) && all.some((w) => numberIn(w, small));
+  return all.some((w) => numberIn(w, numbers) || sumIn(w, sums));
 }
 
 /**
@@ -664,10 +702,10 @@ export function publicWords(kind: Gated, r: Record<string, unknown>, secret?: Se
 /** The fingerprint of an override that covers a row's words as well as its free text: an edit of either voids it. */
 export const wordsPrint = (kind: Gated, r: Record<string, unknown>, secret?: Set<string>): string => `${rowPrint(kind, r)}+${printOf(publicWords(kind, r, secret))}`;
 /** Does a file's name name an ID that isn't a shown record's? */
-export const nameNamed = (file: string, idx: NoteIndex): boolean => namesUnshown(lessOwnName(file, idx.shownIds), idx);
+export const nameNamed = (file: string, idx: NoteIndex): boolean => namesUnshown(lessOwnName(file, idx.shownIds), idx) || givesValue(lessOwnName(file, idx.shownIds).replace(/^.*\//, "").replace(/\.[a-z0-9]{1,5}$/i, "").replace(/[_%]+/g, " "), idx);
 /** What a machine noted of where a record came from, less whatever names an ID that isn't a shown record's: nobody typed it, so it goes and the record stays. */
 export function lessNamed<T>(v: T, idx: NoteIndex): T | undefined {
-  if (typeof v === "string") return namesUnshown(v, idx) ? undefined : v;
+  if (typeof v === "string") return namesUnshown(v, idx) || (!/^(?:sha256:)?[0-9a-f]{32,}$/.test(v) && givesValue(v, idx)) ? undefined : v;
   if (Array.isArray(v)) return v.map((x) => lessNamed(x, idx)).filter((x) => x !== undefined) as T;
   if (!v || typeof v !== "object") return v;
   return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => { const y = namesUnshown(k, idx) ? undefined : lessNamed(x, idx); return y === undefined ? [] : [[k, y]]; })) as T;
@@ -690,7 +728,7 @@ export const rowCleared = (kind: Gated, row: Record<string, unknown>, idx: NoteI
  * override that covers the words clears them. It needs no key: which records are shown is committed.
  */
 export const wordsCleared = (kind: Gated, r: Record<string, unknown>, idx: NoteIndex): boolean =>
-  !(publicWords(kind, { ...r, ...(kind === "record" ? { media: undefined } : {}) }, idx.secret).some((t) => namesUnshown(t, idx)) || (kind === "record" && strings(r.media).some((t) => nameNamed(t, idx)))) || (r.note_override as { notes?: unknown } | null | undefined)?.notes === wordsPrint(kind, r, idx.secret);
+  !(publicWords(kind, { ...r, ...(kind === "record" ? { media: undefined } : {}) }, idx.secret).some((t) => namesUnshown(t, idx) || givesValue(t, idx)) || (kind === "record" && strings(r.media).some((t) => nameNamed(t, idx)))) || (r.note_override as { notes?: unknown } | null | undefined)?.notes === wordsPrint(kind, r, idx.secret);
 /**
  * The shown records that stay off the site for what their notes or words mention, and the index with them counted as not shown (Andrew,
  * 2026-12-28), so one that names such a record stays off too, and so on until nothing changes. `except` is a record about to be shown.
@@ -749,12 +787,13 @@ export function committedHidden(records: Record<string, unknown>[], opts: { both
     hiddenIds: rows.map((r) => String(r.id)),
     goneIds: opts.gone,
     secret: opts.secret,
+    values: records.flatMap((r) => privateValues(secretOf(r))),
   };
 }
 /** Two lists of hidden text as one. A record counts as shown only where every list that knows of records shows it. */
 export function joinHidden(...h: HiddenText[]): HiddenText {
   const known = h.flatMap((x) => (x.shownIds ? [new Set(x.shownIds)] : []));
-  return { titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts), shownIds: known.length ? [...known[0]].filter((id) => known.every((k) => k.has(id))) : undefined, hiddenIds: h.flatMap((x) => x.hiddenIds ?? []), goneIds: h.flatMap((x) => x.goneIds ?? []), secret: new Set(h.flatMap((x) => [...(x.secret ?? [])])) };
+  return { titles: h.flatMap((x) => x.titles), texts: h.flatMap((x) => x.texts), shownIds: known.length ? [...known[0]].filter((id) => known.every((k) => k.has(id))) : undefined, hiddenIds: h.flatMap((x) => x.hiddenIds ?? []), goneIds: h.flatMap((x) => x.goneIds ?? []), secret: new Set(h.flatMap((x) => [...(x.secret ?? [])])), values: h.flatMap((x) => x.values ?? []) };
 }
 
 /** A hand-written text file bigger than this isn't read: it is refused by name, never passed over. */
@@ -763,6 +802,31 @@ export const SCAN_LIMIT = 8 << 20;
 const MEDIA_NAME = /\.(?:jpe?g|png|gif|webp|avif|hei[cf]|bmp|tiff?|ico|mp[34]|m4[av]|mov|dng|cr[23]|nef|arw|psd|3gp|webm|mkv|avi|og[agv]|opus|flac|aac|wav|woff2?|ttf|otf|ttc|pdf|zip|gz|tgz|docx|xlsx|pptx|epub|odt|ods|wasm|glb)$/i;
 const MEDIA_START = /^(?:\xff\xd8\xff|\x89PNG|GIF8|RIFF|BM|II\*\0|MM\0\*|\0\0\x01\0|[^]{4}(?:ftyp|moov|mdat|wide|free|skip)|\x1a\x45\xdf\xa3|OggS|ID3|\xff[\xe0-\xff]|fLaC|8BPS|wOFF|wOF2|\0\x01\0\0|true|OTTO|ttcf|%PDF|PK\x03\x04|\x1f\x8b|\0asm|glTF)/;
 export const isMedia = (name: string, start: Uint8Array) => MEDIA_NAME.test(name) && MEDIA_START.test(Array.from(start.subarray(0, 12), (c) => String.fromCharCode(c)).join(""));
+
+/**
+ * What can be read in a photograph, a film or another packed file as it lies there: words in its details, or put after its end (Duet's V2 of
+ * #137). Chance gives a few short runs of letters, so only longer ones count.
+ */
+export function wordsInside(b: Uint8Array): string {
+  const out: string[] = [], plain = (c: number) => c >= 0x20 && c <= 0x7e;
+  const text = new TextDecoder("latin1");
+  // Read by hand: a film is far longer than a pattern can be matched over.
+  for (let i = 0; i < b.length; ) {
+    if (!plain(b[i])) { i++; continue; }
+    let end = i + 1;
+    if (b[end] === 0) { // two bytes a letter
+      while (end + 1 < b.length && plain(b[end + 1]) && b[end + 2] === 0) end += 2;
+      if (end - i >= 15) out.push(text.decode(b.subarray(i, end)).replaceAll("\0", ""));
+    } else {
+      while (end < b.length && plain(b[end])) end++;
+      if (end - i >= 8) out.push(text.decode(b.subarray(i, end)));
+      if (b[end] === 0 && plain(b[end + 1] ?? 0) && b[end + 2] === 0) end--; // its last letter may begin wide ones
+      if (end === i) end++;
+    }
+    i = end;
+  }
+  return out.join("\n");
+}
 
 /**
  * The texts a file may be read as. Plain UTF-8 is one. A file with a zero byte, a UTF-16 mark at its start, or bytes that aren't UTF-8 is
@@ -1275,6 +1339,7 @@ const WORTH = [
   re(`(?<!\\p{L})(?:gem|near)[^\\p{L}\\p{N}\\n]*(?:mint|mt)(?!\\p{L})`),
   /(?<!\p{L})(?:ms|pf|au|xf|ef)[\s-]?[1-7]\p{Nd}(?!\p{N})/iu, // a coin's: MS65
 ];
+const SUMS = WORTH.filter((r) => !/psa|mint|grad|holder|proof|\bms\|/.test(r.source));
 /** The ways a text is looked at for what a thing is worth: as written, with every sign between words a space, and as the notes check reads it (tags, look-alike letters, unseen characters). */
 function worthReadings(text: string): string[] {
   let t = text;
@@ -1284,6 +1349,8 @@ function worthReadings(text: string): string[] {
   const plain = (x: string) => x.replace(/<[^<>\n]{0,200}>/g, "").replace(/(?:[^\p{L}\p{N}\n]|_)+/gu, " ");
   return [...new Set([t, plain(t), plain(apart), ...readings(t)])];
 }
+/** Does a text speak of money: a sign, a coin's name, a price paid or asked? (A grade alone doesn't.) */
+const saysSum = (text: string): boolean => worthReadings(text).some((t) => SUMS.some((r) => r.test(t)));
 /** Does a text say what something is worth: a sum of money, or a grade on its company's scale? Broad on purpose: what is left out by mistake can still be shown with "Show it". */
 export function tellsWorth(text: string): boolean {
   return worthReadings(text).some((t) => WORTH.some((r) => r.test(t)));
