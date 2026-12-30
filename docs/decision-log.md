@@ -500,4 +500,4 @@ Verification scope: Linux harness only, built public output scanned for a plante
 
 ## 2026-12-30 (A copy taken without the passcode)
 
-- **It holds none of the owner's own pages or texts.** They can't be checked against what is sealed without the key, so they went out unchecked: a page that gave a sealed serial number was in an operator's copy. With the passcode, only the ones that give something away are left out, as before. Records, photographs, tools and settings are in both.
+- **It holds none of the owner's own pages or texts (Andrew, 2026-12-30: "yes, include the copy fix in the leak PR").** They can't be checked against what is sealed without the key, so they went out unchecked: a page that gave a sealed serial number was in an operator's copy. With the passcode, only the ones that give something away are left out, as before. Records, photographs, tools and settings are in both.
