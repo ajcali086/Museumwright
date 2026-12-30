@@ -126,13 +126,13 @@ function withFile<T>(root: string, rel: string, use: (st: Stats, read: (n?: numb
 
 /** What the check of public/ found, by path from the museum's root. `changed`: a page that was swapped or edited while it was looked at. */
 export type PublicCheck = Refused & { mentions: string[]; big: string[]; changed: string[] };
-/** The links and odd files, then the notes gate over every hand-written page. `own(path, bytes)`: the program's own file, unchanged, is clean. */
-export function checkPublic(museum: string, idx: NoteIndex, uploads: "refused" | "cleared", own?: (path: string, bytes: Uint8Array) => boolean, listed = publicFiles(museum, uploads)): PublicCheck & { pins: Map<string, string> } {
+/** The links and odd files, then the notes gate over every hand-written page. `own(path, read)`: the program's own file, unchanged, is clean. */
+export function checkPublic(museum: string, idx: NoteIndex, uploads: "refused" | "cleared", own?: (path: string, read: () => Uint8Array) => boolean, listed = publicFiles(museum, uploads)): PublicCheck & { pins: Map<string, string> } {
   const { pages, links, odd } = listed;
   const out = { links, odd, mentions: [] as string[], big: [] as string[], changed: [] as string[], pins: new Map<string, string>() };
   for (const r of pages) {
     const path = `public/${r}`;
-    const seen = withFile(join(museum, "public"), r, (st, read) => (own && st.size <= 8 << 20 && own(path, read()) ? "clean" : namesKept(r, idx) ? "mentions" : scanFile(r, st.size, read, idx))); // its name is its address
+    const seen = withFile(join(museum, "public"), r, (st, read) => (own && st.size <= 8 << 20 && own(path, read) ? "clean" : namesKept(r, idx) ? "mentions" : scanFile(r, st.size, read, idx))); // its name is its address
     if (!seen) { if (stat(join(museum, path))) out.changed.push(path); continue; } // one that is gone is not published
     out.pins.set(path, seen.pin);
     if (seen.value !== "clean") (seen.value === "mentions" ? out.mentions : out.big).push(path);

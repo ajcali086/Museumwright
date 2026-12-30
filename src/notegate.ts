@@ -211,7 +211,7 @@ export function breaches(dir: string, idx: NoteIndex): Breach[] {
     if (!wordsCleared("entity", e, idx)) out.push({ kind: "entity", id: String(e.slug ?? e.id), words: true });
     else if (Array.isArray(e.notes) && e.notes.some((n) => typeof (n as { note?: unknown } | null)?.note === "string" && overlaps((n as { note: string }).note, idx))) out.push({ kind: "entity", id: String(e.slug ?? e.id) });
   }
-  const c = checkPublic(dir, idx, "refused", fromTemplate);
+  const c = checkPublic(dir, idx, "refused", (path, read) => fromTemplate(path, read()));
   const page = (ids: string[], why: Partial<Breach> = {}) => out.push(...ids.map((id) => ({ kind: "page" as const, id, ...why })));
   page(c.links, { link: true }); page(c.odd, { odd: true }); page(c.changed, { changed: true }); page(c.big, { unchecked: true }); page(c.mentions);
   return out;
