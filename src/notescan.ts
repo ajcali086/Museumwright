@@ -857,8 +857,24 @@ export function insidePicture(b: Uint8Array): string {
 const unpacked = (s: string): Uint8Array => { try { return Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/]/g, "")), (c) => c.charCodeAt(0)); } catch { return new Uint8Array(0); } };
 /** A run of base64, whole; and one written in pieces, over several lines or joined with +. */
 const PACKED = /[A-Za-z0-9+/_-]{8,}/g;
-const BREAK = "(?:[\\t\\r\\n]|\\\\[nr]|[\"'`]\\s*\\+\\s*[\"'`])+", PIECES = `[A-Za-z0-9+/_-]{8,}(?:${BREAK}[A-Za-z0-9+/_-]{2,})+`;
-const BROKEN = new RegExp(PIECES), BROKENS = new RegExp(PIECES, "g"), BREAKS = new RegExp(BREAK, "g");
+const JOIN = /(?:[\t\r\n]|\\[nr]|["'`]\s*\+\s*["'`])+/y, PIECE = /[A-Za-z0-9+/_-]{2,}/y;
+/** Each run written in pieces, put together. One pass, from piece to piece: a pattern for the whole started again at every letter of a long picture. */
+function pieced(text: string): string[] {
+  const out: string[] = [], first = new RegExp(PACKED.source, "g");
+  for (let m; (m = first.exec(text)); ) {
+    const run = [m[0]];
+    for (;;) {
+      JOIN.lastIndex = first.lastIndex;
+      if (!JOIN.test(text)) break;
+      PIECE.lastIndex = JOIN.lastIndex;
+      const next = PIECE.exec(text);
+      if (!next) break;
+      run.push(next[0]); first.lastIndex = PIECE.lastIndex;
+    }
+    if (run.length > 1) out.push(run.join(""));
+  }
+  return out;
+}
 const SIXTY_FOUR = new Uint8Array(128).fill(255);
 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".split("").forEach((c, i) => { SIXTY_FOUR[c.charCodeAt(0)] = i; });
 SIXTY_FOUR[45] = 62; SIXTY_FOUR[95] = 63;
@@ -1330,7 +1346,7 @@ export function shownTexts(text: string, depth = 0, like = new Map<string, strin
     const look = (t: string) => { for (const m of t.matchAll(PACKED)) runs.add(m[0]); };
     look(seen);
     if (/%[0-9a-f]{2}/i.test(seen)) look(percent(seen));
-    if (BROKEN.test(seen)) for (const m of seen.matchAll(BROKENS)) look(m[0].replace(BREAKS, ""));
+    for (const run of pieced(seen)) look(run);
     // The short ones are read together, a line each: a script's own long names open as thousands of scraps.
     const scraps: string[] = [];
     for (const r of runs) if (r.length >= 80) within.push(...packedWords(unpacked(r))); else if (opensAsWords(r)) scraps.push(...packedWords(unpacked(r)));

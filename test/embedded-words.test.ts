@@ -4,8 +4,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
+import { randomBytes } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 import { onlyPicture } from "../src/media.ts";
+import { shownTexts } from "../src/notescan.ts";
 import { breaches, museumIndex } from "../src/notegate.ts";
 import { shareableArchive } from "../src/serve/shareable.ts";
 import { createVault, emptyRegister, writeRegister } from "../src/vault.ts";
@@ -83,4 +85,18 @@ it("attack: words left in a photograph's kept parts keep it out of a copy; a GIF
   assert.deepEqual([...readFileSync(join(at, "media/uploads/cut.jpg")).subarray(-2)], [0xff, 0xd9]);
   assert.equal(run(at, "scripts/check-model.ts").code, 0, run(at, "scripts/check-model.ts").out);
   assert.equal(run(at, "scripts/build-public.ts").code, 0, run(at, "scripts/build-public.ts").out);
+});
+
+it("a page with large photographs written into it, or one long packed run, is judged soon (Duet's V2 of #139)", () => {
+  const photo = () => Buffer.concat([Buffer.from([255, 216, 255, 224]), randomBytes(165 * 1024)]).toString("base64");
+  const wrapped = photo().replace(/(.{76})/g, "$1\n"), secret = Buffer.from("the number is 82746193").toString("base64");
+  for (const [what, page] of [
+    ["one photograph", `<img src="data:image/jpeg;base64,${photo()}">`], ["wrapped over lines", `<img src="data:image/jpeg;base64,${wrapped}">`],
+    ["a gallery", Array.from({ length: 10 }, () => `<img src="data:image/jpeg;base64,${photo()}">`).join("\n")],
+    ["one long run in a script", `<script>var x="${photo()}"</script>`], ["many short pieces", `<script>var x="${`abcdefghij" + "`.repeat(20000)}"</script>`],
+  ] as const) {
+    const t = Date.now(), said = shownTexts(`${page}<script>atob("${secret}")</script>`), took = Date.now() - t;
+    assert.ok(said.some((x) => x.includes("82746193")), `${what}: what stands after it is still read`);
+    assert.ok(took < 5000, `${what} took ${took} ms`);
+  }
 });
