@@ -36,7 +36,7 @@ import { DEFAULT_MODEL_URL as DEFAULT_MODEL, reach } from "../propose.ts";
 import { Challenges, verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import { randomBytes } from "node:crypto";
 import { createServer as createHttps } from "node:https";
-import { readVault, olderWayIn, auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, ensureMediaKeys, backupFailure, writeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
+import { keyInPlace, OTHER_KEY, readVault, olderWayIn, auditAnchor, decodeAnchor, encodeAnchor, recentAnchors, recordAnchor, verifyAnchor, keyOpensVault, audit, createVault, sealedHere, ensureMediaKeys, backupFailure, writeBackup, migrateMedia, openMedia, promoteOwner, readAudit, rotateVault, setTier, vaultExists, VaultError, KEYED_TIERS } from "../vault.ts";
 import { insuranceReport } from "./insurance.ts";
 import { locationSave, locationsView, regAdd, regGet, regRelease, regSet } from "./register.ts";
 import { museumIntake, packFor } from "../pack.ts";
@@ -61,7 +61,7 @@ import { anyWithheld, describeWithheld, forgetHidden, hiddenFiles, namedForHidde
 import { nameByShown, shareableArchive, Unchecked } from "./shareable.ts";
 import { clearUnfinished } from "../unfinished.ts";
 import { NOTE_OVERRIDE_LABEL, NOTE_REFUSAL, WORDS_OVERRIDE_LABEL, WORDS_REFUSAL, overridden, wordsCleared, wordsPrint, wordsRefusal, lessNamed, lessSources, lessWorth, publicWords, NEVER, SOURCES, clearedFor, freeText, hiddenEntry, lessMerges, rowCleared, rowPrint, visitorHidden, overlaps, scanFile, tooBig, type Gated } from "../notescan.ts";
-import { describeBreaches, firstBytes, hiddenSignature, museumIndex, sealedSignature, secretFields } from "../notegate.ts";
+import { committedIndex, describeBreaches, firstBytes, hiddenSignature, museumIndex, needKeyFile, sealedSignature, secretFields, Unreadable, UNREADABLE } from "../notegate.ts";
 import { isHandWritten, oddFiles, sayRefused } from "../publicfiles.ts";
 import { checkRoot, clearChecks, commitToSend, pushBreaches } from "../pushcheck.ts";
 import { describeExposure, exposure } from "./exposure.ts";
@@ -215,8 +215,10 @@ export function createMuseumServer(opts: ServeOptions) {
    * box restarts a hand-written page waits for the owner to unlock. The index is rebuilt when the records, the sealed files or whether the
    * box is unlocked change, looked at most once a second and at once after any desk write, so an ordinary request costs a few stats.
    */
+  /** The index, or undefined when what it is made from can't be read: then no hand-written page is cleared (MW-OVS-052). */
+  const indexIf = (key?: Buffer) => { try { return museumIndex(dir, key); } catch (e) { if (e instanceof Unreadable) return undefined; throw e; } };
   type PageVerdict = { clean: boolean; sealedChecked: boolean };
-  let pages: { looked: number; sig: string; unlocked: boolean; idx: ReturnType<typeof museumIndex>; verdicts: Map<string, PageVerdict> } | undefined;
+  let pages: { looked: number; sig: string; unlocked: boolean; idx: ReturnType<typeof museumIndex> | undefined; verdicts: Map<string, PageVerdict> } | undefined;
   // Look again on the next request (not drop: a verdict judged with the sealed words stays good while they and the page are unchanged).
   const pagesStale = () => void (pages && (pages.looked = 0));
   function pageHeld(real: string, top: string): boolean {
@@ -231,9 +233,10 @@ export function createMuseumServer(opts: ServeOptions) {
       const sig = `${hiddenSignature(dir)}#${sealedSignature(dir)}`;
       const keep = pages && pages.sig === sig;
       // Verdicts judged with the sealed words survive a lock (the words can't be read, but they haven't changed); the index is rebuilt.
-      pages = keep && pages!.unlocked === !!key ? { ...pages!, looked: now } : { looked: now, sig, unlocked: !!key, idx: museumIndex(dir, key), verdicts: keep ? pages!.verdicts : new Map() };
+      pages = keep && pages!.unlocked === !!key ? { ...pages!, looked: now } : { looked: now, sig, unlocked: !!key, idx: indexIf(key), verdicts: keep ? pages!.verdicts : new Map() };
     }
     const k = `${rel}|${st.size}|${st.mtimeMs}`;
+    if (!pages.idx) return true;
     const known = pages.verdicts.get(k);
     if (sealedExists && !key) return !(known?.sealedChecked && known.clean); // locked: only a page already judged clean against the sealed words
     if (known !== undefined && (known.sealedChecked || !sealedExists)) return !known.clean;
@@ -412,7 +415,10 @@ export function createMuseumServer(opts: ServeOptions) {
     // One whose title, text or public details name a record that isn't shown is held back with them, as on the published site.
     const cleared = limited || !seesPrivate;
     let idx: ReturnType<typeof museumIndex> | undefined;
-    const noteIdx = () => (idx ??= museumIndex(dir, key));
+    // A session that is given only cleared words gets none when what is sealed can't be read, as if it held no key: its desk still opens.
+    if (cleared) idx = indexIf(key);
+    const blind = cleared && !idx;
+    const noteIdx = () => (idx ??= blind ? committedIndex(dir) : museumIndex(dir, key));
     const hiddenIds = new Set(seesPrivate ? [] : full.records.filter((r) => (r as { visibility?: string }).visibility === "private" || !wordsCleared("record", r as never, noteIdx())).map((r) => r.id));
     // A phone, or the owner's passcode from another device, is told nothing of the private records: not how many there are, not their ids
     // or kinds (Shuck, 2026-12-19: no private count anywhere; the phone count finding, 2026-12-21). The one exception is what this very
@@ -423,7 +429,7 @@ export function createMuseumServer(opts: ServeOptions) {
     // what is committed and, when this session holds the key, what is sealed.
     // With a vault and no key (the operator, a phone signed in without the passcode), the sealed words are out of reach, so the gate
     // can't judge: no free text goes at all, only rows with none, or ones the owner overrode for exactly that text (Andrew, 2026-12-21).
-    const keyless = cleared && vaultExists(dir) && !key;
+    const keyless = blind || (cleared && vaultExists(dir) && !key);
     const ok = (kind: Gated, row: unknown) => !cleared || clearedFor(kind, row as Record<string, unknown>, noteIdx, keyless);
     // MW-OVS-039: a retired record may have been private, and nothing says so once it is gone. A decided proposal still names and quotes it,
     // so a session that can't open private records isn't given one that rests on a retired record.
@@ -604,7 +610,9 @@ export function createMuseumServer(opts: ServeOptions) {
       const shownRec = (id: unknown) => { try { return !visitorHidden(JSON.parse(readFileSync(join(dir, "src/model/records", `${String(id ?? "").split("#")[0]}.json`), "utf8"))); } catch { return false; } };
       if (kind === "link" ? !shownRec(r.from) || !shownRec(r.to) : !shownRec(r.record) || !shownRec((r.claim as { span?: unknown } | undefined)?.span)) return r;
     }
-    const idx = museumIndex(dir, g.key, kind === "record" || kind === "bothstand" ? String(r.id) : undefined);
+    let idx: ReturnType<typeof museumIndex>;
+    try { idx = museumIndex(dir, g.key, kind === "record" || kind === "bothstand" ? String(r.id) : undefined); }
+    catch (e) { if (e instanceof Unreadable) throw new DeskError(409, g.atLaptop ? e.message : UNREADABLE); throw e; }
     const words = !wordsCleared(kind, r, idx);
     if (!words && rowCleared(kind, r, idx)) return r;
     const refusal = words ? (kind !== "record" || rowCleared(kind, r, idx) ? wordsRefusal(kind) : WORDS_REFUSAL.replace("This record's title, text or public details mention", "This record's notes, and its title, text or public details, mention")) : kind === "record" ? NOTE_REFUSAL : NOTE_REFUSAL.replace("This note", kind === "question" ? "This question" : kind === "evidence" ? "This evidence note" : "This history note").replace("this record", kind === "question" ? "this question" : kind === "evidence" ? "this evidence link" : "this entry");
@@ -661,9 +669,18 @@ export function createMuseumServer(opts: ServeOptions) {
       if (!opts.quiet) console.error(`Sealing photographs: ${(e as Error).message}`);
     }
   }
+  /** Said to the owner at sign-in when the key file in place isn't the museum's, or their passcode doesn't open it. */
+  function keyWarning(key: Buffer | undefined): string | undefined {
+    if (!isMuseum(dir) || !vaultExists(dir)) return undefined;
+    let is: ReturnType<typeof keyInPlace>;
+    try { is = keyInPlace(dir); } catch { return "The key file here (private/vault.json) can't be read, so nothing private can be opened or added. Restore that file from a backup."; }
+    if (is === "other" || (key && is === "unknown")) return OTHER_KEY;
+    return key ? undefined : "Your passcode doesn't open the key file here (private/vault.json), so nothing private can be opened. If that file was changed or replaced, put this museum's own back, or restore from a backup.";
+  }
   /** A collection's photographs are sealed from the first one, so its vault is made when the owner first signs in with a passcode; the recovery code is shown once. */
   function vaultForCollection(token: string, passcode: string): string | undefined {
     if (!isMuseum(dir) || museumIntake(dir) !== "item" || vaultExists(dir) || desk.tier(token) !== "owner") return undefined;
+    if (sealedHere(dir)) return undefined; // its key file is lost: a new key would only hide that
     const made = createVault(dir, passcode);
     desk.setKey(token, made.key);
     audit(dir, { who: desk.who(token) ?? "owner", tier: "owner", action: "vault-created" });
@@ -1105,6 +1122,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const q = new URL(req.url ?? "", "http://x").searchParams;
       const keyed = () => {
         const k = desk.key(token);
+        if (vaultExists(dir)) { let other = false; try { other = keyInPlace(dir) === "other"; } catch { /* a damaged one is told of below */ } if (other) throw new DeskError(409, OTHER_KEY); }
         if (!k) throw new DeskError(423, vaultExists(dir) ? "The register is locked for this sign-in. Sign in with the owner passcode." : "There is no vault yet: turn on the private register first.");
         return k;
       };
@@ -1456,7 +1474,8 @@ export function createMuseumServer(opts: ServeOptions) {
       afterUnlock(desk.key(t));
       if (vaultExists(dir)) audit(dir, { who: String(b.name).slice(0, 80), tier: desk.tier(t) ?? "?", action: "sign-in" });
       setCookie(res, t, 12 * 3600);
-      return send(res, 200, { ok: true, ...(recovery ? { recovery } : {}) });
+      const warning = desk.tier(t) === "owner" ? keyWarning(desk.key(t)) : undefined;
+      return send(res, 200, { ok: true, ...(recovery ? { recovery } : {}), ...(warning ? { warning } : {}) });
     }
     if (path === "recover" && method === "POST") {
       const b = await readJson(req);
@@ -1545,6 +1564,7 @@ export function createMuseumServer(opts: ServeOptions) {
       try {
         copy = shareable ? shareableArchive(dir, (into) => G.extractHead(dir, into), desk.key(token), table(dir, hkey, { keepPrefix: true }), copyRoot) : G.archive(dir);
       } catch (e) {
+        if (e instanceof Unreadable) throw new DeskError(409, tier === "owner" && atLaptop(req, token, tier) ? e.message : UNREADABLE);
         if (!(e instanceof Unchecked)) throw e;
         // Only the owner is told which file: its name may say something too.
         throw new DeskError(409, tier === "owner" && e.links ? `${e.files.slice(0, 12).join(", ")} ${e.files.length === 1 ? "is a link" : "are links"} where the museum keeps its own files, so no copy was made. Put the real ${e.files.length === 1 ? "file or folder" : "files or folders"} there instead.` : tier === "owner" ? `${tooBig(e.files.slice(0, 12))}, so no copy was made. Make ${e.files.length === 1 ? "it" : "them"} smaller, or take ${e.files.length === 1 ? "it" : "them"} out of the museum.` : "No copy can be made just now. The owner has a file to see to first.");
@@ -1927,8 +1947,12 @@ export function createMuseumServer(opts: ServeOptions) {
               // The notes gate beyond the desk (Andrew, 2026-12-21): what would be published (records' notes, questions, evidence notes,
               // hand-written pages in public/) is checked against what is committed and what is sealed, so a hand edit is caught here.
               const sealedKey = desk.key(token);
+              const lost = (e: unknown) => (e instanceof Unreadable ? new DeskError(409, `${atLaptop(req, token, tier) ? e.message : UNREADABLE} Nothing was sent.`) : e);
+              try { needKeyFile(dir); } catch (e) { throw lost(e); }
               if (vaultExists(dir) && !sealedKey) throw new DeskError(423, "Sign in with your passcode first, so what would be published can be checked against what is sealed. Nothing was sent.");
-              const bad = pushBreaches(dir, commit, sealedKey, checks);
+              let bad: ReturnType<typeof pushBreaches>;
+              try { bad = pushBreaches(dir, commit, sealedKey, checks); }
+              catch (e) { throw lost(e); }
               if (bad.length) throw new DeskError(409, describeBreaches(bad), { noteGate: true, breaches: bad });
               const r = G.pushRemote(dir, commit, remote.token);
               if (!r.ok) throw new DeskError(502, /rejected|non-fast-forward|fetch first/i.test(r.out) ? "GitHub has commits the box doesn't. Take them first (Pull), then push." : `Couldn't reach GitHub: ${r.out}`);
@@ -2060,7 +2084,8 @@ export function createMuseumServer(opts: ServeOptions) {
       return serveFile(res, root, rel, policy);
     } catch (e) {
       const err = e as DeskError;
-      if (!res.headersSent) send(res, err.status ?? 500, { ...(e instanceof DeskError ? err.extra : undefined), ok: false, refusal: err.message });
+      if (e instanceof Unreadable && !res.headersSent) send(res, 409, { ok: false, refusal: UNREADABLE }); // whoever asks: its own words name private items
+      else if (!res.headersSent) send(res, err.status ?? 500, { ...(e instanceof DeskError ? err.extra : undefined), ok: false, refusal: err.message });
       if (!(e instanceof DeskError) && !opts.quiet) console.error(e);
     }
   };

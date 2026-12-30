@@ -9,7 +9,7 @@
 import { OLD_CHECK, randomId, randomIdsAccepted } from "./newid.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeMedia } from "./vault.ts";
+import { cannotSeal, writeMedia } from "./vault.ts";
 import { isStrippable, stripMetadata } from "./media.ts";
 import type { RunLog } from "./util.ts";
 
@@ -113,6 +113,8 @@ export function commit(dir: string, plan: Item[], log: RunLog): Outcome {
     }
   }
 
+  const unsealable = toWrite.some(({ item }) => item.media && item.dest) ? cannotSeal(dir) : undefined;
+  if (unsealable) throw new Error(unsealable); // before anything is written
   // The claims first: an ID, once handed out, is never handed out again.
   if (out.new.length) writeJson(seqPath, seq);
   const uploads = uploadsOf(dir);

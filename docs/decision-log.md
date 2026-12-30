@@ -487,3 +487,30 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **The designers reviewed the list and it stands (2026-12-29), with three additions:** a photograph whose file name gives a grade or a price gets a plain name when it is shown this way (one that can't be renamed here is left out); the panel says that photographs are published as they are; and it gives the title the site will show, where that changes, before anything is pressed.
 - **Everyday wording counts, and names tied to the item (Duet's V2 of #136, 2026-12-30):** a grade either way round and by any of the usual companies, coins too; the item's own grade however it is put; the common ways to say what was paid; file names with any sign, or an encoded one, between company and grade. A name that rests on the item loses a description, alias or note that tells, and is left out if its label does.
 - *Accepted cost:* the rule reads words, in English, so it leaves out some that only look like a sum ("worth 3 visits"), and no list of phrases is complete: the owner reads the item over before showing it. It can't read a photograph: a grade on a slab still shows in the picture.
+
+## 2026-12-29 (A private file that can't be read; private sums in other words)
+
+- **A damaged private file stops all publishing until it is restored from a backup (Andrew, 2026-12-29).** Whatever is published is checked against what is kept private. If any of that can't be read (an item's private details, the list of places, the words read off photographs, names of people, a private Both Stand entry, or a record itself), nothing can be cleared: a push, a shareable copy, a note and a hand-written page are all refused. Before, the part that couldn't be read dropped out of the check without a word.
+- **Only the owner at the laptop is told which file.** Its name may say something of what is kept. Anyone else is told that the museum can't be checked just now.
+- **The desk still opens,** and an item can still be hidden, so the owner can see what is wrong and put it right.
+- **The key file (`private/vault.json`) counts too.** If it is damaged or gone while anything sealed is still here, nothing is published, and signing in no longer makes a new key in its place: that would open nothing already sealed, and hide what is wrong.
+- **A private sum is held back however it is said:** "48k", "48 thousand" and "forty-eight thousand dollars" are 48,000. One rounded to the nearest thousand counts too.
+- **What was paid each time, each value, and who an item came from or went to are held back like a serial number,** a person's surname alone included. A name visitors already know, because a shown record is about that person, isn't.
+- *Accepted cost:* a different sum that comes near a private one ("48k" where 48,250 is private) is held back as well. A private file that is missing altogether, rather than damaged, can't be noticed: nothing lists what there should be.
+
+## 2026-12-30 (A copy taken without the passcode)
+
+- **It holds none of the owner's own pages or texts (Andrew, 2026-12-30: "yes, include the copy fix in the leak PR").** They can't be checked against what is sealed without the key, so they went out unchecked: a page that gave a sealed serial number was in an operator's copy. With the passcode, only the ones that give something away are left out, as before. Records, photographs, tools and settings are in both.
+
+## 2026-12-30 (#136 merged)
+
+- **Pull request 136 (the desk's privacy fixes) is merged (Andrew: "yes, merge #136 at f0afc90"),** after Duet's V2 pass on that version and 13 of 13 checks. Main is afd5991, the same files as the version tested. Duet's four small points (S3) wait until after 0.1.18.
+
+## 2026-12-30 (Duet's V2 of pull request 137, and what is added to it)
+
+- **All five findings are fixed in pull request 137 before it merges (Andrew's precautions sheet), and the change-of-key fault with them (Andrew: "yes, include the vault key change fix in #137").** It then needs fresh checks, Duet's V2 of that exact version, and Andrew's own merge word.
+- **A part of a name that is an everyday word isn't held on its own.** "Brown", "Hall" and "Park" are in everybody's captions. The whole name still is, and so is a part that is only a name.
+- **A copy taken without the passcode is made from what is allowed, not from what is left:** the records and the photographs they name, and this program's own tools and settings. In a copy taken with it, the program's own books keep only their known contents, a waiting proposal that gives something away goes, file names are checked, and a photograph with readable words in it is reduced to its picture or left out.
+- **A shown record's own words are judged for private numbers and sums, as its notes are.** A small number counts only beside a word about money, and a year only beside a sum.
+- **Nothing is sealed under a key file that isn't the museum's own.** The fingerprint of its key is kept beside it (`private/key-id`). A museum from before this gets one when a sign-in has opened what is sealed there. *Rejected:* keeping an unsealed original until the sealed one has been opened again (it would lie on the disk in the clear).
+- **A change of key takes private Both Stand entries and sealed originals with it.** They were left under the old key, which is thrown away.

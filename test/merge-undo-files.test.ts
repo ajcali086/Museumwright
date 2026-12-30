@@ -10,7 +10,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
+import { createVault } from "../src/vault.ts";
 import { freshMuseum, tmp } from "./helpers.ts";
+
+process.env.MW_VAULT_FAST = "1";
 
 const boxes: Box[] = [];
 after(() => { for (const b of boxes) b.server.close(); });
@@ -32,6 +35,7 @@ async function museum(name: string, { where = "public/images/uploads", faces = t
   }
   mkdirSync(join(dir, where), { recursive: true });
   for (const id of photo ? ["r-0001", "r-0002"] : []) writeFileSync(join(dir, where, `${id}.jpg`), JPEG);
+  createVault(dir, "owner passcode ok"); // what is sealed always has its key file: without it, nothing is published
   if (faces) { mkdirSync(join(dir, "private/faces"), { recursive: true }); writeFileSync(join(dir, FACES), "SYNTHETIC sealed faces"); }
   const rec = (id: string, more: object = {}) => ({ id, kind: held ? "object" : photo ? "image" : "document", rights_holder: "unknown", held: true, status: "verified", credit: "", title: `Photo ${id}`, ...(photo ? { caption: "The same photograph", media: [`${where}/${id}.jpg`] } : { passages: [{ id: "p1", text: "The same words" }] }), ...(held ? { visibility: "private" } : {}), ...more });
   write(dir, "src/model/records/r-0001.json", rec("r-0001"));

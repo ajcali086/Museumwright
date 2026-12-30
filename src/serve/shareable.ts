@@ -8,15 +8,18 @@
  * Stand evidence that quoted a hidden record reads as the owner's decision. What it is judged against is the committed tree itself.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Table } from "./handles.ts";
 import { hiddenFiles, withheld } from "./withheld.ts";
 import { clearUnfinished } from "../unfinished.ts";
-import { clearedFor, heldBack, joinHidden, lessMerges, lessNamed, lessSources, lessWorth, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, worthOf, type Gated, type NoteIndex } from "../notescan.ts";
+import { onlyPicture } from "../media.ts";
+import { outPath, render, STRUCTURE } from "../init.ts";
+import { RANDOM_ID } from "./sealedpairs.ts";
+import { clearedFor, heldBack, isMedia, joinHidden, lessMerges, lessNamed, lessSources, lessWorth, NEVER, noteIndex, overlaps, pointsTo, wordsCleared, wordsInside, worthOf, type Gated, type NoteIndex } from "../notescan.ts";
 import { vaultExists } from "../vault.ts";
-import { committedHiddenIn, firstBytes, scanMuseumFile, sealedHidden } from "../notegate.ts";
+import { committedHiddenIn, firstBytes, fromTemplate, scanMuseumFile, sealedHidden } from "../notegate.ts";
 
 type J = unknown;
 
@@ -128,6 +131,45 @@ function programJson(root: string, f: string): boolean {
     return false; // not JSON we can read: a text file like any other
   }
 }
+/** What every build makes again from the rest. */
+const GENERATED = /^public\/(?:data\/|admin\/config\.yml$)/;
+/** Every string in it, IDs and fingerprints aside: chance spells anything. */
+const says = (v: unknown): string[] =>
+  typeof v === "string" ? (/^(?:(?:plate:)?[a-z]{1,2}-[0-9a-z]+(?:#[\w-]+)?|(?:sha256:)?[0-9a-f]{32,})$/.test(v) ? [] : [v]) : typeof v === "number" ? [String(v)] : Array.isArray(v) ? v.flatMap(says) : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => [k, ...says(x)]) : [];
+/** The program's own books, with only what it keeps in them: numbers, IDs and fingerprints. Undefined for a file of rows, which has rules of its own. */
+function ownShape(f: string, x: unknown): unknown {
+  const o = (x && typeof x === "object" && !Array.isArray(x) ? x : {}) as Record<string, unknown>;
+  const only = (v: unknown, keys: string[]) => Object.fromEntries(Object.entries((v && typeof v === "object" ? v : {}) as Record<string, unknown>).filter(([k, n]) => keys.includes(k) && typeof n === "number"));
+  if (f === "meta/sequences.json") {
+    const row = (v: unknown) => { const p = (v as { prefix?: unknown } | null)?.prefix; return { ...(typeof p === "string" && /^[a-z]{1,2}-$/.test(p) ? { prefix: p } : {}), ...only(v, ["width", "next"]) }; };
+    const claims = Object.entries((o.claims && typeof o.claims === "object" ? o.claims : {}) as Record<string, unknown>).filter(([k, id]) => /^(?:sha256:)?[0-9a-f]{64}$/.test(k) && typeof id === "string" && /^r-[0-9a-z]+$/.test(id));
+    return { ...Object.fromEntries(["record", "correction"].filter((k) => k in o).map((k) => [k, row(o[k])])), claims: Object.fromEntries(claims) };
+  }
+  if (f === "src/data/triage.json") {
+    const cut = (v: unknown) => only(v, ["stage", "review", "reshoot"]);
+    return { schema: 1, cutoffs: cut(o.cutoffs), ...only(o, ["tunedAt"]), log: (Array.isArray(o.log) ? o.log : []).map((c: Record<string, unknown> | null) => ({ ...only(c, ["at", "n"]), from: cut(c?.from), to: cut(c?.to) })) };
+  }
+  if (f === "src/model/sealed-kept.json") return Array.isArray(x) ? x.filter((id) => typeof id === "string" && RANDOM_ID.test(id)) : [];
+  return undefined;
+}
+/** The museum's tools, settings and plain pages, all of which this program ships. */
+const TOOLS = /^(?:scripts\/|packs\/|\.github\/|\.gitignore$|(?:package|vercel)\.json$|public\/|src\/cms\/)/;
+/** In a copy that can't be checked, those are this program's own: one the owner changed or added can't be told from an older one. */
+function toolsOnly(at: string) {
+  for (const f of walk(at)) if ((TOOLS.test(f) || /^(?:package-lock|tsconfig)\.json$|(?:^|\/)\./.test(f)) && !f.startsWith("private/") && !f.endsWith("/.gitkeep")) rmSync(join(at, f), { force: true });
+  for (const f of walk(STRUCTURE)) if (TOOLS.test(outPath(f))) shipped(at, outPath(f));
+}
+/** This program's own copy of one of those, put in its place. False if it ships none. */
+function shipped(at: string, to: string): boolean {
+  const from = join(STRUCTURE, to === ".gitignore" ? "gitignore" : to);
+  if (!TOOLS.test(to) || !existsSync(from)) return false;
+  let slug = "museum", title = "";
+  try { const m = JSON.parse(readFileSync(join(at, "src/model/museum.json"), "utf8")) as { slug?: unknown; title?: unknown }; title = typeof m.title === "string" ? m.title : ""; if (typeof m.slug === "string" && /^[a-z][a-z-]{0,60}$/.test(m.slug)) slug = m.slug; } catch { /* its plain name will do */ }
+  const b = readFileSync(from);
+  mkdirSync(dirname(join(at, to)), { recursive: true });
+  writeFileSync(join(at, to), b.includes("@@MW_") ? render(to, b.toString("utf8"), { slug, title, repo: "" }) : b);
+  return true;
+}
 /** Files the notes gate can't read (text over 8 MB), or links where the museum keeps its records and their files: no copy is made until the owner has seen to them. */
 export class Unchecked extends Error {
   files: string[];
@@ -238,12 +280,45 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
     // is such a text file too (Andrew, 2026-12-22), and so is one that can't be read as JSON. One too big to read stops the copy, by name (Andrew, 2026-12-22).
     // A hidden record's own file goes first (MW-OVS-018): only its JSON was left out before.
     for (const f of [...hiddenFiles(at, w), ...w.pairs, ...w.records, ...w.heldBack]) if (!f.split("/").includes("..") && lstatSync(join(at, f), { throwIfNoEntry: false })?.isFile()) rmSync(join(at, f), { force: true });
+    // The photographs a shown record names: visitors see them, whatever they are called.
+    const named = new Set(rows("src/model/records").flatMap(({ r }) => (Array.isArray(r.media) ? r.media.map((m) => String(m).split("/").pop()!) : [])));
+    if (keyless) toolsOnly(at);
     const big: string[] = [];
     for (const f of walk(at)) {
-      if (programJson(at, f)) continue;
-      if (SEALED_STORE.test(f) && firstBytes(join(at, f), 8192).includes(0)) continue;
-      const is = scanMuseumFile(at, f, notes); // the program's own file, unchanged, is clean: nothing in it is the owner's (Andrew, 2026-12-21)
-      if (is === "mentions") rmSync(join(at, f), { force: true });
+      const file = join(at, f), drop = () => rmSync(file, { force: true });
+      if (GENERATED.test(f)) { drop(); continue; } // every build makes it again
+      if (programJson(at, f)) {
+        const data = JSON.parse(readFileSync(file, "utf8")) as unknown;
+        const own = ownShape(f, data);
+        if (own !== undefined) { if (JSON.stringify(own) !== JSON.stringify(data)) put(f, own); continue; }
+        // A proposal quotes and proposes words, and nothing else has judged them (Duet's V2 of #137).
+        if (f.startsWith("src/data/corrections/") && (keyless || says(data).some((t) => overlaps(t, notes)))) drop();
+        continue;
+      }
+      if (SEALED_STORE.test(f) && firstBytes(file, 8192).includes(0)) continue;
+      const bytes = readFileSync(file);
+      // The program's own file, unchanged, is clean: nothing in it is the owner's (Andrew, 2026-12-21). Without the key, all the tools are ours by now.
+      if (fromTemplate(f, bytes) || (keyless && (TOOLS.test(f) || /(?:^|\/)\.gitkeep$/.test(f) && !bytes.length))) continue;
+      const name = f.split("/").pop()!, media = isMedia(f, bytes.subarray(0, 8192)) && bytes.subarray(0, 8192).includes(0);
+      // Without the key nobody can tell whether the owner's own words give away something sealed, so none of them go, as with every note: only
+      // the museum's own tools, and the photographs a shown record names, less anything that can be read in them.
+      if (keyless) {
+        const photo = media && named.has(name) ? onlyPicture(bytes, name.split(".").pop()!) : undefined;
+        if (!photo) drop();
+        else if (photo.length !== bytes.length) writeFileSync(file, photo);
+        continue;
+      }
+      // With it, what mentions something goes: by its words, by its name, or by what can be read inside a photograph.
+      if (overlaps(name.replace(/\.[a-z0-9]{1,5}$/i, "").replace(/[_%]+/g, " "), notes)) { drop(); continue; }
+      if (media) {
+        if (!overlaps(wordsInside(bytes), notes)) continue;
+        const photo = onlyPicture(bytes, name.split(".").pop()!);
+        if (photo && !overlaps(wordsInside(photo), notes)) writeFileSync(file, photo);
+        else drop();
+        continue;
+      }
+      const is = scanMuseumFile(at, f, notes);
+      if (is === "mentions") { drop(); shipped(at, f); } // a setting or a tool the site needs goes back as this program ships it
       else if (is === "unchecked") big.push(f);
     }
     if (big.length) throw new Unchecked(big);

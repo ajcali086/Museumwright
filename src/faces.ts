@@ -25,7 +25,7 @@
  */
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { VaultError, canSealMedia, readMedia, writeMedia } from "./vault.ts";
+import { OTHER_KEY, VaultError, canSealMedia, keyInPlace, readMedia, writeMedia } from "./vault.ts";
 
 export const FACES = "private/faces";
 const SAFE = /^[\w-]+$/;
@@ -112,7 +112,7 @@ export function readState(dir: string, key: Buffer): FaceState {
   return { ...emptyState(), ...(JSON.parse(readMedia(dir, key, `${FACES}/${STATE}.sealed`).toString("utf8")) as FaceState) };
 }
 export function writeState(dir: string, s: FaceState) {
-  if (!canSealMedia(dir)) throw new VaultError("Turn the private register on first: faces are kept sealed in it.");
+  if (!canSealMedia(dir)) throw new VaultError(keyInPlace(dir) === "other" ? OTHER_KEY : "Turn the private register on first: faces are kept sealed in it.");
   writeMedia(dir, `${FACES}/${STATE}.sealed`, Buffer.from(JSON.stringify(s), "utf8"));
 }
 
