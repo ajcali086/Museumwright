@@ -1,14 +1,14 @@
 /** "Show it, no values" leaves out more than "Show it" (Andrew, 2026-12-29), and "Show it" publishes what it always did. Data: SYNTHETIC. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { box, client, type Box } from "./admin/box.ts";
 import { lessWorth, tellsWorth } from "../src/notescan.ts";
 import { unlockOwner } from "../src/vault.ts";
 import { shareableArchive } from "../src/serve/shareable.ts";
-import { describeWithheld, withheldToSend } from "../src/serve/withheld.ts";
+import { anyWithheld, describeWithheld, withheldToSend } from "../src/serve/withheld.ts";
 import { freshMuseum, run, tmp } from "./helpers.ts";
 
 process.env.MW_VAULT_FAST = "1";
@@ -174,5 +174,78 @@ describe("a museum with one item shown and one shown with no values", () => {
     const done = await c.req("visibility-many", { ids: ["r-abcd2347"], visibility: "public-no-value" });
     assert.equal(done.body.ok, true, JSON.stringify(done.body));
     assert.ok(!slice().includes("cost $5"));
+  });
+});
+
+describe("public-repository push check for items shown with no values (SYNTHETIC)", () => {
+  const base = { rights_holder: "unknown", held: true, status: "verified", credit: "" };
+  const init = (name: string) => {
+    const d = freshMuseum(name);
+    mkdirSync(join(d, "packs"), { recursive: true });
+    for (const sub of ["entities", "questions", "both-stand"]) mkdirSync(join(d, "src/model", sub), { recursive: true });
+    copyFileSync(new URL("../structure/packs/collector.json", import.meta.url), join(d, "packs/collector.json"));
+    const mf = join(d, "src/model/museum.json");
+    writeFileSync(mf, JSON.stringify({ ...JSON.parse(readFileSync(mf, "utf8")), pack: "collector", media_policy: "strip" }, null, 2) + "\n");
+    return d;
+  };
+
+  it("attack: refuses a public push when a no-values record has no values itself, but linked evidence gives a price", () => {
+    const d = init("nv-push-evidence");
+    write(d, "src/model/records/r-0001.json", { ...base, id: "r-0001", kind: "document", title: "Plain receipt", visibility: "public-no-value", passages: [{ id: "p1", text: "Delivered Tuesday." }] });
+    write(d, "src/model/records/r-0002.json", { ...base, id: "r-0002", kind: "document", title: "Note", visibility: "public", passages: [{ id: "p1", text: "Ordinary." }] });
+    write(d, "src/model/evidence.json", [{ id: "ev-1", record: "r-0002", type: "supports", curator: "t", date: "2026-01-01", claim: { span: "r-0001#p1", quote: "Delivered" }, note: "Paid $9,876." }]);
+    git(d, "init", "-q"); git(d, "add", "-A"); git(d, "commit", "-qm", "init");
+    const w = withheldToSend(d, git(d, "rev-parse", "HEAD"));
+    assert.equal(anyWithheld(w), true);
+    assert.deepEqual(w.partly, ["src/model/records/r-0001.json"]);
+  });
+
+  it("attack: refuses a public push when a grade was removed from a no-values record, or the record was deleted, and stays in git history", () => {
+    const d = init("nv-push-history");
+    write(d, "src/model/records/r-0001.json", { ...base, id: "r-0001", kind: "object", subtype: "card", title: "Plain card", visibility: "public-no-value", fields: { player: "Alex Test", grader: "PSA", grade: "9" } });
+    git(d, "init", "-q"); git(d, "add", "-A"); git(d, "commit", "-qm", "with grade");
+    assert.equal(anyWithheld(withheldToSend(d, git(d, "rev-parse", "HEAD"))), true, "control: grade on current record is refused");
+    write(d, "src/model/records/r-0001.json", { ...base, id: "r-0001", kind: "object", subtype: "card", title: "Plain card", visibility: "public-no-value", fields: { player: "Alex Test" } });
+    git(d, "commit", "-qam", "grade removed");
+    assert.equal(anyWithheld(withheldToSend(d, git(d, "rev-parse", "HEAD"))), true, "removed grade still in git history");
+    rmSync(join(d, "src/model/records/r-0001.json"));
+    git(d, "add", "-A"); git(d, "commit", "-qm", "deleted");
+    assert.equal(anyWithheld(withheldToSend(d, git(d, "rev-parse", "HEAD"))), true, "deleted no-values record still in git history");
+  });
+
+  it("attack: refuses a public push after neutralNames renames a grade-named photograph whose old name stays in git history", async () => {
+    const d = init("nv-push-renamed");
+    const jpg = readFileSync(new URL("./fixtures/angie/plate-01.jpg", import.meta.url));
+    mkdirSync(join(d, "media/uploads"), { recursive: true });
+    writeFileSync(join(d, "media/uploads/psa_7-front.jpg"), jpg);
+    write(d, "src/model/records/r-0001.json", { ...base, id: "r-0001", kind: "image", title: "Plain card", caption: "", visibility: "public", media: ["media/uploads/psa_7-front.jpg"] });
+    git(d, "init", "-q"); git(d, "add", "-A"); git(d, "commit", "-qm", "with grade photo");
+    const srv = await box(d, tmp("nv-push-renamed-state"));
+    try {
+      const cli = client(srv.url);
+      await cli.req("setup", { code: srv.setupCode, passcode: "owner passcode ok", name: "Owner" });
+      const res = await cli.req("visibility-many", { ids: ["r-0001"], visibility: "public-no-value" });
+      assert.equal(res.body.ok, true);
+    } finally { srv.server.close(); }
+    assert.equal(anyWithheld(withheldToSend(d, git(d, "rev-parse", "HEAD"))), true);
+  });
+
+  it("attack: refuses a public push when an item is set to no values on disk and not saved yet, or was shown with no values once; and says so", () => {
+    const d = init("nv-push-disk"), rec = (visibility: string) => write(d, "src/model/records/r-0001.json", { ...base, id: "r-0001", kind: "object", subtype: "card", title: "Plain card", visibility, fields: { grade: "9" } });
+    rec("public"); git(d, "init", "-q"); git(d, "add", "-A"); git(d, "commit", "-qm", "shown");
+    const held = () => withheldToSend(d, git(d, "rev-parse", "HEAD"));
+    assert.equal(anyWithheld(held()), false, "control: shown with its grade");
+    rec("public-no-value");
+    assert.equal(anyWithheld(held()), true, "on disk only");
+    git(d, "commit", "-qam", "no values"); rec("public"); git(d, "commit", "-qam", "shown again");
+    assert.deepEqual(held().partly, ["src/model/records/r-0001.json"]);
+    assert.match(describeWithheld(held()), /^1 item shown with no values, now or before, whose grade or worth may still be in/);
+  });
+
+  it("control: a museum with only public records (never private, never public-no-value) is still allowed to push", () => {
+    const d = init("nv-push-control");
+    write(d, "src/model/records/r-0001.json", { ...base, id: "r-0001", kind: "object", subtype: "card", title: "Plain card", visibility: "public", fields: { player: "Alex Test" } });
+    git(d, "init", "-q"); git(d, "add", "-A"); git(d, "commit", "-qm", "init");
+    assert.equal(anyWithheld(withheldToSend(d, git(d, "rev-parse", "HEAD"))), false);
   });
 });
