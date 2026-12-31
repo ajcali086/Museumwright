@@ -135,35 +135,56 @@ function setShellChrome(visible) {
   if (sh) sh.classList.toggle("no-sidebar", !visible);
 }
 
-/** Privacy-safe HUD status pills: strictly derived from S (already tier-scoped by the server). Zero prices/values/grades/serials/certs/places. */
+/**
+ * Privacy-safe HUD status pills: strictly derived from S (already tier-scoped by the server). Zero prices/values/grades/serials/certs/places.
+ * "The owner at the laptop" is the owner on this computer, not a paired phone and not the owner's passcode from another device
+ * (src/serve/server.ts:160). Only that session is sent the private records (src/serve/server.ts:166), so only it may show a private count.
+ */
+const ownerAtLaptop = () => S.tier === "owner" && S.here !== false && S.device !== true;
 function updateHud() {
   const box = document.getElementById("hud-pills");
   if (!box || !S) return;
   const pills = [];
-  const tierLabels = { owner: "Owner", family: "Family", operator: "Operator (no values)", appraiser: "Appraiser" };
+  const tierLabels = { owner: "Owner", family: "Family", operator: "Operator", appraiser: "Appraiser" };
   const roleClass = S.tier === "owner" ? "role-owner" : S.tier === "family" ? "role-family" : "role-operator";
   pills.push(h("span", { class: `hud-pill ${roleClass}`, id: "hud-role" }, mwIcon("user"), tierLabels[S.tier] ?? S.tier));
 
-  if ((S.tier === "owner" || S.tier === "family") && S.vault?.present) {
-    pills.push(h("span", { class: "hud-pill good", id: "hud-vault" }, mwIcon("unlock"), "Private register unlocked"));
-  } else if (S.tier === "operator") {
-    pills.push(h("span", { class: "hud-pill priv", id: "hud-vault" }, mwIcon("shield"), "Values & locations hidden"));
+  const items = (S.records ?? []).filter(isItem);
+  const priv = items.filter((r) => (r.visibility ?? "private") === "private").length;
+  // Private records are held back from this session: the owner away from the laptop is sent a stub instead (src/serve/server.ts:426, 511).
+  const heldBack = S.here === false || S.device === true || !!S.privateStub;
+
+  if (S.vault?.present) {
+    if (S.tier === "owner" && !ownerAtLaptop()) {
+      pills.push(h("span", { class: "hud-pill priv", id: "hud-vault" }, mwIcon("lock"), "Private details open only at the laptop"));
+    } else if ((S.tier === "owner" || S.tier === "family") && S.vault.unlocked === true) {
+      pills.push(h("span", { class: "hud-pill good", id: "hud-vault" }, mwIcon("unlock"), "Private register unlocked"));
+    } else if (S.tier === "owner" || S.tier === "family") {
+      pills.push(h("span", { class: "hud-pill priv", id: "hud-vault" }, mwIcon("lock"), "Private register locked"));
+    } else if (S.tier === "operator") {
+      // The operator never reaches the register (src/serve/server.ts:824-830); private records show only when the owner allowed it (src/serve/server.ts:166).
+      pills.push(priv > 0
+        ? h("span", { class: "hud-pill priv", id: "hud-vault" }, mwIcon("shield"), "Private records shown · values & locations hidden")
+        : h("span", { class: "hud-pill priv", id: "hud-vault" }, mwIcon("shield"), "Values & locations hidden"));
+    }
   }
 
   if (S.tier !== "appraiser") {
-    const items = (S.records ?? []).filter(isItem);
     const pub = items.filter((r) => (r.visibility ?? "private") !== "private").length;
-    const priv = items.filter((r) => (r.visibility ?? "private") === "private").length;
     if (S.collector || items.length > 0) {
       pills.push(h("span", { class: "hud-pill good", id: "hud-public-count" }, mwIcon("globe"), `${pub} public`));
-      // Show private count ONLY to owner or when this tier can already see private records in S.records.
-      if (S.tier === "owner" || priv > 0) {
+      // The private count only where this session is sent the private records: the owner at the laptop, or another tier that can already list them (priv > 0).
+      if (S.tier === "owner" ? ownerAtLaptop() && !heldBack : priv > 0) {
         pills.push(h("span", { class: "hud-pill priv", id: "hud-private-count" }, mwIcon("lock"), `${priv} private`));
+      } else if (S.tier === "owner" && heldBack) {
+        pills.push(h("span", { class: "hud-pill priv", id: "hud-private-note" }, mwIcon("lock"), "Private count shown only at the laptop"));
       }
     }
-    if (S.tier === "owner") {
+    if (S.tier === "owner" && ownerAtLaptop()) {
       if (S.vault?.lastBackup) pills.push(h("span", { class: "hud-pill good", id: "hud-backup" }, mwIcon("check"), `Backup ${S.vault.lastBackup.slice(0, 10)}`));
       else pills.push(h("a", { href: "#/register", class: "hud-pill warn", id: "hud-backup" }, mwIcon("alert"), "No backup yet"));
+    } else if (S.tier === "owner") {
+      if (S.vault?.lastBackup) pills.push(h("span", { class: "hud-pill good", id: "hud-backup" }, mwIcon("check"), `Backup ${S.vault.lastBackup.slice(0, 10)}`));
     } else if (S.tier === "operator" && !S.vault?.lastBackup) {
       pills.push(h("span", { class: "hud-pill warn", id: "hud-backup" }, mwIcon("alert"), "Backup: ask owner"));
     }
@@ -215,7 +236,7 @@ function say(result) {
     // A refusal that points at the tools update has nowhere to go from here: put the way there in the notice.
     if (/publishing tools are older/.test(msg)) notice.append(" ", h("a", { href: "#/both-stand" }, "Update them now"));
     // Fix 1: Only when the server itself reports restoring from a backup (owner at laptop; src/notegate.ts:29, src/serve/server.ts:615,676,678), offer a link to Register. Never invent causes or add detail for generic UNREADABLE.
-    if (S?.tier === "owner" && /Restore (?:it|them|that file|from a backup)/i.test(msg)) notice.append(" ", h("a", { href: "#/register" }, "Open Private register"));
+    if (S && ownerAtLaptop() && /Restore (?:it|them|that file|from a backup)/i.test(msg)) notice.append(" ", h("a", { href: "#/register" }, "Open Private register"));
     // Fix 2: Only when the vault exists (src/serve/server.ts:1482) and the owner passcode was rejected, point to the verified recovery path (desk/desk.js:231-244, src/serve/server.ts:1480-1488).
     if (msg === "That isn't the owner passcode." && S?.vault?.present) notice.append(" If you lost your passcode, sign out and use your recovery code on the sign-in screen.");
     // Only offered to the owner at the laptop (the box sends the label only then); never a default, and logged by the box.
