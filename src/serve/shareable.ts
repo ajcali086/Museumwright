@@ -426,6 +426,9 @@ export function shareableArchive(dir: string, committed: (into: string) => unkno
         else writeFileSync(join(at, f), JSON.stringify(named, null, 2) + "\n");
       }
     }
+    // A question lists no evidence that was left out for any reason, as on the site.
+    const stays = new Set(listed("src/model/evidence.json").map((e) => String(e.id)));
+    for (const { f, r } of rows("src/model/questions")) if (Array.isArray(r.evidence) && r.evidence.some((x) => !stays.has(String(x)))) put(f, { ...r, evidence: r.evidence.filter((x) => stays.has(String(x))) });
     // No record or proposal keeps a sequential ID in the copy (Shuck, 2026-12-21, 17:36): each is renamed, in every text file and every
     // file name, to its prefix and a keyed handle (handles.ts). The key that makes them never goes into the copy.
     if (rename) {

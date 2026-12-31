@@ -1428,14 +1428,19 @@ const WORTH = [
 ];
 const SUMS = WORTH.filter((r) => !/psa|mint|grad|holder|proof|\bms\|/.test(r.source));
 /** The ways a text is looked at for what a thing is worth: as written, with every sign between words a space, and as the notes check reads it (tags, look-alike letters, unseen characters). */
-function worthReadings(text: string): string[] {
+function readWorth(text: string): string[] {
   let t = text;
   for (let i = 0; i < 2 && /%[0-9a-f]{2}/i.test(t); i++) t = t.replace(/(?:%[0-9a-f]{2})+/gi, (x) => { try { return decodeURIComponent(x); } catch { return x; } });
   t = t.normalize("NFKC").replace(/[\p{Cf}\p{Mn}]/gu, "").replace(/[\u2010-\u2015]/g, "-");
   const apart = t.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"); // "SoldFor900"
   const plain = (x: string) => x.replace(/<[^<>\n]{0,200}>/g, "").replace(/(?:[^\p{L}\p{N}\n]|_)+/gu, " ");
-  return [...new Set([t, plain(t), plain(apart), ...readings(t)])];
+  // Two that differ only in their capitals read the same to every check but "2.5M", which looks for the capital: the one as written stays.
+  const seen = new Set<string>();
+  return [t, plain(t), plain(apart), ...readings(t)].filter((x) => { const low = x.toLowerCase(); return !seen.has(low) && !!seen.add(low); });
 }
+/** The last answer, kept: the same words are asked about several times over, one check after another. */
+const lately = <T>(make: (text: string) => T) => { let of: string | undefined, was: T; return (text: string): T => { if (text !== of) { was = make(text); of = text; } return was; }; };
+const worthReadings = lately(readWorth);
 /** Does a text speak of money: a sign, a coin's name, a price paid or asked? (A grade alone doesn't.) */
 const saysSum = (text: string): boolean => worthReadings(text).some((t) => SUMS.some((r) => r.test(t)));
 /** Does a text say what something is worth: a sum of money, or a grade on its company's scale? Broad on purpose: what is left out by mistake can still be shown with "Show it". */
@@ -1444,10 +1449,15 @@ export function tellsWorth(text: string): boolean {
 }
 const escaped = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SPOKEN_GRADE = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+/** Words and figures only, with one space between them. */
+const flat = (x: unknown) => String(x ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, " ").replace(/\.(?!\p{Nd})/gu, " ").replace(/ +/g, " ").trim();
+/** A text's readings, flat, and those of a file name without its ending. */
+const flatReadings = lately((text) => [...new Set([...new Set([text, text.replace(/\.[a-z0-9]{1,5}$/i, "")])].flatMap((t) => worthReadings(t)).map(flat))]);
+/** What is measured or counted, not graded: "it is 8 inches tall", "taken at 8 in the morning". */
+const COUNTED = "(?! (?:inch(?:es)?|feet|foot|cm|mm|years?|months?|weeks?|days?|hours?|minutes?|o clock|am|pm|a m|p m|in the (?:morning|afternoon|evening)|at night)(?!\\p{L}))";
 /** A record's own grade, grader and condition note, met in a text however they are put: "came back an 8", "Beckett: 9", the note's words in another order. */
 function tellsOwn(r: Record<string, unknown>): (text: string) => boolean {
   const f = (r.fields && typeof r.fields === "object" && !Array.isArray(r.fields) ? r.fields : {}) as Record<string, unknown>;
-  const flat = (x: unknown) => String(x ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, " ").replace(/\.(?!\p{Nd})/gu, " ").replace(/ +/g, " ").trim();
   const [grader, grade, note] = WORTH_FIELDS.map((k) => flat(f[k]));
   const tests: RegExp[] = [];
   const edge = (x: string) => `(?<![\\p{L}\\p{N}.])${x}(?![\\p{L}\\p{N}]|\\.\\p{Nd})`;
@@ -1456,15 +1466,16 @@ function tellsOwn(r: Record<string, unknown>): (text: string) => boolean {
     const whole = n ? SPOKEN_GRADE[Math.floor(Number(n))] : undefined;
     const g = `(?:${[grade, ...(n ? [n] : []), ...(whole ? (Number(n) % 1 ? [`${whole} and a half`, `${whole} point five`, `${Math.floor(Number(n))} and a half`, `${Math.floor(Number(n))} 1 2`] : [whole]) : [])].map(escaped).join("|")})`;
     if (grader) tests.push(re(`${edge(escaped(grader))}[^\\n]{0,40}?${edge(g)}`), re(`${edge(g)}[^\\n]{0,40}?${edge(escaped(grader))}`));
-    tests.push(re(`(?<!\\p{L})(?:back|got|as|at|an?|solid|strong|received|earned|scored|rated|is|was|it s) (?:an? |the |solid |strong |perfect )?${edge(g)}`));
+    tests.push(re(`(?<!\\p{L})(?:back|got|as|at|an?|solid|strong|received|earned|scored|rated|is|was|it s) (?:an? |the |solid |strong |perfect )?${edge(g)}${COUNTED}`));
+    // "8/10", "eight out of ten", "8 grade"; not 8/10/1952, or an 8 x 10.
+    tests.push(re(`${edge(g)} (?:(?:out )?of (?:an? )?)?(?:10|ten)(?![\\p{L}\\p{N}]|\\.\\p{Nd}| \\p{Nd})`), re(`${edge(g)} (?:point )?grade[ds]?(?!\\p{L})`));
     if (/\p{L}/u.test(grade) && grade.length >= 4) tests.push(re(edge(escaped(grade))));
   }
   if (note.length >= 4) tests.push(re(edge(escaped(note))));
   const words = [...new Set(note.match(/\p{L}{4,}/gu) ?? [])];
   return (text) => {
     if (!tests.length) return false;
-    const seen = [text, text.replace(/\.[a-z0-9]{1,5}$/i, "")].flatMap(worthReadings).map(flat);
-    return seen.some((t) => tests.some((x) => x.test(t)) || (words.length >= 2 && ((has) => words.every((w) => has.has(w)))(new Set(t.split(" ")))));
+    return flatReadings(text).some((t) => tests.some((x) => x.test(t)) || (words.length >= 2 && ((has) => words.every((w) => has.has(w)))(new Set(t.split(" ")))));
   };
 }
 const noValue = (r: Record<string, unknown>) => r.visibility === "public-no-value";
@@ -1483,7 +1494,9 @@ export function lessWorth<T extends Record<string, unknown>>(r: T): { row: T; le
     typeof v === "string" ? tellsWorth(v) || own(v) : Array.isArray(v) ? v.some(tells) : !!v && typeof v === "object" && (Object.entries(v).some(([n, x]) => tells(x) || named(n, x)) || together(v));
   /** What is written in parts: { by: "PSA", num: 8 }. */
   const together = (v: object) => { const t = Object.values(v).filter((x) => typeof x === "string" || typeof x === "number").join(" "); return t.length < 400 && (tellsWorth(t) || own(t)); };
-  const named = (n: string, x: unknown) => tellsWorth(n) || ((typeof x === "string" || typeof x === "number") && tellsWorth(`${n.replaceAll("_", " ")} ${x}`));
+  // The words themselves were looked at whole, so what the name adds is at their start: 400 letters and figures is far more than any check reaches.
+  const start = (x: string | number) => (typeof x === "string" && x.length > 1000 && !/[<%]/.test(x) ? /^(?:[^\p{L}\p{N}]*[\p{L}\p{N}]){0,400}/u.exec(x)![0] : x);
+  const named = (n: string, x: unknown) => tellsWorth(n) || ((typeof x === "string" || typeof x === "number") && tellsWorth(`${n.replaceAll("_", " ")} ${start(x)}`));
   const keep = new Set(["id", "kind", "subtype", "visibility", "rights_holder", "status", "held", "found_in", "follows"]);
   const made = new Set(["model", "tool", "extracted_at", "input_hash", "bytes_hashes"]);
   const row: Record<string, unknown> = { ...r };

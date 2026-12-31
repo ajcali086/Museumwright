@@ -28,8 +28,8 @@ describe("what says what a thing is worth", () => {
     for (const t of ["graded 8 by PSA", "Came back an 8 from the graders", "an eight from PSA", "Gem Mint 10", "graded 10", "grade: 9", "Beckett 9.5", "PCGS MS65", "NGC MS 63", "ANACS 40", "picked up for 40", "it fetched 900 at auction", "cost me a grand", "two grand", "got it at 40", "brought 900", "PSA <b>8</b>", "\u0420SA 8", "beckett-9.jpg", "gem-mint-10.jpg", "graded10.jpg", "pcgs-ms65.jpg", "ngc_ms63.jpg", "sold-for-900.jpg", "fetched900.jpg", "SoldFor900.jpg", "psa.7.jpg", "psa(7).jpg", "psa+7.jpg", "psa=7.jpg", "psa~7.jpg", "PSA%5F7.jpg", "psa%2E7.jpg", "PSA%255F7.jpg", "PSA came back with a 7", "BGS Black Label 10", "sealed in a 9 holder", "a gem ten", "asked 40 for it", "spent 900 on it", "set me back 900", "shelled out 900", "five figures", "comped at 900", "2.5M sale"]) assert.ok(tellsWorth(t), t);
     for (const t of ["A grand piano in the parlor", "Brought back from France in 1944", "Made in 1931", "Listed in the 1920 census", "Their house at 12 Main Street", "Hit 60 home runs", "photo_1952_porch.jpg", "IMG_2041.jpg", "Player: Willie Mays, card 261", "Received in 1944", "He dropped 2 passes", "Upgraded in 1990", "It took 3 days", "5 figures in the photograph"]) assert.ok(!tellsWorth(t), t);
     const left = (caption: string) => lessWorth({ id: "r-0001", kind: "object", visibility: "public-no-value", title: "x", caption, fields: { grader: "PSA", grade: "8", condition_note: "Light crease top left" } }).left.includes("caption");
-    for (const t of ["Came back an 8", "It got an eight", "8, says PSA", "A light crease on the top left corner"]) assert.ok(left(t), t);
-    for (const t of ["8 players on the field", "Top row, left to right", "Card 8 of the set"]) assert.ok(!left(t), t);
+    for (const t of ["Came back an 8", "It got an eight", "8, says PSA", "A light crease on the top left corner", "8/10", "An honest 8 / 10.", "eight out of ten", "8 out of 10", "8 grade", "card-8-10.jpg", "It was 8 when I got it"]) assert.ok(left(t), t);
+    for (const t of ["8 players on the field", "Top row, left to right", "Card 8 of the set", "It is 8 inches tall", "Taken at 8 in the morning", "Opened at 8 p.m.", "Dated 8/10/1952", "An album of 8 x 10 prints", "He is 8 years old"]) assert.ok(!left(t), t);
     const named = lessWorth({ id: "r-0001", kind: "object", visibility: "public-no-value", title: "x", fields: { "PSA 8": "yes", paid_usd: 500, card_number: 311 } });
     assert.deepEqual(named.row.fields, { card_number: 311 });
     assert.ok(lessWorth({ id: "r-0001", kind: "object", visibility: "public-no-value", title: "x", fields: { grading: { by: "PSA", num: 8 } } }).left.includes("fields.grading"), "written in parts");
@@ -72,6 +72,7 @@ describe("a museum with one item shown and one shown with no values", () => {
       { ...ev, id: "ev-002", claim: { span: "r-abcd2346#p2", quote: "Tuesday" } },
       { ...ev, id: "ev-003", claim: { span: "r-abcd2346#p2", quote: "Delivered" }, note: "Sold for 6,456." },
     ]);
+    write(dir, "src/model/questions/q-0001.json", { id: "q-0001", title: "When was it delivered?", what_we_know: "A weekday.", what_we_dont: "Which one.", what_might_answer_it: "A diary.", evidence_needed: "A diary.", last_known_source: ["r-abcd2347"], status: "open", evidence: ["ev-001", "ev-002", "ev-003"], curator: "t", date: "2026-12-15" });
     write(dir, "src/model/both-stand/which.json", { id: "which", title: "Was it $5,567", claim_a: { span: "r-abcd2346#p2", quote: "Tuesday" }, claim_b: { span: "r-abcd2347#p1", quote: "letter" }, status: "standing", opened_by: "t", opened_on: "2026-12-15", released: true });
     write(dir, "src/model/entities/a-shop.json", { id: "0a1b2c3d", slug: "a-shop", kind: "place", label: "Delivered", anchors: ["r-abcd2346"], aliases: ["The $4,679 shop"], description: "His PSA 8 rookie sold for 2,789 dollars", notes: [{ date: "2026-01-01", note: "Charged me $4,678." }] });
     write(dir, "src/model/entities/a-grade.json", { id: "0a1b2c3e", slug: "a-grade", kind: "person", label: "Mr PSA 8", aliases: [], anchors: ["r-abcd2346"] });
@@ -96,6 +97,9 @@ describe("a museum with one item shown and one shown with no values", () => {
     const all = execFileSync("sh", ["-c", "cat $(find src public meta -type f -name '*.json')"], { cwd: at, maxBuffer: 1 << 28 }).toString();
     assert.doesNotMatch(all, SECRET);
     assert.ok(all.includes("Shown Player"));
+    // Its question lists the evidence that is in it, and none that was left out, as on the site.
+    assert.deepEqual(JSON.parse(readFileSync(join(at, "src/model/questions/q-0001.json"), "utf8")).evidence, ["ev-002"]);
+    assert.doesNotMatch(all, /ev-00[13]/);
   });
 
   it("a public repository would hold what the site leaves out, so it counts as held back there", () => {

@@ -561,3 +561,9 @@ Verification scope: Linux harness only, built public output scanned for a plante
 - **A push stops and names each PDF, Word file or zip in public/ until the owner approves that file, and again if it changes (Andrew).** What they hold is packed, so the check for something kept private can't read it. Other office files, e-books and archives count too, and a file is known by what is in it as well as by its name. It is the last question, asked once nothing else stands in the way.
 - **An approval is for one path and one exact content,** and only the owner gives it, at the laptop. It is kept on that computer, outside the museum, so nothing that comes with a commit or a backup can approve a file. On another computer it is asked again. From the command line: `mw sync --approve <file>`, once for each.
 - Only public/ is asked about. A PDF attached to an item is shown or held with that item, as before.
+
+## 2026-12-31 (small points from the V2 of #136)
+
+- **A question in the shareable copy lists only evidence that is in the copy,** as on the site. It could still give the ID of evidence that was left out, and nothing more.
+- **"Show it, no values": an item's own grade is also found as "8/10", "eight out of ten" and "8 grade".** Dates (8/10/1952) and sizes (8 x 10) aren't taken for one, and neither is a grade's number before a measure or a time ("8 inches tall", "at 8 in the morning"). "It was 8 when I got it" is still left out: it may be a grade.
+- **The desk's first load is quicker with many records.** What "no values" would leave out of each is worked out in a little over half the time, with the same answers.
