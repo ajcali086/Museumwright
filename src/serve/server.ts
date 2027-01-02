@@ -109,6 +109,9 @@ export type ServeOptions = { /** Serve over TLS with this certificate. */ tls?: 
 /** What a saved GitHub token is, from its look alone (never the token). A classic one reaches every repository its owner has. */
 const tokenKind = (t?: string): "fine-grained" | "classic" | "unknown" | undefined => (!t ? undefined : t.startsWith("github_pat_") ? "fine-grained" : /^gh[pousr]_/.test(t) ? "classic" : "unknown");
 
+/** Where the desk asks for a picture. The slashes stay as they are: written as %2F, one would hide the record's ID after it from `table` (handles.ts). */
+export const mediaAddress = (path: string) => `/desk/api/media?path=${encodeURIComponent(path).replaceAll("%2F", "/")}`;
+
 export function createMuseumServer(opts: ServeOptions) {
   const bindNote = { default: "127.0.0.1", wider: "Opening the desk to the network is an explicit choice: mw desk --host 0.0.0.0." };
   const dir = resolve(opts.museum);
@@ -220,7 +223,19 @@ export function createMuseumServer(opts: ServeOptions) {
   type PageVerdict = { clean: boolean; sealedChecked: boolean };
   let pages: { looked: number; sig: string; unlocked: boolean; idx: ReturnType<typeof museumIndex> | undefined; verdicts: Map<string, PageVerdict> } | undefined;
   // Look again on the next request (not drop: a verdict judged with the sealed words stays good while they and the page are unchanged).
-  const pagesStale = () => void (pages && (pages.looked = 0));
+  const pagesStale = () => { if (pages) pages.looked = 0; if (shownBy) shownBy.looked = 0; };
+  let shownBy: { looked: number; sig: string; key?: Buffer; idx: ReturnType<typeof museumIndex> } | undefined;
+  /** What a session that is given only cleared words is judged against, as `state` judges it; kept while nothing it is made from changes. */
+  const shownIndex = (key?: Buffer) => {
+    const now = Date.now();
+    if (!shownBy || now - shownBy.looked > 1000 || shownBy.key !== key) {
+      const sig = `${hiddenSignature(dir)}#${sealedSignature(dir)}`;
+      shownBy = shownBy?.sig === sig && shownBy.key === key ? { ...shownBy, looked: now } : { looked: now, sig, key, idx: indexIf(key) ?? committedIndex(dir) };
+    }
+    return shownBy.idx;
+  };
+  /** A photograph of a record held back because its words name one that isn't shown: held back with it, as `state` holds the record. */
+  const wordsHold = (path: string, key?: Buffer) => readMuseum(dir).records.some((r) => ((r.media ?? []) as string[]).includes(path) && !wordsCleared("record", r as never, shownIndex(key)));
   function pageHeld(real: string, top: string): boolean {
     const rel = relative(top, real).split(sep).join("/");
     if (!isHandWritten(rel)) return false;
@@ -526,7 +541,7 @@ export function createMuseumServer(opts: ServeOptions) {
         .sort((a, b) => (a.status === "proposed" ? 0 : 1) - (b.status === "proposed" ? 0 : 1) || ((b as { rank?: number }).rank ?? 0) - ((a as { rank?: number }).rank ?? 0) || a.id.localeCompare(b.id, "en", { numeric: true })),
       collector: museumIntake(dir) === "item",
       triage: { ...cutoffsOf(dir), changes: readTriage(dir).log.length },
-      records: m.records.map((r) => ({ ...r, ...noValuesOf(r), ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? `/desk/api/media?path=${encodeURIComponent(p)}` : "/" + p.replace(/^public\//, "").replace(/^media\/uploads\//, "images/uploads/"))) })),
+      records: m.records.map((r) => ({ ...r, ...noValuesOf(r), ...heldOf(r), ...reshootOf(r, m.corrections), ...(keyed ? { newWords: newWordsOf(r) } : {}), passages: [...(r.passages ?? []), ...(((r as { sealedPassages?: { id: string; text: string }[] }).sealedPassages ?? []).map((p) => ({ ...p, machine_read: true })))], passageCount: (r.passages ?? []).length, files: r.media ?? [], media: (r.media ?? []).filter((p) => keyed || !p.startsWith("private/media/")).map((p) => (p.startsWith("private/media/") ? mediaAddress(p) : "/" + p.replace(/^public\//, "").replace(/^media\/uploads\//, "images/uploads/"))) })),
       entities: m.entities,
       unanchored: m.records.filter((r) => (r.kind === "image" || r.kind === "document") && !anchored.has(r.id)).map((r) => r.id),
       questions: m.questions,
@@ -1047,14 +1062,14 @@ export function createMuseumServer(opts: ServeOptions) {
         for (const r of records) for (const m of r.media ?? []) if (!byMedia.has(m)) byMedia.set(m, r);
         for (const r of records) {
           const hs = ((r as { source?: { bytes_hashes?: string[] } }).source?.bytes_hashes ?? []).map((h) => h.replace(/^sha256:/, ""));
-          (r.media ?? []).forEach((m, i) => hs[i] && m.startsWith("private/media/") && where.set(hs[i], { record: r.id, media: `/desk/api/media?path=${encodeURIComponent(m)}` }));
+          (r.media ?? []).forEach((m, i) => hs[i] && m.startsWith("private/media/") && where.set(hs[i], { record: r.id, media: mediaAddress(m) }));
         }
         // Plain pictures (a pulled page's images) are found by the hash of their file, remembered until the file changes.
         const plain = candidates(dir).list.filter((c) => !c.sealed);
         for (const c of plain) {
           const rec = byMedia.get(c.show ?? c.rel);
           const h = plainHash(c.rel);
-          if (h && rec && !where.has(h)) where.set(h, { record: rec.id, media: `/desk/api/media?path=${encodeURIComponent(c.show ?? c.rel)}` });
+          if (h && rec && !where.has(h)) where.set(h, { record: rec.id, media: mediaAddress(c.show ?? c.rel) });
         }
         return where;
       }
@@ -1540,7 +1555,7 @@ export function createMuseumServer(opts: ServeOptions) {
       const p = new URL(req.url ?? "", "http://x").searchParams.get("path") ?? "";
       // A photograph of a private record answers as missing to a session that may not open private records (the id in a sealed file's name is the record's).
       const ofRecord = /^private\/media\/(r-[0-9a-z]+)[-.]/.exec(p)?.[1];
-      if (!mayOpenPrivate(req, token, tier) && (privateMedia().has(p) || (ofRecord && privateIds().has(ofRecord)))) throw new DeskError(404, "No such photograph.");
+      if (!mayOpenPrivate(req, token, tier) && (privateMedia().has(p) || (ofRecord && privateIds().has(ofRecord)) || wordsHold(p, desk.key(token)))) throw new DeskError(404, "No such photograph.");
       if (!/^(private\/media|public\/images\/uploads|media\/uploads)\/[\w.-]+$/.test(p) || p.includes("..") || !existsSync(join(dir, p))) throw new DeskError(404, "No such photograph.");
       const k = desk.key(token);
       if (!k) throw new DeskError(423, "Photographs open only for a signed-in owner or family member.");

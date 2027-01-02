@@ -64,7 +64,7 @@ describe("pulled-page pictures at the desk (MW-DEFECT-001-C)", () => {
     const v = (await c.req("faces")).body;
     assert.equal(v.proposals.length, 1, "the three faces are one group to ask about");
     const url = v.proposals[0].faces[0].media as string;
-    assert.match(url, /public%2Fimages%2Fuploads%2Fpic-/);
+    assert.match(url, /public\/images\/uploads\/pic-/);
     const pic = await c.req(url.replace("/desk/api/", ""));
     assert.equal(pic.status, 200, "the crop's picture opens in the desk");
   });
