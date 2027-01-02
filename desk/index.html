@@ -9,42 +9,50 @@
     <link rel="stylesheet" href="/desk/desk.css" />
   </head>
   <body>
-    <header class="bar" id="bar" hidden>
-      <div class="museum"><a id="museum-title" href="#/home" class="plain">Desk</a> <a id="open-museum" href="/" target="_blank" rel="noopener">Open the museum ↗</a></div>
-      <nav id="nav" aria-label="The desk">
-        <div class="stage"><span class="stage-name">Start</span>
-          <a href="#/home" data-tab="home">Home</a>
-        </div>
-        <div class="stage"><span class="stage-name">Collection</span>
-          <a href="#/collection" data-tab="collection" hidden>My collection</a>
-          <a href="#/locations" data-tab="locations" hidden>Locations</a>
-          <a href="#/register" data-tab="register" hidden>Register</a>
-          <a href="#/people" data-tab="people" hidden>People</a>
-          <a href="#/add" data-tab="add">Add</a>
-        </div>
-        <div class="stage"><span class="stage-name">This computer</span>
-          <a href="#/status" data-tab="status">Status</a>
-          <a href="#/phones" data-tab="phones" hidden>Phones</a>
-        </div>
-        <div class="stage"><span class="stage-name">Archival work</span>
-          <a href="#/queue" data-tab="queue">Queue <span class="count" id="queue-count"></span></a>
-          <a href="#/records" data-tab="records">Records</a>
-          <a href="#/entities" data-tab="entities">Entities</a>
-          <a href="#/questions" data-tab="questions">Questions</a>
-          <a href="#/both-stand" data-tab="both-stand">Both Stand</a>
-          <a href="#/evidence" data-tab="evidence">Evidence</a>
-          <a href="#/check" data-tab="check">Check <span class="dot" id="check-dot"></span></a>
-        </div>
-        <div class="stage"><span class="stage-name">Site</span>
-          <a href="#/site" data-tab="site">Site</a>
-          <a href="#/sync" data-tab="sync">GitHub</a>
-          <a href="#/ids" data-tab="ids">IDs &amp; export</a>
-        </div>
-      </nav>
-      <div class="who"><span id="ver" class="meta"></span> <span id="who"></span> <button type="button" class="link" id="sign-out">Sign out</button></div>
+    <header class="bar hud" id="bar" hidden>
+      <div class="museum"><a id="museum-title" href="#/home" class="plain">Desk</a></div>
+      <div class="hud-pills" id="hud-pills" aria-label="Desk status"></div>
+      <div class="who">
+        <a id="open-museum" class="hud-link" href="/" target="_blank" rel="noopener">Open the museum ↗</a>
+        <span id="ver" class="meta"></span>
+        <span id="who"></span>
+        <button type="button" class="link" id="sign-out">Sign out</button>
+      </div>
     </header>
     <div id="notice" role="status" aria-live="polite" hidden></div>
-    <main id="view"><p class="quiet">Loading…</p></main>
+    <div class="shell" id="shell">
+      <aside class="sidebar" id="sidebar" hidden>
+        <nav id="nav" aria-label="The desk">
+          <div class="stage"><span class="stage-name">Collection</span>
+            <a href="#/home" data-tab="home">Home</a>
+            <a href="#/collection" data-tab="collection" hidden>My collection</a>
+            <a href="#/add" data-tab="add">Add</a>
+            <a href="#/locations" data-tab="locations" hidden>Locations</a>
+            <a href="#/register" data-tab="register" hidden>Register</a>
+            <a href="#/people" data-tab="people" hidden>People</a>
+          </div>
+          <div class="stage"><span class="stage-name">This computer</span>
+            <a href="#/status" data-tab="status">Status</a>
+            <a href="#/phones" data-tab="phones" hidden>Phones</a>
+          </div>
+          <div class="stage"><span class="stage-name">Site &amp; sync</span>
+            <a href="#/site" data-tab="site">Site</a>
+            <a href="#/sync" data-tab="sync">GitHub</a>
+            <a href="#/ids" data-tab="ids">IDs &amp; export</a>
+          </div>
+          <div class="stage"><span class="stage-name">Archive</span>
+            <a href="#/queue" data-tab="queue">Queue <span class="count" id="queue-count"></span></a>
+            <a href="#/records" data-tab="records">Records</a>
+            <a href="#/entities" data-tab="entities">Entities</a>
+            <a href="#/questions" data-tab="questions">Questions</a>
+            <a href="#/both-stand" data-tab="both-stand">Both Stand</a>
+            <a href="#/evidence" data-tab="evidence">Evidence</a>
+            <a href="#/check" data-tab="check">Check <span class="dot" id="check-dot"></span></a>
+          </div>
+        </nav>
+      </aside>
+      <main id="view"><p class="quiet" role="status" aria-live="polite">Loading…</p></main>
+    </div>
     <script src="/desk/qrcode.js"></script>
     <script src="/desk/queue-groups.js"></script>
     <script type="module" src="/desk/desk.js"></script>

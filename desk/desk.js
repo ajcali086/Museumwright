@@ -38,6 +38,168 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+const SVG_PATHS = {
+  lock: [["rect", { x: "3", y: "11", width: "18", height: "11", rx: "2" }], ["path", { d: "M7 11V7a5 5 0 0 1 10 0v4" }]],
+  unlock: [["rect", { x: "3", y: "11", width: "18", height: "11", rx: "2" }], ["path", { d: "M7 11V7a5 5 0 0 1 9.9-1" }]],
+  globe: [["circle", { cx: "12", cy: "12", r: "10" }], ["line", { x1: "2", y1: "12", x2: "22", y2: "12" }], ["path", { d: "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" }]],
+  shield: [["path", { d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" }]],
+  alert: [["path", { d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }], ["line", { x1: "12", y1: "9", x2: "12", y2: "13" }], ["line", { x1: "12", y1: "17", x2: "12.01", y2: "17" }]],
+  check: [["path", { d: "M22 11.08V12a10 10 0 1 1-5.93-9.14" }], ["polyline", { points: "22 4 12 14.01 9 11.01" }]],
+  user: [["path", { d: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" }], ["circle", { cx: "12", cy: "7", r: "4" }]],
+  git: [["circle", { cx: "18", cy: "18", r: "3" }], ["circle", { cx: "6", cy: "6", r: "3" }], ["path", { d: "M13 6h3a2 2 0 0 1 2 2v7" }], ["line", { x1: "6", y1: "9", x2: "6", y2: "21" }]],
+};
+function mwIcon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "mw-icon");
+  for (const [tag, attrs] of SVG_PATHS[name] ?? []) {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  }
+  return svg;
+}
+
+let activeShowTooCancel = null;
+/**
+ * Inline confirmation panel for showToo (attaching/pairing a private photo to an already-shown item).
+ * Default focus is on Cancel. Clicking away, Esc, Enter on load, focus loss, hash navigation,
+ * and re-render all cancel cleanly. No request is sent until an explicit click on the confirm button.
+ */
+function confirmShowToo({ slot, message, confirmLabel, onConfirm, onCancel }) {
+  if (activeShowTooCancel) activeShowTooCancel();
+  let settled = false;
+  const host = slot ?? view;
+  const cancelBtn = h("button", { type: "button", "data-showtoo-cancel": "1" }, "Cancel");
+  const confirmBtn = h("button", { type: "button", class: "warn-btn", "data-showtoo-confirm": "1" }, confirmLabel);
+  const panel = h("section", { class: "card", "data-showtoo": "1", role: "dialog", "aria-label": "Confirm making photograph public" },
+    h("h4", {}, mwIcon("alert"), " This photograph will be public"),
+    h("p", { class: "warn" }, message),
+    h("div", { class: "actions" }, cancelBtn, confirmBtn));
+
+  const cleanup = () => {
+    document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("pointerdown", onPointer, true);
+    window.removeEventListener("hashchange", onHash);
+    panel.removeEventListener("focusout", onFocusOut);
+    if (activeShowTooCancel === doCancel) activeShowTooCancel = null;
+    if (panel.parentNode) panel.remove();
+  };
+  const doCancel = () => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    onCancel?.();
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); doCancel(); }
+  };
+  const onPointer = (e) => {
+    if (!panel.contains(e.target)) doCancel();
+  };
+  const onHash = () => doCancel();
+  const onFocusOut = (e) => {
+    if (settled) return;
+    const next = e.relatedTarget;
+    if (!next || !panel.contains(next)) doCancel();
+  };
+
+  cancelBtn.addEventListener("click", doCancel);
+  confirmBtn.addEventListener("click", (e) => {
+    if (settled || !e.isTrusted && e.detail === 0 && document.activeElement !== confirmBtn) return;
+    settled = true;
+    cleanup();
+    onConfirm();
+  });
+  panel.addEventListener("focusout", onFocusOut);
+  document.addEventListener("keydown", onKey, true);
+  document.addEventListener("pointerdown", onPointer, true);
+  window.addEventListener("hashchange", onHash);
+  activeShowTooCancel = doCancel;
+
+  if (slot) slot.replaceChildren(panel);
+  else host.prepend(panel);
+  cancelBtn.focus();
+}
+
+function setShellChrome(visible) {
+  document.getElementById("bar").hidden = !visible;
+  const sb = document.getElementById("sidebar");
+  const sh = document.getElementById("shell");
+  if (sb) sb.hidden = !visible;
+  if (sh) sh.classList.toggle("no-sidebar", !visible);
+}
+
+/**
+ * Privacy-safe HUD status pills: strictly derived from S (already tier-scoped by the server). Zero prices/values/grades/serials/certs/places.
+ * "The owner at the laptop" is the owner on this computer, not a paired phone and not the owner's passcode from another device
+ * (src/serve/server.ts:160). Only that session is sent the private records (src/serve/server.ts:166), so only it may show a private count.
+ */
+const ownerAtLaptop = () => S.tier === "owner" && S.here !== false && S.device !== true;
+function updateHud() {
+  const box = document.getElementById("hud-pills");
+  if (!box || !S) return;
+  const pills = [];
+  const tierLabels = { owner: "Owner", family: "Family", operator: "Operator", appraiser: "Appraiser" };
+  const roleClass = S.tier === "owner" ? "role-owner" : S.tier === "family" ? "role-family" : "role-operator";
+  pills.push(h("span", { class: `hud-pill ${roleClass}`, id: "hud-role" }, mwIcon("user"), tierLabels[S.tier] ?? S.tier));
+
+  const items = (S.records ?? []).filter(isItem);
+  const priv = items.filter((r) => (r.visibility ?? "private") === "private").length;
+  // Private records are held back from this session: the owner away from the laptop is sent a stub instead (src/serve/server.ts:426, 511).
+  const heldBack = S.here === false || S.device === true || !!S.privateStub;
+
+  if (S.vault?.present) {
+    if (S.tier === "owner" && !ownerAtLaptop()) {
+      pills.push(h("span", { class: "hud-pill priv", id: "hud-vault" }, mwIcon("lock"), "Private details open only at the laptop"));
+    } else if ((S.tier === "owner" || S.tier === "family") && S.vault.unlocked === true) {
+      pills.push(h("span", { class: "hud-pill good", id: "hud-vault" }, mwIcon("unlock"), "Private register unlocked"));
+    } else if (S.tier === "owner" || S.tier === "family") {
+      pills.push(h("span", { class: "hud-pill priv", id: "hud-vault" }, mwIcon("lock"), "Private register locked"));
+    } else if (S.tier === "operator") {
+      // The operator never reaches the register (src/serve/server.ts:824-830); private records show only when the owner allowed it (src/serve/server.ts:166).
+      pills.push(priv > 0
+        ? h("span", { class: "hud-pill priv", id: "hud-vault" }, mwIcon("shield"), "Private records shown · values & locations hidden")
+        : h("span", { class: "hud-pill priv", id: "hud-vault" }, mwIcon("shield"), "Values & locations hidden"));
+    }
+  }
+
+  if (S.tier !== "appraiser") {
+    const pub = items.filter((r) => (r.visibility ?? "private") !== "private").length;
+    if (S.collector || items.length > 0) {
+      pills.push(h("span", { class: "hud-pill good", id: "hud-public-count" }, mwIcon("globe"), `${pub} public`));
+      // The private count only where this session is sent the private records: the owner at the laptop, or another tier that can already list them (priv > 0).
+      if (S.tier === "owner" ? ownerAtLaptop() && !heldBack : priv > 0) {
+        pills.push(h("span", { class: "hud-pill priv", id: "hud-private-count" }, mwIcon("lock"), `${priv} private`));
+      } else if (S.tier === "owner" && heldBack) {
+        pills.push(h("span", { class: "hud-pill priv", id: "hud-private-note" }, mwIcon("lock"), "Private count shown only at the laptop"));
+      }
+    }
+    if (S.tier === "owner" && ownerAtLaptop()) {
+      if (S.vault?.lastBackup) pills.push(h("span", { class: "hud-pill good", id: "hud-backup" }, mwIcon("check"), `Backup ${S.vault.lastBackup.slice(0, 10)}`));
+      else pills.push(h("a", { href: "#/register", class: "hud-pill warn", id: "hud-backup" }, mwIcon("alert"), "No backup yet"));
+    } else if (S.tier === "owner") {
+      if (S.vault?.lastBackup) pills.push(h("span", { class: "hud-pill good", id: "hud-backup" }, mwIcon("check"), `Backup ${S.vault.lastBackup.slice(0, 10)}`));
+    } else if (S.tier === "operator" && !S.vault?.lastBackup) {
+      pills.push(h("span", { class: "hud-pill warn", id: "hud-backup" }, mwIcon("alert"), "Backup: ask owner"));
+    }
+    const g = S.git;
+    if (g) {
+      const syncLabel = !g.remote ? "GitHub: Not connected" : g.ahead ? `GitHub: ${g.ahead} to send` : "GitHub: Synced";
+      pills.push(h("a", { href: "#/sync", class: "hud-pill", id: "hud-sync" }, mwIcon("git"), syncLabel));
+    }
+    if (S.check) {
+      pills.push(h("a", { href: "#/check", class: `hud-pill ${S.check.ok ? "good" : "bad"}`, id: "hud-check" }, mwIcon(S.check.ok ? "check" : "alert"), S.check.ok ? "Check: OK" : "Check: problems"));
+    }
+  }
+  box.replaceChildren(...pills);
+}
+
 async function call(path, body, { method = body === undefined ? "GET" : "POST", timeoutMs: asked = 60000 } = {}) {
   const timeoutMs = globalThis.mwCallTimeoutMs ?? asked; // a test shortens it
   // No request may sit silent for ever: when Museumwright does not answer, say so in plain words and give the button back.
@@ -69,9 +231,14 @@ function say(result) {
   notice.hidden = false;
   if (result.ok === false || result.refusal) {
     notice.className = "bad";
-    notice.textContent = result.refusal ?? "That didn't work.";
+    const msg = result.refusal ?? "That didn't work.";
+    notice.textContent = msg;
     // A refusal that points at the tools update has nowhere to go from here: put the way there in the notice.
-    if (/publishing tools are older/.test(notice.textContent)) notice.append(" ", h("a", { href: "#/both-stand" }, "Update them now"));
+    if (/publishing tools are older/.test(msg)) notice.append(" ", h("a", { href: "#/both-stand" }, "Update them now"));
+    // Fix 1: Only when the server itself reports restoring from a backup (owner at laptop; src/notegate.ts:29, src/serve/server.ts:615,676,678), offer a link to Register. Never invent causes or add detail for generic UNREADABLE.
+    if (S && ownerAtLaptop() && /Restore (?:it|them|that file|from a backup)/i.test(msg)) notice.append(" ", h("a", { href: "#/register" }, "Open Private register"));
+    // Fix 2: Only when the vault exists (src/serve/server.ts:1482) and the owner passcode was rejected, point to the verified recovery path (desk/desk.js:231-244, src/serve/server.ts:1480-1488).
+    if (msg === "That isn't the owner passcode." && S?.vault?.present) notice.append(" If you lost your passcode, sign out and use your recovery code on the sign-in screen.");
     // Only offered to the owner at the laptop (the box sends the label only then); never a default, and logged by the box.
     if (result.noteGate && result.overrideLabel && result.retry) notice.append(" ", h("button", { type: "button", class: "danger", id: "note-override", onclick: async (e) => {
       const done = busy(e.currentTarget, "Publishing…");
@@ -195,7 +362,7 @@ async function previewThenWrite(slot, path, body, button) {
 /* ── the gate ─────────────────────────────────────────────────── */
 
 function gate(configured) {
-  document.getElementById("bar").hidden = true;
+  setShellChrome(false);
   if (!configured) {
     call("first-run").then((fr) => {
       if (fr.app) return view.replaceChildren(wizard(fr));
@@ -726,30 +893,41 @@ async function sendFile(intake, f, nth) {
 const sameNames = (list) => list.length ? `. ${list.length} shared a name with another file, and ${list.length === 1 ? "was" : "were"} kept as ${list.slice(0, 5).join(", ")}${list.length > 5 ? " and so on" : ""}` : "";
 
 /** Photographs go up one at a time, and each becomes (or joins) an item the moment it is saved: no form comes first. */
-async function takeIn(list, { attach, button, then, left = 0 } = {}) {
+async function takeIn(list, { attach, button, then, left = 0, slot, input } = {}) {
   const notSent = left ? `. ${left} other file${left === 1 ? " isn't a photograph" : "s aren't photographs"}, and ${left === 1 ? "wasn't" : "weren't"} sent` : "";
   if (!list.length) return left ? say({ ok: false, refusal: `Nothing was added${notSent}.` }) : undefined;
   const to = attach && S.records.find((x) => x.id === attach), many = list.length !== 1;
-  const showToo = !!to && (to.visibility ?? "private") !== "private";
-  if (showToo && !confirm(`${attach} is on the site, so ${many ? `these ${list.length} photographs` : "this photograph"} will be public too. ${whoSees(many)}\n\nAdd ${many ? "them" : "it"}?`)) return;
-  const numbered = [];
-  const intake = intakeId();
-  const done = button ? busy(button, "Saving…") : () => {};
-  for (const [i, f] of list.entries()) {
-    if (button) button.textContent = `Saving ${i + 1} of ${list.length}…`;
-    const got = await sendFile(intake, f, i);
-    if (got.ok === false) {
-      done();
-      return say(got);
+  const needsShowToo = !!to && (to.visibility ?? "private") !== "private";
+  const runUpload = async (confirmedShowToo) => {
+    const numbered = [];
+    const intake = intakeId();
+    const done = button ? busy(button, "Saving…") : () => {};
+    for (const [i, f] of list.entries()) {
+      if (button) button.textContent = `Saving ${i + 1} of ${list.length}…`;
+      const got = await sendFile(intake, f, i);
+      if (got.ok === false) {
+        done();
+        return say(got);
+      }
+      if (got.sameName) numbered.push(got.name);
     }
-    if (got.sameName) numbered.push(got.name);
+    if (button) button.textContent = "Reading the labels…";
+    const r = await call("ingest", { intake, propose: true, attach, ...(confirmedShowToo ? { showToo: true } : {}) });
+    done();
+    say(r.ok === false ? r : { ok: true, summary: `${attach ? `Added to ${attach}: ${r.summary}` : `${r.summary}. New photographs are drafts; nothing is public`}${sameNames(numbered)}${notSent}` });
+    if (r.ok !== false && then) then(r);
+    await refresh(false);
+  };
+  if (needsShowToo) {
+    return confirmShowToo({
+      slot,
+      message: `${attach} is on the site, so ${many ? `these ${list.length} photographs` : "this photograph"} will be public too. ${whoSees(many)} Add ${many ? "them" : "it"}?`,
+      confirmLabel: many ? "Add and make public" : "Add and make public",
+      onCancel: () => { if (input) input.value = ""; },
+      onConfirm: () => { void runUpload(true); },
+    });
   }
-  if (button) button.textContent = "Reading the labels…";
-  const r = await call("ingest", { intake, propose: true, attach, ...(showToo ? { showToo } : {}) });
-  done();
-  say(r.ok === false ? r : { ok: true, summary: `${attach ? `Added to ${attach}: ${r.summary}` : `${r.summary}. New photographs are drafts; nothing is public`}${sameNames(numbered)}${notSent}` });
-  if (r.ok !== false && then) then(r);
-  await refresh(false);
+  await runUpload(false);
 }
 
 const places = (q) => new Set((q.citations ?? []).map((c) => c.span)).size;
@@ -815,12 +993,23 @@ function itemCard(r, items) {
   };
   const more = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
   const addBtn = h("button", { type: "button", onclick: () => more.click() }, "Add back or detail photo");
-  more.addEventListener("change", () => takeIn([...more.files], { attach: r.id, button: addBtn }));
-  const others = items.filter((x) => x.id !== r.id);
   const slot = h("div");
-  return h("article", { class: "card item", "data-item": r.id },
+  more.addEventListener("change", () => takeIn([...more.files], { attach: r.id, button: addBtn, slot, input: more }));
+  const others = items.filter((x) => x.id !== r.id);
+  const baseLabel = r.title && r.title !== r.id ? `${r.title} (${r.id})` : r.id;
+  const headingLabel = r.subtype ? `${baseLabel} · ${r.subtype}` : baseLabel;
+  const doPair = async (body, sel) => {
+    const x = await call("pair", body);
+    if (x.ok === false && /^CONFLICTED/.test(x.refusal ?? x.error ?? "")) {
+      if (!confirm(`${x.refusal ?? x.error}\n\nPair them anyway?`)) { sel.value = ""; return; }
+      return act("pair", { ...body, confirmConflict: true });
+    }
+    say(x);
+    await refresh(false);
+  };
+  return h("article", { class: `card item ${shown ? "is-public" : "is-private"}`, "data-item": r.id },
     h("div", { class: "photos" }, r.media.map((m) => h("img", { src: m, alt: "", loading: "lazy" }))),
-    h("h3", {}, h("a", { href: `#/item/${r.id}` }, r.subtype ? `${r.id} · ${r.subtype}` : r.id), h("span", { class: `chip ${shown ? "good" : ""}` }, shown ? (r.visibility === "public-no-value" ? "shown, no values" : "shown") : "private draft")),
+    h("h3", {}, h("a", { href: `#/item/${r.id}` }, headingLabel), h("span", { class: `chip ${shown ? "good" : ""}` }, mwIcon(shown ? "globe" : "lock"), shown ? (r.visibility === "public-no-value" ? "shown, no values" : "shown") : "private draft")),
     kept.length ? h("p", { class: "kept" }, kept.map(([k, v]) => h("span", { class: "chip good", "data-kept": k }, `${k}: ${v}`))) : h("p", { class: "meta" }, open.length ? "Proposed from the label. Nothing is kept until you tap ✓." : "Nothing read from the photograph yet."),
     open.length ? h("p", { class: "chips" }, open.map((q) => chip(q, r))) : null,
     newWordsRow(r, act),
@@ -830,20 +1019,20 @@ function itemCard(r, items) {
     h("div", { class: "actions" },
       addBtn, more,
       others.length ? h("select", { "aria-label": "Pair as the back of", onchange: async (e) => {
-        if (!e.target.value) return;
-        const body = { id: r.id, into: e.target.value };
+        const sel = e.target;
+        if (!sel.value) return;
+        const body = { id: r.id, into: sel.value };
         const into = others.find((o) => o.id === body.into), many = r.media.length !== 1;
         if (!shown && (into?.visibility ?? "private") !== "private") {
-          if (!confirm(`${body.into} is on the site, so the photograph${many ? "s" : ""} of ${r.id} will be public too. ${whoSees(many)}\n\nPair them?`)) { e.target.value = ""; return; }
-          body.showToo = true;
+          return confirmShowToo({
+            slot,
+            message: `${body.into} is on the site, so the photograph${many ? "s" : ""} of ${r.id} will be public too. ${whoSees(many)} Pair them?`,
+            confirmLabel: "Pair and make public",
+            onCancel: () => { sel.value = ""; },
+            onConfirm: () => { void doPair({ ...body, showToo: true }, sel); },
+          });
         }
-        const x = await call("pair", body);
-        if (x.ok === false && /^CONFLICTED/.test(x.refusal ?? x.error ?? "")) {
-          if (!confirm(`${x.refusal ?? x.error}\n\nPair them anyway?`)) { e.target.value = ""; return; }
-          return act("pair", { ...body, confirmConflict: true });
-        }
-        say(x);
-        await refresh(false);
+        await doPair(body, sel);
       } }, h("option", { value: "" }, "Pair as back of…"), others.map((o) => h("option", { value: o.id }, o.id))) : null,
       ...visibilityButtons(r, act, slot)),
     slot);
@@ -2500,7 +2689,7 @@ async function refresh(go = true) {
     S = null;
     const pair = /^#\/pair(?:\/([^/]*))?/.exec(location.hash);
     if (pair && s.configured) {
-      document.getElementById("bar").hidden = true;
+      setShellChrome(false);
       return view.replaceChildren(pairScreen(pair[1] && decodeURIComponent(pair[1])));
     }
     return gate(s.configured);
@@ -2518,8 +2707,9 @@ async function refresh(go = true) {
 
 let renderedKey = null;
 function render() {
+  if (activeShowTooCancel) activeShowTooCancel();
   if (!S) return;
-  document.getElementById("bar").hidden = !S.museum;
+  setShellChrome(!!S.museum);
   view.className = "";
   if (!S.museum) {
     view.replaceChildren(...[create()].flat(Infinity).filter(Boolean));
@@ -2536,6 +2726,7 @@ function render() {
   if (S.tier === "appraiser") for (const a of document.querySelectorAll("#nav a")) a.hidden = true;
   document.getElementById("museum-title").textContent = S.museum.title;
   document.getElementById("who").textContent = S.who;
+  updateHud();
   document.getElementById("queue-count").textContent = String(S.queue.filter((q) => q.status === "proposed" || (q.status === "accepted" && ((q.kind ?? "text") === "text" || q.kind === "duplicate"))).length || "");
   const dot = document.getElementById("check-dot");
   dot.className = `dot ${S.check.ok ? "ok" : "bad"}`;

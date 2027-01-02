@@ -67,17 +67,19 @@ describe("a private photograph joining an item that is shown", () => {
     assert.equal(rec(x).media.length, 3);
   });
 
-  it("the desk asks before either, in Chromium: Cancel changes nothing, and OK does it", { skip: noBrowser }, async () => {
+  it("the desk asks before either via inline showToo panel: every dismissal cancels with zero requests, and only explicit confirm click sends showToo: true", { skip: noBrowser }, async () => {
     const shown = (await take(7)).id, kept = (await take(8)).id;
     assert.equal((await show(shown, "public")).status, 200);
     const was = onSite().length;
     const browser = await chromium.launch({ executablePath });
     try {
-      const page = await browser.newPage({ viewport: { width: 1100, height: 1000 } });
-      const errors: string[] = [], asked: string[] = [];
-      let yes = false;
+      const page = await browser.newPage({ viewport: { width: 1200, height: 1000 } });
+      const errors: string[] = [];
+      const netLog: { url: string; body: string | null }[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
-      page.on("dialog", (d) => { asked.push(d.message()); void (yes ? d.accept() : d.dismiss()); });
+      page.on("request", (req) => {
+        if (/\/desk\/api\/(pair|ingest|upload)/.test(req.url())) netLog.push({ url: req.url(), body: req.postData() });
+      });
       await page.goto(`${b.url}/desk/`);
       await page.getByLabel("Passcode").fill("owner passcode ok");
       await page.getByLabel(/Your name/).fill("Owner");
@@ -85,25 +87,93 @@ describe("a private photograph joining an item that is shown", () => {
       const card = (id: string) => page.locator(`[data-item="${id}"]`);
       await card(kept).waitFor();
       const menu = () => card(kept).getByLabel("Pair as the back of");
+      const panel = () => page.locator("[data-showtoo]");
+      const cancelBtn = () => panel().locator("[data-showtoo-cancel]");
+      const confirmBtn = () => panel().locator("[data-showtoo-confirm]");
       const file = { name: "detail.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photo(9)) };
       const add = () => card(shown).locator("input[type=file][multiple]").setInputFiles(file);
       const until = async (n: number) => { for (let i = 0; i < 200 && onSite().length !== n; i++) await page.waitForTimeout(100); assert.equal(onSite().length, n); };
 
+      // 1. Default focus is on Cancel + exact wording preserved + zero requests before confirm
       await menu().selectOption(shown);
-      await add();
-      await page.waitForTimeout(1500);
-      assert.equal(asked.length, 2);
-      assert.ok(asked[0].startsWith(`${shown} is on the site, so the photograph of ${kept} will be public too.`), asked[0]);
-      assert.ok(asked[1].startsWith(`${shown} is on the site, so this photograph will be public too.`), asked[1]);
+      await panel().waitFor();
+      assert.ok((await panel().innerText()).includes(`${shown} is on the site, so the photograph of ${kept} will be public too.`));
+      assert.equal(await cancelBtn().evaluate((el) => document.activeElement === el), true, "default focus is on Cancel");
+      assert.equal(netLog.length, 0, "no pair/ingest request before confirm click");
+
+      // 2. Enter right after panel opens => Cancel (no request)
+      await page.keyboard.press("Enter");
+      assert.equal(await panel().count(), 0, "Enter on load cancels");
       assert.equal(await menu().inputValue(), "");
+      assert.equal(netLog.length, 0);
+
+      // 3. Esc => Cancel (no request)
+      await menu().selectOption(shown);
+      await panel().waitFor();
+      await page.keyboard.press("Escape");
+      assert.equal(await panel().count(), 0, "Esc cancels");
+      assert.equal(await menu().inputValue(), "");
+      assert.equal(netLog.length, 0);
+
+      // 4. Click-away => Cancel (no request)
+      await menu().selectOption(shown);
+      await panel().waitFor();
+      await page.locator("h1").first().click();
+      assert.equal(await panel().count(), 0, "click-away cancels");
+      assert.equal(await menu().inputValue(), "");
+      assert.equal(netLog.length, 0);
+
+      // 5. Focus loss => Cancel (no request)
+      await menu().selectOption(shown);
+      await panel().waitFor();
+      await page.locator("#museum-title").focus();
+      assert.equal(await panel().count(), 0, "focus loss cancels");
+      assert.equal(await menu().inputValue(), "");
+      assert.equal(netLog.length, 0);
+
+      // 6. Navigation (hashchange) => Cancel (no request)
+      await menu().selectOption(shown);
+      await panel().waitFor();
+      await page.evaluate(() => { location.hash = "#/home"; });
+      await page.waitForTimeout(150);
+      assert.equal(await panel().count(), 0, "navigation cancels");
+      assert.equal(netLog.length, 0);
+      await page.goto(`${b.url}/desk/#/collection`);
+      await card(kept).waitFor();
+
+      // 7. Re-render => Cancel (no request)
+      await menu().selectOption(shown);
+      await panel().waitFor();
+      await page.evaluate(() => window.dispatchEvent(new HashChangeEvent("hashchange")));
+      await page.waitForTimeout(150);
+      assert.equal(await panel().count(), 0, "re-render cancels");
+      assert.equal(netLog.length, 0);
+
+      // 8. Add photo to shown item: opens inline panel, Cancel sends zero upload/ingest requests
+      await add();
+      await panel().waitFor();
+      assert.ok((await panel().innerText()).includes(`${shown} is on the site, so this photograph will be public too.`));
+      assert.equal(await cancelBtn().evaluate((el) => document.activeElement === el), true, "default focus on Cancel for add photo");
+      await cancelBtn().click();
+      assert.equal(await panel().count(), 0);
+      assert.equal(netLog.length, 0, "zero upload/ingest requests on cancel");
       assert.deepEqual([onSite().length, rec(shown).media.length, rec(kept).media.length], [was, 1, 1]);
 
-      yes = true;
+      // 9. Explicit confirm click sends showToo: true for add photo and for pair
       await add();
+      await panel().waitFor();
+      await confirmBtn().click();
       await until(was + 1);
       await page.waitForFunction((id) => document.querySelectorAll(`[data-item="${id}"] img`).length === 2, shown);
+      const ingestReq = netLog.find((x) => x.url.includes("/desk/api/ingest"));
+      assert.ok(ingestReq && JSON.parse(ingestReq.body ?? "{}").showToo === true, "ingest sets showToo: true only after confirm click");
+
       await menu().selectOption(shown);
+      await panel().waitFor();
+      await confirmBtn().click();
       await until(was + 2);
+      const pairReq = netLog.find((x) => x.url.includes("/desk/api/pair"));
+      assert.ok(pairReq && JSON.parse(pairReq.body ?? "{}").showToo === true, "pair sets showToo: true only after confirm click");
       assert.equal(rec(shown).media.length, 3);
       assert.deepEqual(errors, []);
     } finally {
