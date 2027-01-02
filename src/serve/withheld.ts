@@ -82,8 +82,12 @@ export function withheldToSend(dir: string, commit: string): Withheld & { past: 
     const r = blobs.get(h);
     if (!kept.has(p) && (p.startsWith(PAIRS) ? pairKept(r) : !r || r.visibility === "private" || (deleted && heldOff(r)))) past.add(p);
   }
-  // Shown with no values: the site leaves some of it out, but the repository holds all of it.
-  const partly = [...now].filter(([p, h]) => p.startsWith(RECORDS) && blobs.get(h) && lessWorth(blobs.get(h)!).left.length).map(([p]) => p);
+  // Shown with no values, now or in the saved history: the site leaves values out (on the record, what rests on it, or renamed photos),
+  // while the repository and its history hold all of it, so once any item is shown with no values a public repository is refused.
+  const partlySet = new Set(files(dir, RECORDS).filter((f) => !kept.has(f) && read(dir, f)?.visibility === "public-no-value"));
+  for (const [p, h] of now) if (p.startsWith(RECORDS) && !kept.has(p) && blobs.get(h)?.visibility === "public-no-value") partlySet.add(p);
+  for (const [p, h] of versions) if (p.startsWith(RECORDS) && !kept.has(p) && blobs.get(h)?.visibility === "public-no-value") partlySet.add(p);
+  const partly = [...partlySet];
   return { ...w, past: [...past], partly };
 }
 
@@ -92,7 +96,7 @@ export const anyWithheld = (w: Withheld & { past?: string[]; partly?: string[] }
 /** Plain words for what would be shared. */
 export function describeWithheld(w: Withheld & { past?: string[]; partly?: string[] }): string {
   const parts = [w.pairs.length ? `${w.pairs.length} Both Stand entr${w.pairs.length === 1 ? "y" : "ies"} you have not released or that ${w.pairs.length === 1 ? "has" : "have"} a sealed side` : "", w.records.length ? `${w.records.length} record${w.records.length === 1 ? "" : "s"} you marked private` : "", w.heldBack.length ? `${w.heldBack.length} unverified record${w.heldBack.length === 1 ? "" : "s"} kept off the visitor view` : ""].filter(Boolean);
-  if (w.partly?.length) parts.push(`${w.partly.length} item${w.partly.length === 1 ? "" : "s"} shown with no values, whose grade or worth is still in its file${w.partly.length === 1 ? "" : "s"}`);
+  if (w.partly?.length) parts.push(`${w.partly.length} item${w.partly.length === 1 ? "" : "s"} shown with no values, now or before, whose grade or worth may still be in the museum's files or its saved history`);
   if (w.past?.length) parts.push(`${w.past.length} item${w.past.length === 1 ? "" : "s"} you once kept private, still in its saved history`);
   return parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ");
 }
